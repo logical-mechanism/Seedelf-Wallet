@@ -29,6 +29,7 @@ import {
   outboxOf,
   party,
   type Party,
+  turnOnMade,
   type Wasm,
 } from "./messaging-harness";
 
@@ -215,11 +216,13 @@ async function leftOnMainnet() {
   const carol = await party(15, relay, chain, CAROL_SEEDELF);
   await rememberRegister(alice.store, "mainnet", ALICE_SEEDELF, chain.get(ALICE_SEEDELF)!);
   await rememberRegister(bob.store, "mainnet", BOB_SEEDELF, chain.get(BOB_SEEDELF)!);
-  // Carol's too: her turn-on posts its certificate there (chunk 55's 55e), so Alice can write to her first.
+  // Carol's too: her Seedelf's turn-on posts its certificate there (chunk 55's 55e), so Alice can write to her first.
   await rememberRegister(carol.store, "mainnet", CAROL_SEEDELF, chain.get(CAROL_SEEDELF)!);
   for (const p of [alice, bob, carol]) {
     await p.messaging.switch("mainnet", true);
     await p.messaging.whenIdle();
+    // Each Seedelf turned on by its own switch, as the user did (the 55h gate's W8).
+    await turnOnMade(p, "mainnet");
   }
   const read = async (p: Party) => {
     await p.messaging.sync("mainnet");

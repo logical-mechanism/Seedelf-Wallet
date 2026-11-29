@@ -1,7 +1,8 @@
 // The third review of chunk 55's 55e (2026-11-27): the worker's certificate list, its own certificates and their
 // withdrawals, held to what the round's reviewers found. Each test fails on the worker before its fix, but those that
-// say they hold what was already so, and those that measure what was left as it is (the known turn-on lock case, a
-// turned-off made Seedelf after Start again): a change to either shows here.
+// say they hold what was already so, and those that measure what was left as it is (the known turn-on lock case): a
+// change to it shows here. A turned-off made Seedelf after Start again, once measured here too, stays off since the 55h
+// gate's W8 (a Seedelf takes first messages only by its own switch).
 //
 // W-A: a withdrawals' pass on a copy that's part of the list (a gap, then a read that stopped part way) isn't full: its
 // mark stays, and the list is read on to its end, with the switch off too. W-B: the copy's room never takes a Seedelf
@@ -377,18 +378,18 @@ describe("W-B: the copy's room and the wallet's own Seedelfs (protocol.md §21.7
     expect(relay.certificatesIn("preprod")).not.toContain(own);
   });
 
-  it("after Start Messages again its own stays on the copy: nothing is made or posted for it, and the switch off withdraws it", async () => {
+  it("after Start Messages again, which turns its Seedelf off with its choice (the 55h gate's W8), its own is withdrawn from a copy past its room, and nothing is made for it", async () => {
     const { relay, bob, own } = await crowded();
     bob.restart(undefined, { listRoomBytes: 2400 });
     await bob.messaging.clear("preprod");
     await bob.messaging.whenIdle();
     bob.trace.length = 0;
     for (let i = 0; i < 3; i++) await synced(bob);
-    const copy = await listOf(bob);
-    expect(copy.trimmed).toBe(true);
-    expect(copy.certificates).toContain(own);
+    expect((await listOf(bob)).trimmed).toBe(true);
+    expect(withdrawn(bob)).toBe(1);
+    expect(relay.certificatesIn("preprod")).not.toContain(own);
     expect(posted(bob)).toBe(0);
-    // And at every unlock after, in a new worker: no certificate made again, none posted, its own still on the copy.
+    // And at every unlock after, in a new worker: no certificate made again, none posted.
     for (let i = 0; i < 2; i++) {
       await bob.wallet.lock();
       bob.restart();
@@ -396,12 +397,12 @@ describe("W-B: the copy's room and the wallet's own Seedelfs (protocol.md §21.7
       await alarm(bob);
       await synced(bob);
       expect(posted(bob)).toBe(0);
-      expect((await listOf(bob)).certificates).toContain(own);
     }
-    await bob.messaging.switch("preprod", false);
+    // Turned on again by its own switch: made afresh, and posted at the press.
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, true);
     await bob.messaging.whenIdle();
-    expect(withdrawn(bob)).toBe(1);
-    expect(relay.certificatesIn("preprod")).not.toContain(own);
+    expect(posted(bob)).toBe(1);
+    expect(onList(relay, BOB_SEEDELF)).toHaveLength(1);
   });
 
   it("a copy reads nothing until the wallet has learned its own Seedelfs, so its first read keeps them, and nothing is read from the start for them", async () => {
@@ -600,8 +601,9 @@ describe("W-C: a press never decides on part of the list (protocol.md §21.8, §
 
 describe("W-D: a withdrawal never waits a certificate's wait (protocol.md §21.7)", { timeout: 180_000 }, () => {
   /**
-   * Bob, his Seedelf listed; then a second Seedelf made here, whose certificate's post the relay answers 503 `can't
-   * check the chain now` with a day's Retry-After, as preprod's does once its day of Koios is spent.
+   * Bob, his Seedelf listed; then a second Seedelf made here and turned on by its own switch (the 55h gate's W8), whose
+   * certificate's post at the press the relay answers 503 `can't check the chain now` with a day's Retry-After, as
+   * preprod's does once its day of Koios is spent.
    */
   async function chainDown(options: Parameters<typeof party>[4] = {}) {
     const relay = checkedRelay();
@@ -617,6 +619,8 @@ describe("W-D: a withdrawal never waits a certificate's wait (protocol.md §21.7
     relay.chainRetryAfter = 86_400;
     await rememberRegister(bob.store, "preprod", SECOND, second);
     bob.trace.length = 0;
+    await bob.messaging.answerAt("preprod", SECOND, second, true);
+    await bob.messaging.whenIdle();
     return { relay, bob, SECOND };
   }
 
@@ -754,16 +758,16 @@ describe("W-E: Start Messages again keeps its withdrawals where they are (protoc
     }
   }
 
-  it("a lock right after its records are deleted loses nothing: the Seedelf turned on by a deleted choice is withdrawn after the unlock", async () => {
+  it("a lock right after its records are deleted loses nothing: the Seedelfs turned on by deleted choices, the made one too (W8), are withdrawn after the unlock", async () => {
     const { relay, bob, TURNED } = await withTurned();
     afterInboxRemoved(bob, () => bob.wallet.lock());
     await expect(bob.messaging.clear("preprod")).rejects.toBeInstanceOf(WalletLocked);
     await bob.messaging.whenIdle();
     await later(bob);
     expect((await bob.messaging.overview("preprod")).seedelfs?.find((s) => s.name === TURNED)?.on).toBe(false);
-    expect(withdrawn(bob)).toBe(1);
+    expect(withdrawn(bob)).toBe(2);
     expect(onList(relay, TURNED)).toEqual([]);
-    expect(onList(relay, BOB_SEEDELF)).toHaveLength(1);
+    expect(onList(relay, BOB_SEEDELF)).toEqual([]);
     expect(marked(bob)).toBe(false);
   });
 
@@ -793,9 +797,10 @@ describe("W-E: Start Messages again keeps its withdrawals where they are (protoc
       await alarm(bob);
     }
     expect(lane).toBeDefined();
-    expect(withdrawn(bob)).toBe(1);
+    // Both: the made one's choice went too (the 55h gate's W8).
+    expect(withdrawn(bob)).toBe(2);
     expect(onList(relay, TURNED)).toEqual([]);
-    expect(onList(relay, BOB_SEEDELF)).toHaveLength(1);
+    expect(onList(relay, BOB_SEEDELF)).toEqual([]);
     expect(marked(bob)).toBe(false);
   });
 
@@ -887,32 +892,37 @@ describe("W-E: Start Messages again keeps its withdrawals where they are (protoc
     expect(onList(relay, TURNED)).toEqual([]);
   });
 
-  it("measures what was left as it is (the owner's call): a made Seedelf turned off is on again after Start again, and listed again", async () => {
+  it("leaves a made Seedelf turned off as it was after Start again: off, and not listed again (the 55h gate's W8)", async () => {
     const relay = checkedRelay();
     const bob = await party(24, relay, new Map(), BOB_SEEDELF);
     await turnOn(bob);
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, false);
     await bob.messaging.whenIdle();
     expect(onList(relay, BOB_SEEDELF)).toEqual([]);
-    // Its choice was the inbox's, which Start again deletes: made here, it takes first messages again.
+    // Its choice was the inbox's, which Start again deletes: made here, it takes first messages only by its own switch.
     await bob.messaging.clear("preprod");
     await bob.messaging.whenIdle();
     for (let i = 0; i < 3; i++) {
       await busyFor(11 * 60_000, bob);
       await alarm(bob);
     }
-    expect((await bob.messaging.overview("preprod")).seedelfs?.find((s) => s.name === BOB_SEEDELF)?.on).toBe(true);
-    expect(onList(relay, BOB_SEEDELF)).toHaveLength(1);
+    expect((await bob.messaging.overview("preprod")).seedelfs?.find((s) => s.name === BOB_SEEDELF)?.on).toBe(false);
+    expect(onList(relay, BOB_SEEDELF)).toEqual([]);
   });
 });
 
 describe("the known turn-on lock case, left as it is: a stop between a turn-on's choice and its drop, measured", { timeout: 120_000 }, () => {
-  /** Bob: turned off (its withdrawal waiting its turn), then on, the list record and the mark left as before the turn-on's drop. */
+  /**
+   * Bob: turned off (its withdrawal waiting, the relay out of reach for it: a press's goes at once otherwise, the 55h
+   * gate's W8), then on, the list record and the mark left as before the turn-on's drop.
+   */
   async function stoppedBetween() {
     const relay = checkedRelay();
     const bob = await party(24, relay, new Map(), BOB_SEEDELF, { certificateSpacing: () => 5 * 60_000 });
     await turnOn(bob);
     const register = bob.own[0]!.register;
+    const real = relay.fetch;
+    relay.fetch = async (url, init) => (url.endsWith("/withdrawals") ? Promise.reject(new TypeError("Failed to fetch")) : real(url, init));
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
     await bob.messaging.whenIdle();
     const before = (await bob.store.get<Record<string, unknown>>("messagingList.preprod"))!;
@@ -920,6 +930,7 @@ describe("the known turn-on lock case, left as it is: a stop between a turn-on's
     expect(before.queue as unknown[]).toHaveLength(1);
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     await bob.messaging.whenIdle();
+    relay.fetch = real;
     await bob.store.set("messagingList.preprod", before);
     bob.local.data.set(MARK_KEY, mark);
     bob.trace.length = 0;
@@ -1002,7 +1013,10 @@ describe("W-F: a Seedelf's turn-off and a pass asked before it", { timeout: 120_
     const bob = await party(24, relay, new Map(), BOB_SEEDELF, { certificateSpacing: () => 5 * 60_000 });
     await turnOn(bob);
     const register = bob.own[0]!.register;
-    // Off: its withdrawal waits its turn (the spacing), under the mark.
+    // Off: its withdrawal waits, the relay out of reach for it (a press's goes at once otherwise, the 55h gate's W8),
+    // under the mark.
+    const original = relay.fetch;
+    relay.fetch = async (url, init) => (url.endsWith("/withdrawals") ? Promise.reject(new TypeError("Failed to fetch")) : original(url, init));
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
     await bob.messaging.whenIdle();
     expect(marked(bob)).toBe(true);
@@ -1044,6 +1058,7 @@ describe("W-F: a Seedelf's turn-off and a pass asked before it", { timeout: 120_
     expect(locking).toBe(false);
     // The pass that waited cleared the mark it was asked for; the turn-off's own was written after it, in its step.
     expect(marked(bob)).toBe(true);
+    relay.fetch = original;
     await bob.wallet.unlock(PASSWORD);
     await bob.messaging.syncAll(["preprod", "mainnet"]);
     await bob.messaging.whenIdle();
@@ -1156,6 +1171,50 @@ describe("W-H: the test relay answers as the relay does (protocol.md §21.7)", {
     } finally {
       seedelf.free();
     }
+  });
+
+  it("bounds a Seedelf's name whatever its registers, its certificates, removals and withdrawn registers together, as the relay (the 55h gate's R1)", async () => {
+    const relay = checkedRelay();
+    const wasm = loadTestWasm();
+    const seedelf = wasm.SeedelfKey.random();
+    const name = strange("7f00", 0);
+    /** A certificate of `name` at a register of its own: one spend moves many Seedelfs, each to a register check 3″ counts afresh. */
+    const made = () => {
+      const messaging = wasm.MessagingKey.random("preprod");
+      try {
+        const register = registerOf(wasm, seedelf);
+        return (JSON.parse(wasm.messagingCertificate(seedelf, messaging, JSON.stringify({ network: "preprod", name, register }))) as { certificate: string })
+          .certificate;
+      } finally {
+        messaging.free();
+      }
+    };
+    const client = relay.client("preprod");
+    try {
+      // Listed, then dropped for the chain, four times, each at a register of its own: a removal in its place, and a
+      // withdrawn record at that register, two each (R2); then eight listed and kept, the last the sixteenth.
+      for (let i = 0; i < 4; i++) {
+        const certificate = made();
+        expect(await client.postCertificate(postOf(relay, certificate))).toMatchObject({ kind: "kept", fresh: true });
+        relay.removeCertificate("preprod", certificate);
+      }
+      for (let i = 0; i < 8; i++) expect(await client.postCertificate(postOf(relay, made()))).toMatchObject({ kind: "kept", fresh: true });
+      // Sixteen for the name: a new register's is refused in check 3″'s words, which the wallet reads as too often.
+      expect(await client.postCertificate(postOf(relay, made()))).toEqual({ kind: "refused", status: 409, conflict: "tooOften" });
+      // Another name's is taken.
+      expect(await client.postCertificate(postOf(relay, strangers(strange("7f00", 1)).certificates[0]!))).toMatchObject({ kind: "kept", fresh: true });
+    } finally {
+      seedelf.free();
+    }
+  });
+
+  it("retires a certificate it drops for the chain as a withdrawal's: those bytes are never listed again (the 55h gate's R2)", async () => {
+    const relay = checkedRelay();
+    const client = relay.client("preprod");
+    const [certificate] = strangers(strange("7f01", 0)).certificates;
+    expect(await client.postCertificate(postOf(relay, certificate!))).toMatchObject({ kind: "kept", fresh: true });
+    relay.removeCertificate("preprod", certificate!);
+    expect(await client.postCertificate(postOf(relay, certificate!))).toEqual({ kind: "refused", status: 409, conflict: "withdrawn" });
   });
 
   it("says an hour for a full list, and for the chain not read now as long as the test sets, each a wait of certificates alone", async () => {

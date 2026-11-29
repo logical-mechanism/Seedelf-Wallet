@@ -7,11 +7,13 @@
 // what the wallet sends, and when, are assertions on that order.
 //
 // Each wallet holds both keys (chunk 55's 55e): its Seedelf key and a
-// messaging key for each network the harness opens. Its turn-on posts its
-// Seedelfs' certificates to the relay's list, which checks them with the
-// WebAssembly's own check, and a writer reads that list before it writes.
+// messaging key for each network the harness opens. Each Seedelf's turn-on,
+// by its own switch, posts its certificate to the relay's list, which checks
+// it with the WebAssembly's own check, and a writer reads that list before it
+// writes. No Seedelf takes messages by itself (the 55h gate's W8): `turnOn`
+// turns Messages on, then each Seedelf the wallet made here, as a user does.
 import { type ConversationFile, MessagingService, storedBytes } from "../src/background/messaging";
-import { rememberRegister } from "../src/background/minted-by";
+import { mintedAt, rememberRegister } from "../src/background/minted-by";
 import { PreferencesService } from "../src/background/preferences";
 import { conversationRecord, PRIVATE_PREFIX, PrivateStore, type RecordName } from "../src/background/private-store";
 import { type Admit, SESSION_UNLOCKED_AT, type Wallet } from "../src/background/wallet";
@@ -481,7 +483,7 @@ export async function party(
     const register = await another(base);
     base.own.push({ name: seedelf, register });
     directory.set(seedelf, register);
-    // Minted in this browser, under that register: it takes first messages by itself (the 1.10.0 gate's W8).
+    // Minted in this browser, under that register: its own to show (the 1.10.0 gate's W8), and to turn on (`turnOn`).
     await rememberRegister(base.store, "preprod", seedelf, register);
   }
   movingUnlockStamp(t.session);
@@ -551,18 +553,40 @@ export async function pair(options: ServiceOptions | number = {}) {
 }
 
 /**
- * Turns preprod's Messages on for each wallet and waits for the first read: each posts its Seedelfs' certificates at
- * its turn-on (chunk 55's 55e). Then each reads the certificate list to its end again (`relist`), so every copy holds
- * every wallet's certificate, its cursor at the list's end whoever turned on first.
+ * Turns preprod's Messages on for each wallet and waits for the first read, then turns on each Seedelf it made here by
+ * its own switch (`turnOnMade`): each posts its certificate at its press (chunk 55's 55e; the 55h gate's W8: none is
+ * listed at the switch). Then each reads the certificate list to its end again (`relist`), so every copy holds every
+ * wallet's certificate, its cursor at the list's end whoever turned on first.
  */
 export async function turnOn(...parties: Party[]) {
   for (const p of parties) {
     await p.messaging.switch("preprod", true);
     await p.messaging.whenIdle();
+    await turnOnMade(p);
     p.trace.length = 0;
     p.changed.length = 0;
   }
   if (parties.length > 1) await relist(...parties);
+}
+
+/**
+ * Turns on, each by its own switch (`answerAt`), the Seedelfs `p` made here that its kept view shows, as the user
+ * does once Messages is on (the 55h gate's W8): one a view doesn't show yet (a mint on its way) can't be turned on.
+ * Then one sync, as the page's poll makes: a turn-on reads the pool again from its oldest (W12), so the read record's
+ * cursor is at the pool's end again, where the switch's first read left it.
+ */
+export async function turnOnMade(p: Party, network: NetworkName = "preprod") {
+  const view = p.keptView ? (p.kept ?? p.own) : [];
+  let pressed = false;
+  for (const [name, registers] of Object.entries(await mintedAt(p.store, network))) {
+    for (const register of registers) {
+      if (!view.some((s) => s.name === name && s.register.generator === register.generator && s.register.publicValue === register.publicValue)) continue;
+      await p.messaging.answerAt(network, name, register, true);
+      await p.messaging.whenIdle();
+      pressed = true;
+    }
+  }
+  if (pressed) await synced(p, network);
 }
 
 /**

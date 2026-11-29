@@ -342,8 +342,9 @@ describe("finding 6: adoption takes only what predates 1.10.0 (W12)", { timeout:
     // Messages turned on, its first sync with that view.
     await turnOn(reader);
     await synced(reader);
+    // Off, its row saying its certificate is listed all the same (the 55h gate's W3).
     expect.soft((await reader.messaging.overview("preprod")).seedelfs, "a pair that couldn't be written was adopted").toEqual([
-      { name: summary.tokenName, register, made: false, on: false },
+      { name: summary.tokenName, register, made: false, on: false, listed: true },
     ]);
     expect.soft((await mintedAt(reader.store, "preprod"))[summary.tokenName] ?? [], "its pair written by adoption").toEqual([]);
     expect.soft((await requestsOf(reader)).includes(first), "a first message taken at a Seedelf whose switch should be off").toBe(false);

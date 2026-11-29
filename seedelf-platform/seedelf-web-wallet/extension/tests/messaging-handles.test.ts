@@ -1,7 +1,8 @@
 // Which of the wallet's Seedelfs take first messages (the 1.10.0 gate's W8).
-// A handle is a (name, register) pair: one this browser put a Seedelf under
-// when it minted it, or one the user turned on, never a Seedelf merely found
-// under the key. Anyone can mint a Seedelf under a register that is the sum of
+// A handle is a (name, register) pair the user turned on by its own switch,
+// one this browser minted included (the 55h gate's W8: none takes first
+// messages by itself), never a Seedelf merely found under the key; a pair this
+// browser put a Seedelf under when it minted it is its own to show. Anyone can mint a Seedelf under a register that is the sum of
 // two of a wallet's own: the wallet's scan owns it exactly when both are its,
 // so a reply at it, or showing it, would tell the minter that the two are one
 // wallet's. No chain read for any of it.
@@ -122,7 +123,8 @@ describe("which Seedelfs take first messages (W8)", { timeout: 30_000 }, () => {
     await alice.messaging.whenIdle();
     await synced(bob);
     expect(await requestsOf(bob)).toEqual([]);
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: false, on: false }]);
+    // Off here, its own certificate listed all the same: its row says so (the 55h gate's W3).
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: false, on: false, listed: true }]);
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     const second = await alice.messaging.start("preprod", BOB_SEEDELF, "and now?");
     await alice.messaging.whenIdle();
@@ -220,7 +222,7 @@ describe("which Seedelfs take first messages, over time (W12)", { timeout: 30_00
     expect(JSON.stringify(await records(bob))).not.toContain(gone);
   });
 
-  it("takes a first message at a Seedelf minted here that no view has shown yet (handles-lifecycle#1 d, #2)", async () => {
+  it("takes no first message at a Seedelf minted here until its own switch is on, which waits for a view that shows it (handles-lifecycle#1 d, #2; the 55h gate's W8)", async () => {
     const { directory, alice, bob } = await pair();
     // Minted here a moment ago: the kept view, read before, doesn't have it.
     const SECOND = BOB_SEEDELF + "32";
@@ -229,17 +231,23 @@ describe("which Seedelfs take first messages, over time (W12)", { timeout: 30_00
     await rememberRegister(bob.store, "preprod", SECOND, second);
     bob.own.push({ name: SECOND, register: second });
     directory.set(SECOND, second);
-    // A Seedelf made here while Messages are on gets its certificate at its mint's pair (chunk 55's 55e): the take's look
-    // at the Seedelfs finds the pair new, and the next sync reads the list and posts it.
+    // Listed at no mint (W8): the take's look at the Seedelfs and the syncs after it post nothing for it.
     await synced(bob);
     await synced(bob);
+    await expect(alice.messaging.start("preprod", SECOND, "already?")).rejects.toThrow(NoCertificate);
+    // Nor turned on before a view shows it at that register.
+    await expect(bob.messaging.answerAt("preprod", SECOND, second, true)).rejects.toThrow(/isn't this wallet's/);
+    // The view shows it: turned on, listed at the press, and a first message to it taken.
+    bob.kept = undefined;
+    await bob.messaging.answerAt("preprod", SECOND, second, true);
+    await bob.messaging.whenIdle();
     const cid = await alice.messaging.start("preprod", SECOND, "to your new Seedelf");
     await alice.messaging.whenIdle();
     await synced(bob);
     expect(await requestsOf(bob)).toEqual([cid]);
   });
 
-  it("adopts a Seedelf minted here before 1.10.0, at the register the first kept view shows, on (handles-lifecycle#4)", async () => {
+  it("adopts a Seedelf minted here before 1.10.0, at the register the first kept view shows, off until its switch is on (handles-lifecycle#4)", async () => {
     const relay = fakeRelay(clock);
     const directory: Directory = new Map();
     const alice = await party(12, relay, directory, ALICE_SEEDELF);
@@ -249,7 +257,13 @@ describe("which Seedelfs take first messages, over time (W12)", { timeout: 30_00
     bob.own.push({ name: BOB_SEEDELF, register });
     directory.set(BOB_SEEDELF, register);
     await rememberMint(bob.store, "preprod", BOB_SEEDELF, "account", 0);
-    await turnOn(alice, bob);
+    await turnOn(alice);
+    await bob.messaging.switch("preprod", true);
+    await bob.messaging.whenIdle();
+    // Made here, its own to show; off, as every Seedelf is until its own switch is turned on (the 55h gate's W8).
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: true, on: false }]);
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
+    await bob.messaging.whenIdle();
     expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: true, on: true }]);
     const cid = await alice.messaging.start("preprod", BOB_SEEDELF, "an old friend");
     await alice.messaging.whenIdle();

@@ -7,9 +7,10 @@
 // the worker, about 7 s and sometimes much more: the two-wallet test allows
 // for it. Once answered, the wallet that wrote first shows the other its
 // Seedelf (protocol.md §19), which the other checks on the chain at its
-// press (the 1.10.0 gate's W2) and names. A Seedelf this browser didn't mint
-// takes first messages only once it's turned on (W8): each wallet here holds
-// one from the recorded contract, so each turns its own on first.
+// press (the 1.10.0 gate's W2) and names. No Seedelf takes first messages
+// until it's turned on by its own switch, one this browser minted too (the
+// 55h gate's W8): each wallet here holds one from the recorded contract, so
+// each turns its own on first.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,8 +103,9 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   // the same on every network.
   await expect(page.getByRole("switch", { name: "Turn on Messages" })).toBeVisible();
   await expect(page.getByTestId("messages-test-wallet")).toHaveText("Messages are a test for now: use a wallet that isn't your mainnet wallet.");
-  // And what turning it on tells everyone, before the press (chunk 55's call 2, 55f): the list is public.
-  await expect(page.getByTestId("messages-lists")).toHaveText("Turning Messages on lists your Seedelfs publicly as taking messages.");
+  // And what turning a Seedelf on tells everyone, before the press (chunk 55's call 2, 55f): the list is public, and a
+  // Seedelf goes on it at its own switch alone (the 55h gate's W8).
+  await expect(page.getByTestId("messages-lists")).toHaveText("Once Messages is on, each Seedelf you turn on is listed publicly as taking messages.");
   await expect(page.getByTestId("messages-closed")).toHaveCount(0);
 
   // Never to one's own Seedelf.

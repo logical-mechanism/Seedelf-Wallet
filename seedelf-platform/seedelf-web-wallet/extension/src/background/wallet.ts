@@ -247,8 +247,9 @@ export interface Keys {
   /**
    * Seedelf Messaging's own key x_m, one a network Messages is open on (chunk 55's 55e; protocol.md §21.2): derived from
    * the phrase beside the Seedelf key, never from it, at account 0 as it is, and freed at a lock with the rest. A
-   * network Messages isn't open on gets none, so no unused key sits in memory. Messages reads, writes and proves with it
-   * alone; the Seedelf key makes only a Seedelf's certificate (messaging.ts).
+   * network Messages isn't open on gets none; one it's open on gets its key at every unlock, account switch and worker
+   * start, its switch on or off (`derive`), so it sits in memory while unlocked even where Messages was never turned on.
+   * Messages reads, writes and proves with it alone; the Seedelf key makes only a Seedelf's certificate (messaging.ts).
    */
   messaging: Partial<Record<NetworkName, Wasm.MessagingKey>>;
 }

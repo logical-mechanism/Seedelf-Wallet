@@ -679,8 +679,10 @@ export const SWITCH_AT_STAKE = () => t("worker.account.onItsWay");
  * a chain through Lovejoin being sent, a mix from the public account that
  * may have gone through (final review F1), a payment whose parts still wait
  * to go (1.6.0's release review: Koios answered its first, so nothing else
- * listed it, and the wallet went at the first yes, the rest with it). A
- * network whose records won't read says so. Throws if locked.
+ * listed it, and the wallet went at the first yes, the rest with it),
+ * withdrawals that still wait to take its Seedelfs off Messages' list (the
+ * 55h gate's W2: the reset deletes their queue, and those Seedelfs stay
+ * listed). A network whose records won't read says so. Throws if locked.
  */
 async function atStake(ctx: Context): Promise<AtStake[]> {
   if ((await ctx.wallet.state()) !== "unlocked") throw new WalletLocked(t("worker.locked"));
@@ -695,7 +697,8 @@ async function atStake(ctx: Context): Promise<AtStake[]> {
       const partsWaiting = ((await ctx.parts?.waiting(network)) ?? [])
         .filter((p) => p.session === undefined)
         .map(({ sent, total }) => ({ sent, total }));
-      if (maybeSent || sessions.length || chainSending || mixMaybeSent || partsWaiting.length) {
+      const withdrawals = await ctx.messaging.withdrawalsAtStake(network);
+      if (maybeSent || sessions.length || chainSending || mixMaybeSent || partsWaiting.length || withdrawals.waiting || withdrawals.checking) {
         found.push({
           network,
           ...(maybeSent ? { maybeSent } : {}),
@@ -703,6 +706,7 @@ async function atStake(ctx: Context): Promise<AtStake[]> {
           chainSending,
           ...(mixMaybeSent ? { mixMaybeSent } : {}),
           ...(partsWaiting.length ? { partsWaiting } : {}),
+          ...(withdrawals.waiting ? { withdrawalsWaiting: withdrawals.waiting } : withdrawals.checking ? { withdrawalsChecking: true as const } : {}),
         });
       }
     } catch {

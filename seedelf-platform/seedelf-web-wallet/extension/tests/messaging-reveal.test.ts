@@ -13,7 +13,7 @@ import { type Inbox, revealedRegistersFrom } from "../src/background/messaging";
 import { rememberRegister } from "../src/background/minted-by";
 import { outpoint } from "../src/background/spent";
 import { koiosPreprod, testBalances, transferPreprod, vectors } from "./fakes";
-import { ALICE_SEEDELF, another, BOB_SEEDELF, certificateOf, fileOf, loadTestWasm, pair, type Party, PASSWORD, synced, talking, texts, turns } from "./messaging-harness";
+import { ALICE_SEEDELF, another, BOB_SEEDELF, certificateOf, fileOf, listed, loadTestWasm, pair, type Party, PASSWORD, relist, synced, talking, texts, turns } from "./messaging-harness";
 
 const last = async (p: Party, cid: string) => (await p.messaging.thread("preprod", cid)).messages.at(-1)!;
 const record = (p: Party, cid: string) => fileOf(p, cid);
@@ -99,7 +99,7 @@ describe("the verified reveal in the worker (protocol.md §19)", { timeout: 30_0
   });
 
   it("fails one whose register the chain no longer gives its name, never naming it; shown again, it verifies", async () => {
-    const { alice, bob, directory } = await pair();
+    const { relay, alice, bob, directory } = await pair();
     const cid = await talking(alice, bob);
     await alice.messaging.reveal("preprod", cid, ALICE_SEEDELF);
     await alice.messaging.whenIdle();
@@ -118,8 +118,11 @@ describe("the verified reveal in the worker (protocol.md §19)", { timeout: 30_0
     expect(JSON.stringify(await bob.store.get("messaging.preprod"))).not.toContain(ALICE_SEEDELF);
 
     // Shown again: for the register a contract read finds now, even where Alice's kept view still has the old one. Her
-    // browser put it there.
+    // browser put it there, and listed it there from another browser of hers (her switch here needs a view that shows
+    // it, the 55h gate's W8).
     await madeHere(alice, ALICE_SEEDELF, now);
+    await listed(relay, alice, ALICE_SEEDELF, now);
+    await relist(alice);
     alice.own = [{ name: ALICE_SEEDELF, register: now }];
     alice.kept = [{ name: ALICE_SEEDELF, register: was }];
     await alice.messaging.reveal("preprod", cid, ALICE_SEEDELF);
@@ -215,6 +218,9 @@ describe("the verified reveal in the worker (protocol.md §19)", { timeout: 30_0
     await madeHere(alice, SECOND, second);
     alice.own.push({ name: SECOND, register: second });
     directory.set(SECOND, second);
+    // Turned on by its own switch, and so listed (the 55h gate's W8).
+    await alice.messaging.answerAt("preprod", SECOND, second, true);
+    await alice.messaging.whenIdle();
     await alice.messaging.reveal("preprod", cid, ALICE_SEEDELF);
     await alice.messaging.reveal("preprod", cid, SECOND);
     await alice.messaging.whenIdle();
@@ -238,9 +244,12 @@ describe("the verified reveal in the worker (protocol.md §19)", { timeout: 30_0
     thread = await bob.messaging.thread("preprod", cid);
     expect(thread.messages.at(-1)!.reveal).toEqual({ status: "failed" });
     expect(thread.conversation.revealed?.name).toBe(SECOND);
-    // Shown again for the register it holds now, where Alice's browser put it: the newer names the other side.
+    // Shown again for the register it holds now, where Alice's browser put it, turned on there by its own switch (the
+    // 55h gate's W8): the newer names the other side.
     await madeHere(alice, ALICE_SEEDELF, directory.get(ALICE_SEEDELF)!);
     alice.own[0] = { name: ALICE_SEEDELF, register: directory.get(ALICE_SEEDELF)! };
+    await alice.messaging.answerAt("preprod", ALICE_SEEDELF, directory.get(ALICE_SEEDELF)!, true);
+    await alice.messaging.whenIdle();
     await alice.messaging.reveal("preprod", cid, ALICE_SEEDELF);
     await alice.messaging.whenIdle();
     await synced(bob);

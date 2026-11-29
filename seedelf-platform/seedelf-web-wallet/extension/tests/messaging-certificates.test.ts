@@ -373,7 +373,7 @@ describe("the wallet's own certificates (protocol.md §21.8)", { timeout: 120_00
     expect((await listOf(bob)).elsewhere).toHaveLength(1);
   });
 
-  it("are spaced through the alarm: the first at once, each next a random wait after the last, none without a run", async () => {
+  it("go at each Seedelf's press at once, and apart through the alarm where the wallet posts several by itself: the first at once, each next a random wait after the last, none without a run", async () => {
     const relay = checkedRelay();
     const directory: Directory = new Map();
     // The worker's own spacing (CERTIFICATE_SPACING_MS), not the harness's none.
@@ -385,9 +385,18 @@ describe("the wallet's own certificates (protocol.md §21.8)", { timeout: 120_00
       directory.set(name, register);
       await rememberRegister(bob.store, "preprod", name, register);
     }
-    const start = clock.now;
+    // Each turned on by its own switch: posted at its press, never a spacing after the last (the 55h gate's W8).
     await turnOn(bob);
     const count = () => relay.certificatesIn("preprod").length;
+    expect(count()).toBe(3);
+    // The relay drops all three (a list it lost, say): the next unlock's pass posts them again by itself, apart.
+    for (const certificate of relay.certificatesIn("preprod")) relay.removeCertificate("preprod", certificate);
+    await busyFor(CERTIFICATE_SPACING_MS.most + 1000, bob);
+    const start = clock.now;
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    await bob.messaging.syncAll(["preprod"]);
+    await bob.messaging.whenIdle();
     expect(count()).toBe(1);
     const queue = (await listOf(bob)).queue;
     expect(queue).toHaveLength(2);
@@ -661,8 +670,12 @@ describe("withdrawing the wallet's own certificates (protocol.md §21.7; chunk 5
     expect(bob.trace.filter((s) => /^(GET|POST) /.test(s)).sort()).toEqual([`GET /messaging/v1/preprod/certificates`, `POST ${WITHDRAWALS}`]);
     // The removal on the list: Alice's next read drops it, and Bob's Seedelf takes no first message from her.
     await expect(alice.messaging.start("preprod", BOB_SEEDELF, "still there?")).rejects.toThrow(NoCertificate);
-    // Turned on again: the list read, and a certificate made and posted again.
+    // Messages turned on again: the list read, nothing listed by itself (the 55h gate's W8); then the Seedelf's own
+    // switch, and a certificate made and posted again.
     await bob.messaging.switch("preprod", true);
+    await bob.messaging.whenIdle();
+    expect(onList(relay, BOB_SEEDELF, register)).toEqual([]);
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     await bob.messaging.whenIdle();
     expect(onList(relay, BOB_SEEDELF, register)).toHaveLength(1);
     const cid = await alice.messaging.start("preprod", BOB_SEEDELF, "back again");
@@ -756,18 +769,24 @@ describe("withdrawing the wallet's own certificates (protocol.md §21.7; chunk 5
     expect(withdrawn(bob)).toBe(1);
   });
 
-  it("drop one still waiting where its Seedelf is turned on again: its certificate stays listed", async () => {
+  it("drop one still waiting where its Seedelf is turned on again by its own switch: its certificate stays listed", async () => {
     const { relay, bob } = await pair();
     const register = bob.own[0]!.register;
-    // The relay unreachable at the switch off: the withdrawal waits.
-    relay.up = false;
+    // Withdrawals can't go now: the switch off's waits.
+    const real = relay.fetch;
+    relay.fetch = async (url, init) => (url.endsWith("/withdrawals") ? Promise.reject(new TypeError("Failed to fetch")) : real(url, init));
     await bob.messaging.switch("preprod", false);
     await bob.messaging.whenIdle();
     expect((await listOf(bob)).queue).toMatchObject([{ withdraw: true }]);
-    relay.up = true;
+    // Messages on again turns no Seedelf on (the 55h gate's W8): the withdrawal still waits. Its own switch drops it.
     await bob.messaging.switch("preprod", true);
     await bob.messaging.whenIdle();
+    expect((await listOf(bob)).queue).toMatchObject([{ withdraw: true }]);
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
+    await bob.messaging.whenIdle();
     expect((await listOf(bob)).queue).toEqual([]);
+    relay.fetch = real;
+    await synced(bob);
     expect(onList(relay, BOB_SEEDELF, register)).toHaveLength(1);
     expect(marked(bob)).toBe(false);
   });
