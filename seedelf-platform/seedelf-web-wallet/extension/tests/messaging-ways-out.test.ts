@@ -283,6 +283,8 @@ describe("what runs first at a tick (W13)", { timeout: 30_000 }, () => {
     await bob.messaging.start("mainnet", BOB_SEEDELF.replace("626f62", "616c696365"), "on mainnet").catch(() => undefined);
     await bob.messaging.whenIdle();
     await bob.messaging.switch("mainnet", false);
+    // Its switch off's read of the whole list, and its pass, done (review 4's #5): what's left is the off network's tidying.
+    await bob.messaging.whenIdle();
     return { relay, alice, bob, cid };
   }
 

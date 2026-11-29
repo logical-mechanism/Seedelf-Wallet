@@ -168,10 +168,18 @@ Today Messages names no Seedelf to any server, and nothing public says which See
     - A copy never read here (a second browser of the phrase, the relay out of reach at the turn-on) counted as the whole list, so the switch off withdrew nothing, for good. A missing record now counts as part of the list while the switch is on or a switch off's mark stands. A wallet that never turned Messages on still asks the relay nothing.
     - Start Messages again went on past a failed read of the list record and deleted the inbox, whose choices named the pairs to withdraw. It now stops before anything goes, and pressed again starts again.
     - The edge's traffic allowances' 503s held only certificates' posts. They hold a withdrawal's too now (§21.8 says so).
+    - **The owner's call (2026-11-28): "The privacy leak you found needs to be fixed now."** The read from the list's start that `ownNoted` made, once the wallet's own Seedelf proved to be among those its copy let go, told the relay operator that this address held one of the oldest Seedelfs (past the copy's 256 KiB room; with the list just past it, one or two). The same forgetting made a turn-on or Show my Seedelf post a listing a wallet that remembered wouldn't. Fixed so that no read of the list depends on which Seedelfs are the wallet's, as the pool's don't:
+      - a copy reads nothing until the wallet's own Seedelfs on that network are known from its view of the contract, once for the copy (`viewed`), so the room never lets one go unknown;
+      - the read from the start is gone: one learned after the copy let it go marks the copy `missing`, no withdrawals' pass on it is full, and the next read every wallet makes from the start (a gap, a switch off, a new copy) finds it;
+      - every switch off reads the whole list once from its start (`fromStart`), whatever the copy holds;
+      - the mark's removal stops the alarm where nothing else needs it.
+
+      A test runs a wallet holding the list's oldest Seedelf and one holding none through the same restore, unlock and syncs, and their reads of the list are the same, from the start and on.
   - **Left, in the 1.10.x list:**
     - A Remove on a copy that's part of the list, below. The chain check heals it.
-    - The read from the list's start that `ownNoted` makes, once the wallet's own Seedelf proves to be among those its copy let go, tells the relay operator that this address holds one of the oldest groups. That happens only past the copy's 256 KiB room. Not reading again would bring back W-B. It goes with the room's look before mainnet.
     - A test gap: no test reaches the preprod 429 at the moment of the ask (`Unchecked::Window`, the window filling between the price check and the ask); the path reads right.
+    - A view of the contract that doesn't show one of the wallet's old Seedelfs yet, at a copy's first read past the room, still lets its certificate go until the next read from the start; meanwhile a turn-on of it posts a listing (answered `already`). Narrow: it needs the data source to miss a Seedelf it already holds.
+    - A press made before a copy's first view of the contract (once a copy, in the seconds after a restore) is refused as `listOffline`, "Can't reach the server…", whose "Try again shortly" is right but whose reason isn't. Words of its own need en, es and ja.
 - **Left for 1.10.x:**
   - from round 3, the relay:
     - two unclean restores from one snapshot, with every save failing between them and both within about 72 minutes, give out the same numbers, so a reader can miss an entry until the next gap;
@@ -185,7 +193,7 @@ Today Messages names no Seedelf to any server, and nothing public says which See
   - a withdrawal made from the wallet's own messaging register and a listing digest, without the certificate's bytes. Today an `already` naming other bytes has the wallet read the list on for them; since round 3 it does so with Messages off too, so a switch off before that read ends no longer leaves the certificate listed;
   - a lock between a Remove's mark and its queuing loses that Seedelf's withdrawal (the relay's chain check takes it down, within a day on preprod);
   - a Remove made while the copy is part of the list, with its certificate not yet on the copy, loses its withdrawal: the pair is forgotten before a pass on the whole copy can find it (round 3's worker fixer; the chain check takes it down, as above);
-  - the copy's cap and preprod's per-Seedelf lookup, to look at again before mainnet, with review 4's from-the-start read past the room (above) and a test of the preprod 429 at the ask.
+  - the copy's cap and preprod's per-Seedelf lookup, to look at again before mainnet, with a test of the preprod 429 at the ask.
 
 - **x_m's derivation** in seedelf-crypto, beside v1, with its own vectors file, frozen when mainnet opens.
 - **The certificate** in seedelf-messaging: making, checking, its bytes. Its vectors are `messaging_certificate_v1.json`, recorded by `RECORD_MESSAGING_CERTIFICATE_VECTORS=1` [choice].

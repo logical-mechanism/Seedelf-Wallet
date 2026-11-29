@@ -11,7 +11,8 @@
 // own step. W-G: a Remove's withdrawal is never dropped as a turn-on. W-H: the test relay answers as the relay does.
 // Review 4 of those fixes (2026-11-28) added three: a copy never read isn't whole where the wallet may hold listings,
 // Start again stops before anything goes where the list record's read fails, and the edge's traffic allowances hold
-// a withdrawal too.
+// a withdrawal too. And its #5, the owner's call to fix at once: no read of the list depends on which Seedelfs are the
+// wallet's (a copy reads nothing until they're known, and every switch off reads the whole list once).
 import type * as WasmTypes from "@seedelf/wasm";
 import { describe, expect, it } from "vitest";
 
@@ -309,7 +310,9 @@ describe("W-A: a withdrawals' pass on part of the list (protocol.md §21.7)", { 
     expect(marked(restored)).toBe(false);
   });
 
-  it("holds what was so: off, nothing is read where the copy is whole, and a Remove with Messages never on asks nothing", async () => {
+  it("off, the whole list is read once from its start, whatever the copy holds, as every wallet's switch off reads it; and a Remove with Messages never on asks nothing", async () => {
+    // Review 4's #5: a read the wallet's own Seedelfs decide on tells the relay which are its; the switch off's is
+    // every wallet's, and finds the withdrawals on the whole list whatever the copy let go.
     const relay = checkedRelay();
     const bob = await party(24, relay, new Map(), BOB_SEEDELF);
     await turnOn(bob);
@@ -320,7 +323,10 @@ describe("W-A: a withdrawals' pass on part of the list (protocol.md §21.7)", { 
       await busyFor(20 * 60_000, bob);
       await alarm(bob);
     }
-    expect(requests(bob)).toEqual([`POST ${WITHDRAWALS}`]);
+    expect(requests(bob).filter((r) => r.startsWith("GET "))).toEqual([`GET ${CERTIFICATES}`]);
+    expect(withdrawn(bob)).toBe(1);
+    expect(relay.certificatesIn("preprod")).toEqual([]);
+    expect(marked(bob)).toBe(false);
     // Carol never turned Messages on: her Seedelf's Remove marks, passes and asks the relay nothing.
     const carol = await party(15, relay, new Map(), CAROL_SEEDELF);
     await forgetRegisters(carol.store, "preprod", CAROL_SEEDELF);
@@ -398,30 +404,104 @@ describe("W-B: the copy's room and the wallet's own Seedelfs (protocol.md §21.7
     expect(relay.certificatesIn("preprod")).not.toContain(own);
   });
 
-  it("one let go before the wallet's Seedelfs were known is read again from the list's start once they are, and nothing is posted for it", async () => {
+  it("a copy reads nothing until the wallet has learned its own Seedelfs, so its first read keeps them, and nothing is read from the start for them", async () => {
+    // Review 4's #5: a first read before the view let the wallet's own go, and the read from the start that fetched it
+    // back told the relay this address held one of the Seedelfs a copy lets go.
     const { relay, directory, bob, own } = await crowded();
     const restored = await party(24, relay, directory, undefined, { listRoomBytes: 2400 });
     const register = bob.own[0]!.register;
     restored.own.push({ name: BOB_SEEDELF, register });
-    // No view of the contract kept yet as the list is first read (a sync right after an unlock).
+    // No view of the contract kept yet (a restore, a sync right after an unlock): the list waits for one.
     restored.keptView = false;
-    await turnOn(restored);
-    const first = await listOf(restored);
-    expect(first.certificates).not.toContain(own);
-    expect(first.evicted).not.toBe("");
-    // The view kept: the Seedelf is the wallet's own, and the next read of the list goes from its start for it.
+    await restored.messaging.switch("preprod", true);
+    await restored.messaging.whenIdle();
+    await synced(restored);
+    expect(listReads(restored)).toEqual([]);
     restored.keptView = true;
+    await synced(restored);
+    const first = await listOf(restored);
+    expect(first.trimmed).toBe(true);
+    expect(first.certificates).toContain(own);
     restored.trace.length = 0;
     await restored.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     await restored.messaging.whenIdle();
-    await synced(restored);
-    expect(restored.trace).toContain(`GET ${CERTIFICATES}`);
-    expect((await listOf(restored)).certificates).toContain(own);
+    for (let i = 0; i < 2; i++) await synced(restored);
     expect(posted(restored)).toBe(0);
+    expect(restored.trace).not.toContain(`GET ${CERTIFICATES}`);
+    // And once learned, a lock's empty view waits for nothing: what was learned stands.
+    restored.keptView = false;
+    await restored.wallet.lock();
+    await restored.wallet.unlock(PASSWORD);
+    await synced(restored);
+    expect(listReads(restored).length).toBeGreaterThan(0);
+    expect(restored.trace).not.toContain(`GET ${CERTIFICATES}`);
     await restored.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
     await restored.messaging.whenIdle();
     expect(withdrawn(restored)).toBe(1);
     expect(relay.certificatesIn("preprod")).not.toContain(own);
+  });
+
+  it("one learned only after the copy let it go is found by the next read from the list's start, however many reads that takes, and none is made for it", async () => {
+    const relay = checkedRelay();
+    const directory: Directory = new Map();
+    const bob = await party(24, relay, directory, BOB_SEEDELF);
+    await turnOn(bob);
+    const [own] = relay.certificatesIn("preprod");
+    for (let i = 0; i < 20; i++) relay.putCertificate("preprod", strangers(strange("7b10", i)).certificates[0]!);
+    const restored = await party(24, relay, directory, undefined, { listRoomBytes: 2400 });
+    restored.own.push({ name: BOB_SEEDELF, register: bob.own[0]!.register });
+    const missing = async () => (await restored.store.get<{ missing?: true }>("messagingList.preprod"))?.missing === true;
+    // A view that doesn't show the Seedelf yet (its data source behind): the copy's first read lets it go.
+    restored.kept = [];
+    await restored.messaging.switch("preprod", true);
+    await restored.messaging.whenIdle();
+    for (let i = 0; i < 2; i++) await synced(restored);
+    expect((await listOf(restored)).certificates).not.toContain(own);
+    // The view shows it now, at the next unlock's read: the copy is missing it, and nothing is read from the list's start
+    // for it.
+    restored.kept = undefined;
+    await restored.wallet.lock();
+    await restored.wallet.unlock(PASSWORD);
+    restored.trace.length = 0;
+    for (let i = 0; i < 2; i++) await synced(restored);
+    expect(listReads(restored).length).toBeGreaterThan(0);
+    expect(restored.trace).not.toContain(`GET ${CERTIFICATES}`);
+    expect(await missing()).toBe(true);
+    // The switch off reads the whole list from its start, 16 pages a read and one entry a page here: two reads.
+    relay.listPageCount = 1;
+    await restored.messaging.switch("preprod", false);
+    await restored.messaging.whenIdle();
+    for (let i = 0; i < 4; i++) {
+      await busyFor(11 * 60_000, restored);
+      await alarm(restored);
+    }
+    expect(restored.trace.filter((r) => r === `GET ${CERTIFICATES}`)).toHaveLength(1);
+    expect(listReads(restored).length).toBeGreaterThan(16);
+    expect(await missing()).toBe(false);
+    expect(marked(restored)).toBe(false);
+    expect(restored.alarm.on).toBe(false);
+  });
+
+  it("the list's reads don't depend on whose Seedelfs it holds: a wallet holding its oldest and one holding none of it ask the same", async () => {
+    const { relay, directory, bob } = await crowded();
+    const shapes = async (words: number, owner: boolean) => {
+      const p = await party(words, relay, directory, undefined, { listRoomBytes: 2400 });
+      if (owner) p.own.push({ name: BOB_SEEDELF, register: bob.own[0]!.register });
+      p.keptView = false;
+      await p.messaging.switch("preprod", true);
+      await p.messaging.whenIdle();
+      await synced(p);
+      p.keptView = true;
+      for (let i = 0; i < 3; i++) await synced(p);
+      await p.wallet.lock();
+      await p.wallet.unlock(PASSWORD);
+      for (let i = 0; i < 2; i++) await synced(p);
+      expect(posted(p)).toBe(0);
+      return listReads(p).map((r) => (r === `GET ${CERTIFICATES}` ? "from the start" : "on"));
+    };
+    const holding = await shapes(24, true);
+    expect(holding).toContain("from the start");
+    expect(holding).toEqual(await shapes(15, false));
   });
 });
 

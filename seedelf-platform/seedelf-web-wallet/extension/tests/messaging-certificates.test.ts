@@ -656,8 +656,9 @@ describe("withdrawing the wallet's own certificates (protocol.md §21.7; chunk 5
     expect(onList(relay, BOB_SEEDELF, register)).toEqual([]);
     expect((await listOf(bob)).queue).toEqual([]);
     expect(marked(bob)).toBe(false);
-    // Nothing else asked of the relay with the switch off: no page, no certificate.
-    expect(bob.trace.filter((s) => /^(GET|POST) /.test(s))).toEqual([`POST ${WITHDRAWALS}`]);
+    // Nothing else asked of the relay with the switch off but its read of the whole list from its start, every wallet's
+    // switch off's (review 4's #5): no page of the pool, no certificate.
+    expect(bob.trace.filter((s) => /^(GET|POST) /.test(s)).sort()).toEqual([`GET /messaging/v1/preprod/certificates`, `POST ${WITHDRAWALS}`]);
     // The removal on the list: Alice's next read drops it, and Bob's Seedelf takes no first message from her.
     await expect(alice.messaging.start("preprod", BOB_SEEDELF, "still there?")).rejects.toThrow(NoCertificate);
     // Turned on again: the list read, and a certificate made and posted again.

@@ -998,6 +998,9 @@ interface StoredList {
   evicted?: string;
   evictedAll?: true;
   own?: string;
+  viewed?: true;
+  missing?: true;
+  fromTop?: true;
 }
 
 /** The list record as this service works with it: each certificate in hex, by its listing digest, in the list's order. */
@@ -1051,6 +1054,24 @@ interface ListState {
    * certificate its turn-on uses and its turn-off withdraws.
    */
   own: Set<string>;
+  /**
+   * The wallet's own Seedelfs were noted from a view of the contract kept for this copy at least once (review 4's #5):
+   * until then nothing is read, so no read lets one of them go before they're known (`listNow`).
+   */
+  viewed: boolean;
+  /**
+   * One of the wallet's own Seedelfs, noted after the copy let it go (a view that didn't show it yet), may have a
+   * certificate the copy doesn't hold (review 4's #5). No read starts again from the list's start for it, which would
+   * tell the relay that this address holds one of the Seedelfs a copy lets go: it's found by the next read every wallet
+   * makes from there (a gap, a switch off, a new copy). Meanwhile no withdrawals' pass is full (`reconcile`).
+   */
+  missing: boolean;
+  /**
+   * The reads since the copy last began at the list's start (a read with no cursor, or a gap's page) went on from
+   * there, with none of the wallet's own let go since: the one that ends has seen every entry the list holds, so the
+   * copy is `missing` nothing then. Kept across reads, since one read takes at most LIST_PAGES_A_READ pages.
+   */
+  fromTop: boolean;
 }
 
 /**
@@ -2028,6 +2049,10 @@ export class MessagingService {
       // Off: the wallet's own certificates withdrawn from the list, the first at once, the rest apart, worked by the
       // alarm, which runs on while any waits (protocol.md §21.7, chunk 55's call 9).
       // A records' failure never keeps the switch on: its mark stays, and the next run sets the queue right.
+      // Every switch off reads the whole list once, from its start, the copy kept (review 4's #5): the same for every
+      // wallet, whatever its copy let go, so the withdrawals are found on all of it and the read says nothing of which
+      // Seedelfs are the wallet's.
+      if (open) await this.fromStart(network).catch(quietly);
       const due = open ? await this.reconcile(network).catch(quietly) : false;
       // Every network's withdrawals counted (L5): another's still waiting keeps the alarm on.
       await this.alarmAsNeeded();
@@ -4110,7 +4135,9 @@ export class MessagingService {
    * asks the probe's page.
    *
    * As it begins, the wallet's own Seedelfs are noted (`ownNoted`, W-B): no certificate of one is stepped over as let
-   * go, and where one newly noted was let go, the read goes from the list's start, so its certificates join the copy.
+   * go. Nothing is read before they've been noted from a view of the contract once for the copy (`viewed`), and no read
+   * goes from the list's start for one of them (review 4's #5): where one newly noted was let go, the copy is `missing`
+   * until the next read every wallet makes from there.
    */
   private async listNow(network: NetworkName, pin: PhrasePin): Promise<ListRead> {
     const on = await this.isOn(network);
@@ -4134,11 +4161,22 @@ export class MessagingService {
     try {
       const noted = await this.ownNoted(network, held);
       if (noted.changed) changed = true;
-      // One of the wallet's own among the Seedelfs the copy let go: from the list's start, the copy kept.
-      if (noted.again) cursor = undefined;
     } catch (e) {
       if (e instanceof WalletLocked) return "failed";
       throw e;
+    }
+    // Nothing read until the wallet's own Seedelfs on this network are known from its view of the contract, kept by the
+    // wallet's own reads of it (Messages never reads it, W1), once for this copy (review 4's #5): so the room never lets
+    // one go unknown, and no read is ever made again for one. Asked again at the next sync.
+    if (!held.viewed) {
+      await this.askList(network);
+      return "failed";
+    }
+    // A read with no cursor begins at the list's start, as a gap's page does (below): the reads from there on, to the
+    // list's end, find every certificate the copy may be `missing`.
+    if (cursor === undefined && !held.fromTop) {
+      held.fromTop = true;
+      changed = true;
     }
     let read: ListRead = "failed";
     /** The Seedelfs the copy holds a certificate of, where the copy's room let some go by no name (`evictedAll`). */
@@ -4164,7 +4202,8 @@ export class MessagingService {
       if (page.gap) {
         // Entries after the copy's cursor were lost, or the cursor isn't one the list gave out: the copy goes, and the
         // page starts from the oldest entry the list holds.
-        if (held.certificates.size || held.trimmed) changed = true;
+        if (held.certificates.size || held.trimmed || !held.fromTop) changed = true;
+        held.fromTop = true;
         held.certificates.clear();
         // Started again from the list's oldest: nothing has gone past the room since.
         held.trimmed = false;
@@ -4211,6 +4250,10 @@ export class MessagingService {
       held.behind = behind;
       changed = true;
     }
+    if (read === "ended" && held.fromTop && held.missing) {
+      held.missing = false;
+      changed = true;
+    }
     if (changed) {
       held.dirty = true;
       await this.writeList(network, held, false);
@@ -4232,12 +4275,14 @@ export class MessagingService {
    * Notes in `held` the wallet's own Seedelfs on `network` (`own`, the third review's W-B), each by `groupHash`: those
    * its kept view of the contract shows under its key now (no request: a lane's look, at a record no envelope sizes),
    * with the pairs its passes named (`pairs`, `intents`, the queue's). With no view kept (right after an unlock), what
-   * was noted before stands beside those pairs. `changed`: whether `held` did. `again`: one of them is among the
-   * Seedelfs the copy let go, by name (`evicted`, which then forgets it), or, newly noted, may be among those it let go
-   * by no name (`evictedAll`, the copy holding none of its certificates): the copy is to be read again from the list's
-   * start, where its certificates are no longer stepped over.
+   * was noted before stands beside those pairs. A view seen marks the copy `viewed`. `changed`: whether `held` did.
+   * Where one of them is among the Seedelfs the copy let go, by name (`evicted`, which then forgets it), or, newly
+   * noted, may be among those it let go by no name (`evictedAll`, the copy holding none of its certificates), the copy
+   * is `missing` (review 4's #5): never read again from the list's start for it, since only a wallet holding one of
+   * the Seedelfs a copy lets go would; the next read every wallet makes from there finds its certificates, no longer
+   * stepped over.
    */
-  private async ownNoted(network: NetworkName, held: ListState): Promise<{ changed: boolean; again: boolean }> {
+  private async ownNoted(network: NetworkName, held: ListState): Promise<{ changed: boolean }> {
     let view: Array<{ name: string; register: RegisterHex }> | undefined;
     try {
       view = await this.deps.ownSeedelfs(network, false);
@@ -4253,18 +4298,27 @@ export class MessagingService {
     }
     for (const s of view ?? []) if (isRegister(s.register)) named.add(groupHash(pairKey(s.name, s.register)));
     const own = view ? named : new Set([...held.own, ...named]);
-    let again = false;
+    let missing = false;
     let present: Set<string> | undefined;
     for (const hash of own) {
-      if (held.evicted.delete(hash)) again = true;
+      if (held.evicted.delete(hash)) missing = true;
       else if (held.evictedAll && !held.own.has(hash)) {
         present ??= new Set([...this.groupsOf(held)].map(groupHash));
-        if (!present.has(hash)) again = true;
+        if (!present.has(hash)) missing = true;
       }
     }
-    const changed = again || own.size !== held.own.size || [...own].some((hash) => !held.own.has(hash));
+    let changed = missing || own.size !== held.own.size || [...own].some((hash) => !held.own.has(hash));
     held.own = own;
-    return { changed, again };
+    if (missing) {
+      held.missing = true;
+      // The reads under way may have stepped over its certificates already: only a read from the start counts now.
+      held.fromTop = false;
+    }
+    if (view && !held.viewed) {
+      held.viewed = true;
+      changed = true;
+    }
+    return { changed };
   }
 
   /** The Seedelfs `held`'s copy holds a certificate of, by `pairKey`. */
@@ -4358,6 +4412,9 @@ export class MessagingService {
       evicted: new Set(typeof stored?.evicted === "string" && /^([0-9a-f]{16})*$/.test(stored.evicted) ? (stored.evicted.match(/.{16}/g) ?? []) : []),
       evictedAll: stored?.evictedAll === true,
       own: new Set(typeof stored?.own === "string" && /^([0-9a-f]{16})*$/.test(stored.own) ? (stored.own.match(/.{16}/g) ?? []) : []),
+      viewed: stored?.viewed === true,
+      missing: stored?.missing === true,
+      fromTop: stored?.fromTop === true,
     };
   }
 
@@ -4397,6 +4454,9 @@ export class MessagingService {
       ...(held.behind ? { behind: true as const } : {}),
       ...(held.intents.length ? { intents: held.intents } : {}),
       ...(held.own.size ? { own: [...held.own].join("") } : {}),
+      ...(held.viewed ? { viewed: true as const } : {}),
+      ...(held.missing ? { missing: true as const } : {}),
+      ...(held.fromTop ? { fromTop: true as const } : {}),
     };
     const evictedOf = () => ({
       ...(held.evicted.size ? { evicted: [...held.evicted].join("") } : {}),
@@ -5109,6 +5169,9 @@ export class MessagingService {
     if (!done?.full || done.id !== mark.id) return;
     if (mark.off && (await this.isOn(network))) return;
     await this.deps.local.remove(withdrawKey(network));
+    // The mark gone, a pass's or a post's: the alarm, which ran on for it, stops where nothing else needs it (a switch
+    // off's mark now goes at the pass after its read of the whole list, review 4's #5, after its last withdrawal).
+    await this.alarmAsNeeded();
   }
 
   /**
@@ -5126,6 +5189,22 @@ export class MessagingService {
    * again at the next unlock's run, or the next worker's. Nor on a copy that's only part of the list (`behind`, the third
    * review's W-A): the read that ends it asks for this pass again.
    */
+  /**
+   * Has `network`'s copy read the list again from its start, kept as it is (the switch off's, review 4's #5): its cursor
+   * gone, and part of the list (`behind`) until that read ends, so no withdrawals' pass on it is full before then (W-A).
+   * A step in the service's queue, with no request.
+   */
+  private fromStart(network: NetworkName): Promise<void> {
+    return this.serial(async () => {
+      const held = await this.listFor(network, phrasePin(), true);
+      if (held.cursor === undefined && held.behind) return;
+      delete held.cursor;
+      held.behind = true;
+      held.dirty = true;
+      await this.writeList(network, held, true);
+    });
+  }
+
   private reconcile(network: NetworkName): Promise<boolean> {
     return this.serial(async () => {
       const mark = await this.markOf(network);
@@ -5171,7 +5250,7 @@ export class MessagingService {
       }
       // In full: the mark's switch off written, no turn-off waiting for its choice, and the copy the whole list (W-A): on
       // part of it, a certificate of the wallet's own may be missing, and the read that ends it looks again (`listNow`).
-      const full = !(mark?.off && on) && held.intents.length === 0 && !held.behind;
+      const full = !(mark?.off && on) && held.intents.length === 0 && !held.behind && !held.missing;
       // This pass looked at the mark there as it began; one it wrote itself, for what it queued, too.
       if (held.queue.some((q) => q.withdraw) && mark === undefined && (await this.markOf(network)) === undefined) {
         await this.markWithdrawals(network, false);
