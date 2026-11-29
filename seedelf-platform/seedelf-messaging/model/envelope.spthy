@@ -4,6 +4,11 @@
  * message, in Tamarin. Chunk 54's 54b, its follow-up, and call 16. Run it
  * with ./check.sh; the README says what is modelled, what isn't, and why.
  *
+ * Every key here is a principal's messaging key x_m (chunk 55, protocol.md
+ * §21): it reads, holds the static DH and spends nothing. The Seedelf key x
+ * isn't in this model, since none of its rules takes it; session.spthy's
+ * -D=REVEAL and -D=CERTIFICATE have it, and the certificate.
+ *
  * Thirteen configurations, by flag:
  *   (none)                    the bare v1 envelope: anyone seals to a
  *                             re-randomized handle, and its key opens it;
@@ -81,9 +86,10 @@ restriction one_handle: "All P #i #j. OneHandle(P)@i & OneHandle(P)@j ==> #i = #
 
 /* ---- Handles and keys ---- */
 
-/* A Seedelf's datum register, as a root register (G, [x]G), as in
-   session.spthy. One key reads, spends and holds the static DH (protocol.md
-   §0); spending isn't modelled. */
+/* A Seedelf's messaging register M_S, as a root register (G, [x_m]G), as in
+   session.spthy: G stands for its hashed base h_S. ~ltk is the messaging
+   key x_m, which reads and holds the static DH; it spends nothing
+   (protocol.md §21.6), and the Seedelf key isn't here. */
 rule Handle:
   [ Fr(~ltk) ] --[ Handle($P, ~ltk), OneHandle($P) ]-> [ !Ltk($P, ~ltk), !Pk($P, 'g'^~ltk), Out('g'^~ltk) ]
 
@@ -334,10 +340,12 @@ rule R_Read_m1:
 
 /* ---- Another register of the reader's (§2, calls 13 and 16) ---- */
 
-/* Every principal's second Seedelf, (g2, [x]g2) with g2 = [d]G for a d no
-   one learns: knowing it would show the two handles are one key's, the link
-   in question. A sum of two handles is such a register too, and the
-   attacker knows its generator's log no better (README). */
+/* Every principal's second Seedelf's messaging register, (g2, [x_m]g2)
+   with g2 = [d]G for a d no one learns: that Seedelf's hashed base h_S,
+   whose log on the first's no one knows (protocol.md §21.3). Knowing it
+   would show the two handles are one key's, the link in question. A sum of
+   two handles is such a register too, and the attacker knows its
+   generator's log no better (README). */
 rule Second_handle:
   [ !Ltk(P, ~x), Fr(~d) ] --[ OneSecond(P) ]-> [ !Second(P, ~d), Out(<'g'^~d, ('g'^~d)^~x>) ]
 

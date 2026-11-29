@@ -1,15 +1,27 @@
 /*
  * Seedelf Messaging's one-to-one sessions: protocol.md §3 to §6, as built
- * (§16), in Tamarin. Chunk 54's 54b. Run it with ./check.sh; the README
- * says what is modelled, what isn't, and why.
+ * (§16), with §19's verified reveal and §21's two keys, in Tamarin. Chunk
+ * 54's 54b, and chunk 55's 55g. Run it with ./check.sh; the README says
+ * what is modelled, what isn't, and why.
  *
- * Six configurations, by flag, sharing the handles and first contact:
- *   (none)              the ratchet over two round trips, long-term keys and
+ * Two keys (chunk 55, protocol.md §21). Each principal's messaging key x_m
+ * is !Ltk, and its theft RevLtk: it does everything Messages does, as the
+ * one key did before chunk 55. Its Seedelf key x, the one that spends, is
+ * !Spend, and its theft RevSpend. Only -D=REVEAL and -D=CERTIFICATE have x,
+ * and among Messages' rules only the certificate's maker takes it
+ * (joint-security.md, rule 8). The other configurations' rules take x_m
+ * alone, and their text is the one-key model's (README).
+ *
+ * Seven configurations, by flag, sharing the handles and first contact:
+ *   (none)              the ratchet over two round trips, messaging keys and
  *                       the initiator's state stolen, and the sessions' lemmas;
  *   -D=RESPONDER_STATE  the same with the responder's state stolen instead;
  *   -D=CONTINUATIONS    §6's continuations instead of the ratchet, and theirs;
  *   -D=NO_CID_RULE      the sessions without §5's cid rule, to find a replay;
- *   -D=REVEAL           §19's verified reveal instead of the ratchet;
+ *   -D=REVEAL           §19's verified reveal instead of the ratchet, with
+ *                       Seedelfs on chain and their certificates (§21.4);
+ *   -D=CERTIFICATE      first contact written to a Seedelf through the
+ *                       certificate the list gives (§21.8), both keys stolen;
  *   -D=SKIPPED          the ratchet to a chain of two messages, read in either
  *                       order, and a kept skipped key stolen.
  * Tamarin's search grows with every rule that publishes a power of G, so
@@ -18,9 +30,10 @@
  *
  * Notation follows the spec: p0 is the conversation's base, Ai = [x_A]p0 is
  * R_A's public value, w0 = [x_B]p0 is R_B's, Ei the session ephemeral, Si,
- * S2, S3 the initiator's ratchet keys and T1, T2 the responder's. A point
- * [k]P is P^k. Principals are $Ini (wrote first) and $Rsp (was written to),
- * roles not people: every principal plays both.
+ * S2, S3 the initiator's ratchet keys and T1, T2 the responder's. x_A and
+ * x_B are each side's messaging key. A point [k]P is P^k. Principals are
+ * $Ini (wrote first) and $Rsp (was written to), roles not people: every
+ * principal plays both.
  */
 
 theory SeedelfMessagingSessions
@@ -48,7 +61,9 @@ restriction unique_cid: "All R c #i #j. RNewCid(R, c)@i & RNewCid(R, c)@j ==> #i
 
 /* ---- Handles and keys ---- */
 
-/* A Seedelf's datum register, as a root register (G, [x]G): README. */
+/* A Seedelf's messaging register M_S, as a root register (G, [x_m]G), G
+   standing for its hashed base h_S (README, assumption 3). ~ltk is the
+   messaging key x_m (protocol.md §21.2), which spends nothing. */
 rule Handle:
   [ Fr(~ltk) ] --[ Handle($P, ~ltk), OneHandle($P) ]-> [ !Ltk($P, ~ltk), !Pk($P, 'g'^~ltk), Out('g'^~ltk) ]
 
@@ -63,10 +78,69 @@ rule Key_on_honest_base:
 rule Key_on_attacker_base:
   [ !Ltk(P, ~x), In($k) ] --[ KeyOn(P, 'g'^$k, 'g'^($k*~x)) ]-> [ ]
 
+#ifdef REVEAL | CERTIFICATE
+
+/* ---- The Seedelf key and the certificate (§21), -D=REVEAL and -D=CERTIFICATE ---- */
+
+/* hbase is h_S, RFC 9380's hash to G1 of a Seedelf (§21.3): anyone computes
+   it and nobody knows its log, so it is a base the attacker raises only to
+   exponents it holds, as envelope.spthy's second handle g2 is. The model
+   has one network and one policy, so it hashes the name and the register.
+   cert is a certificate's proof (§21.4), a constructor with no destructor,
+   as the reveal's are: made with x, the key of the Seedelf's register, and
+   x_m, the key of its messaging register, over what its challenge binds. A
+   check takes each key from a principal's fact and states the real check's
+   equations by equality. A certificate by keys no principal holds isn't
+   here: a thief's own messaging key stands as a principal's stolen one,
+   and a principal's Seedelf needs that principal's x (README, assumption
+   15). */
+functions: hbase/3, cert/6
+restriction eq: "All x y #i. Eq(x, y)@i ==> x = y"
+
+/* Each principal's Seedelf key x, the one that spends: drawn apart from its
+   messaging key, as two HKDF outputs of one seed under two salts are
+   independent (§21.2). */
+rule Spend_key:
+  [ Fr(~x) ] --[ SpendKey($P, ~x), OneSpend($P) ]-> [ !Spend($P, ~x) ]
+
+restriction one_spend: "All P #i #j. OneSpend(P)@i & OneSpend(P)@j ==> #i = #j"
+
+rule Reveal_spend:
+  [ !Spend(P, x) ] --[ RevSpend(P) ]-> [ Out(x) ]
+
+/* A Seedelf on chain: a name, once, with a register of its owner's Seedelf
+   key. The attacker mints its own, with any register, a copy of another's
+   included. A name holds one register for good: moves aren't modelled. */
+rule Seedelf:
+  [ !Spend(P, ~x), Fr(~s) ]
+  --[ SeedelfOf(P, $N, 'g'^~s, ('g'^~s)^~x), OneName($N) ]->
+  [ !Seedelf(P, $N, 'g'^~s, ('g'^~s)^~x), !Chain($N, 'g'^~s, ('g'^~s)^~x), Out(<$N, 'g'^~s, ('g'^~s)^~x>) ]
+
+rule Seedelf_attacker:
+  [ In(<gS, uS>) ] --[ OneName($N), AttackerSeedelf($N) ]-> [ !Chain($N, gS, uS) ]
+
+restriction one_name: "All N #i #j. OneName(N)@i & OneName(N)@j ==> #i = #j"
+
+/* The owner certifies one of its Seedelfs (§21.4, §21.8): x for u_S on g_S
+   and x_m for m_S on h_S, under one proof. It goes to the list, which is
+   the network here: the attacker reads, withholds and replays it, as the
+   relay can. Of Messages' rules, the only one that takes x (rule 8). */
+rule Certify:
+  let mS = hbase(N, gS, uS)^~xm in
+  [ !Seedelf(P, N, gS, uS), !Spend(P, ~x), !Ltk(P, ~xm) ]
+  --[ Certified(P, N, gS, uS, mS) ]->
+  [ Out(<'certificate', N, gS, uS, mS, cert(~x, ~xm, N, gS, uS, mS)>) ]
+
+#endif
+
 /* ---- The initiator (§3) ---- */
 
+#ifdef not CERTIFICATE
+
 /* Both identities, F, SK with the static DH, RatchetInitAlice, and the
-   first first-contact message (N = 0). */
+   first first-contact message (N = 0). The reader's handle is an honest
+   read (README, assumption 3), which -D=CERTIFICATE shows is the Seedelf
+   owner's messaging register unless its Seedelf key was stolen first. */
 rule I_Start:
   let p0  = 'g'^~rb
       w0  = pkr^~rb
@@ -86,6 +160,42 @@ rule I_Start:
   [ !Base(~rb), !Conv($Ini, ~cid, ~rb, Ai, w0), !Side($Ini, ~cid, ~rb, Ai, w0),
     I1($Ini, $Rsp, ~cid, ~rb, Ai, w0, ~si, RK1),
     Out(<'0x01', F, h, aenc(~m1, ck_mk(CK), ad)>) ]
+
+#endif
+
+#ifdef CERTIFICATE
+
+/* The writer to a Seedelf N (§21.8): it reads N's register on chain, and a
+   certificate good for it from the list, which the attacker delivers or
+   withholds: its x half for that register, its x_m half for m_S on N's
+   h_S. Then the first message, as I_Start's, to that m_S's key. The checks
+   take each key from its fact, as the reveal's do, and use it nowhere
+   else: the writer holds neither (README, assumption 15). Its base is on G,
+   standing for h_S as every handle's base here does (assumption 3), so w0
+   is [x_m]p0 for the x_m the certificate names. The list's rule that good
+   certificates naming two m_S take no message isn't here: the attacker is
+   the list, and withholds either (README). */
+rule I_Start_to_a_Seedelf:
+  let mS  = hbase(N, gS, uS)^~xm
+      p0  = 'g'^~rb
+      w0  = ('g'^~xm)^~rb
+      Ai  = p0^~xi
+      Ei  = p0^~ei
+      Si  = p0^~si
+      F   = <~cid, $t, 'none', p0, Ai, Ei>
+      SK  = kdf_sk(w0^~ei, w0^~xi, F)
+      CK  = kdf_chain(SK, w0^~si)
+      h   = <Si, '0', '0'>
+      ad  = <~cid, p0, Ai, p0, w0, h>
+  in
+  [ !Ltk($Ini, ~xi), !Chain(N, gS, uS), !Spend(P, ~x), !Ltk(Q, ~xm),
+    In(<'certificate', N, gS, uS, mS, cert(~x, ~xm, N, gS, uS, mS)>),
+    Fr(~rb), Fr(~cid), Fr(~ei), Fr(~si), Fr(~m1) ]
+  --[ Eq(gS^~x, uS), Neq($Ini, Q), IWroteTo($Ini, N, gS, uS, Q, ~cid),
+      IStart($Ini, Q, ~cid, p0, Ai, w0, F), ISent($Ini, Q, ~cid, 'm1', ~m1) ]->
+  [ !Base(~rb), Out(<'0x01', F, h, aenc(~m1, ck_mk(CK), ad)>) ]
+
+#endif
 
 /* ---- The responder (§3, Bob's side) ---- */
 
@@ -289,7 +399,7 @@ lemma reader_key_forges_continues: exists-trace
 
 #endif
 
-#ifdef not CONTINUATIONS & not REVEAL
+#ifdef not CONTINUATIONS & not REVEAL & not CERTIFICATE
 
 /* ---- The ratchet (§4), the initiator ---- */
 
@@ -321,14 +431,14 @@ rule I_Read_r1:
 
 /* §1.1's "current state": the initiator's record as it was after the first
    reply, taken once, then or later. */
-#ifdef not CONTINUATIONS & not RESPONDER_STATE & not REVEAL & not SKIPPED
+#ifdef not CONTINUATIONS & not RESPONDER_STATE & not REVEAL & not SKIPPED & not CERTIFICATE
 rule Reveal_state_initiator:
   [ SnapI(Ini, cid, ~s2, RK, CKs, CKr, w0) ]
   --[ RevState(Ini, cid) ]->
   [ Out(<~s2, RK, CKs, CKr, w0>) ]
 #endif
 
-#ifdef not CONTINUATIONS & not REVEAL & not SKIPPED
+#ifdef not CONTINUATIONS & not REVEAL & not SKIPPED & not CERTIFICATE
 
 rule I_Send_m3:
   let p0 = 'g'^~rb
@@ -374,7 +484,7 @@ rule I_Send_m4:
 
 #endif
 
-#ifdef not CONTINUATIONS & not REVEAL
+#ifdef not CONTINUATIONS & not REVEAL & not CERTIFICATE
 
 /* ---- The ratchet (§4), the responder ---- */
 
@@ -400,7 +510,7 @@ rule Reveal_state_responder:
   [ Out(<~t1, RK, CKs, w0>) ]
 #endif
 
-#ifdef not CONTINUATIONS & not REVEAL & not SKIPPED
+#ifdef not CONTINUATIONS & not REVEAL & not SKIPPED & not CERTIFICATE
 
 rule R_Derive_m3:
   let p0  = 'g'^e0
@@ -458,86 +568,196 @@ rule R_Read_m4:
 /* ---- The verified reveal (§19), -D=REVEAL ---- */
 
 /* The OR-proof, as two constructors with no destructor: prf1 is the real
-   branch, made with the key x of A = [x]p0 and of the register (g_S, [x]g_S);
-   prf2 the other, made with the key of w0 = [y]p0. Each binds what §19.2's
-   challenge does: cid, p0, A, w0, the name and the register. The reader
-   checks one by equality, as the real check's equations hold exactly then,
-   taking its key from a principal's: the real branch's from any principal's,
-   the other from its own. A proof by a key no principal holds isn't here: it
-   verifies only for registers of that key, so for no principal's Seedelf, and
-   every lemma below is about a principal's (README). */
-functions: prf1/8, prf2/8
-restriction eq: "All x y #i. Eq(x, y)@i ==> x = y"
-
-/* A Seedelf on chain: a name, once, with a register of its owner's key. The
-   attacker mints its own, with any register, a copy of another's included. */
-rule Seedelf:
-  [ !Ltk(P, ~x), Fr(~s) ]
-  --[ SeedelfOf(P, $N, 'g'^~s, ('g'^~s)^~x), OneName($N) ]->
-  [ !Seedelf(P, $N, 'g'^~s, ('g'^~s)^~x), !Chain($N, 'g'^~s, ('g'^~s)^~x), Out(<$N, 'g'^~s, ('g'^~s)^~x>) ]
-
-rule Seedelf_attacker:
-  [ In(<gS, uS>) ] --[ OneName($N), AttackerSeedelf($N) ]-> [ !Chain($N, gS, uS) ]
-
-restriction one_name: "All N #i #j. OneName(N)@i & OneName(N)@j ==> #i = #j"
+   branch, made with the messaging key x_m of A = [x_m]p0 and of the
+   Seedelf's messaging register (h_S, [x_m]h_S); prf2 the other, made with
+   the key of w0 = [y]p0. Each binds what §19.2's challenge does: cid, p0, A,
+   w0, the name, the register and m_S (h_S is the hash of the name and the
+   register, so they bind it). The reader checks one by equality, as the
+   real check's equations hold exactly then, taking its key from a
+   principal's: the real branch's from any principal's, the other from its
+   own. A proof by a key no principal holds isn't here: its m_S is then
+   that key's, which only a certificate made with the Seedelf's x makes
+   good. So only a thief of x gains by one, and its own messaging key
+   stands as a principal's stolen one here (README, assumptions 14 and 15).
+   Then, at the press, a certificate good for the Seedelf that names the
+   reveal's m_S (§19.4, §21.5). */
+functions: prf1/9, prf2/9
 
 /* The initiator reveals one of its Seedelfs in a conversation it started
-   (§19.1): the name, the register, and the proof (§19.3). Sent in the
-   clear, where the protocol sends it inside the ratchet: this attacker
+   (§19.1): the name, the register, its m_S and the proof (§19.3). Sent in
+   the clear, where the protocol sends it inside the ratchet: this attacker
    sees more than the real one. */
 rule I_Reveal:
+  let mS = hbase(N, gS, uS)^~xi in
   [ !Conv(Ini, cid, rb, Ai, w0), !Ltk(Ini, ~xi), !Seedelf(Ini, N, gS, uS) ]
   --[ IRevealed(Ini, cid, N) ]->
-  [ Out(<'reveal', cid, N, gS, uS, prf1(~xi, cid, 'g'^rb, Ai, w0, N, gS, uS)>) ]
+  [ Out(<'reveal', cid, N, gS, uS, mS, prf1(~xi, cid, 'g'^rb, Ai, w0, N, gS, uS, mS)>) ]
 
 /* The responder checks a reveal in a conversation it accepted, against the
    register the chain gives the name (§19.4). The real branch in two rules,
-   A's key, then the register's: one rule raising both points to the key
-   stalls Tamarin's precomputation, as a read deriving on several bases does. */
+   A's key, then m_S's: one rule raising both points to the key stalls
+   Tamarin's precomputation, as a read deriving on several bases does. */
 rule R_Check_reveal_own_key:
   let p0 = 'g'^e0 in
   [ !Accepted(Rsp, cid, e0, Ai, w0, rep), !Ltk(P, ~x), !Chain(N, gS, uS),
-    In(<'reveal', cid, N, gS, uS, prf1(~x, cid, p0, Ai, w0, N, gS, uS)>) ]
+    In(<'reveal', cid, N, gS, uS, mS, prf1(~x, cid, p0, Ai, w0, N, gS, uS, mS)>) ]
   --[ Eq(p0^~x, Ai) ]->
-  [ RevealOnA(Rsp, cid, N, gS, uS, ~x) ]
+  [ RevealOnA(Rsp, cid, N, gS, uS, mS, ~x) ]
 
 rule R_Check_reveal_own_key_register:
-  [ RevealOnA(Rsp, cid, N, gS, uS, ~x) ]
-  --[ Eq(gS^~x, uS), RVerified(Rsp, cid, N, gS, uS) ]->
-  [ ]
+  [ RevealOnA(Rsp, cid, N, gS, uS, mS, ~x) ]
+  --[ Eq(hbase(N, gS, uS)^~x, mS) ]->
+  [ RevealProved(Rsp, cid, N, gS, uS, mS) ]
 
 rule R_Check_reveal_reader_key:
   let p0 = 'g'^e0 in
   [ !Accepted(Rsp, cid, e0, Ai, w0, rep), !Ltk(Rsp, ~xr), !Chain(N, gS, uS),
-    In(<'reveal', cid, N, gS, uS, prf2(~xr, cid, p0, Ai, w0, N, gS, uS)>) ]
-  --[ RVerified(Rsp, cid, N, gS, uS) ]->
+    In(<'reveal', cid, N, gS, uS, mS, prf2(~xr, cid, p0, Ai, w0, N, gS, uS, mS)>) ]
+  -->
+  [ RevealProved(Rsp, cid, N, gS, uS, mS) ]
+
+/* Then a certificate from the list, which the attacker delivers or
+   withholds: good for the name's register, naming the reveal's m_S. Its
+   keys come from principals' facts, as above, and meet nothing else. The
+   rule that a second m_S makes the reveal fail (§21.5) isn't here, as the
+   writer's isn't (README). */
+rule R_Check_reveal_certificate:
+  [ RevealProved(Rsp, cid, N, gS, uS, mS), !Spend(P, ~x), !Ltk(Q, ~xm),
+    In(<'certificate', N, gS, uS, mS, cert(~x, ~xm, N, gS, uS, mS)>) ]
+  --[ Eq(gS^~x, uS), Eq(hbase(N, gS, uS)^~xm, mS), RVerified(Rsp, cid, N, gS, uS) ]->
   [ ]
 
-/* §19.5: "Verified" names a Seedelf only if its owner revealed it, in this
-   conversation, which it started with this reader; unless the owner's key
-   or the reader's was stolen first. The register is any of a principal's
-   Seedelfs, and the name any name, so a name the attacker minted with a
-   copy of the register is covered too. */
+/* §19.5 and §21.9: "Verified" names a Seedelf only if its owner revealed it,
+   in this conversation, which it started with this reader; unless the
+   owner's messaging key or the reader's was stolen first, or the owner's
+   Seedelf key, whose thief certifies a messaging key of its own. Each is
+   needed: a trace below for each. The register is any of a principal's Seedelfs,
+   and the name any name, so a name the attacker minted with a copy of the
+   register is covered too. */
 lemma reveal_only_from_the_seedelfs_owner:
   "All R cid N N0 gS uS P #i #k.
      RVerified(R, cid, N, gS, uS)@i & SeedelfOf(P, N0, gS, uS)@k
      ==> (Ex p0 Ai w0 F #s #v. IStart(P, R, cid, p0, Ai, w0, F)@s & IRevealed(P, cid, N)@v & #v < #i)
-       | (Ex #r. RevLtk(P)@r & #r < #i) | (Ex #r. RevLtk(R)@r & #r < #i)"
+       | (Ex #r. RevLtk(P)@r & #r < #i) | (Ex #r. RevLtk(R)@r & #r < #i)
+       | (Ex #r. RevSpend(P)@r & #r < #i)"
 
-/* Reachable, and the reader's own key forges one (§19.5): the attacker
-   writes to the reader as itself and shows another's Seedelf. */
+/* The Seedelf key stays secret, whatever Messages gives away: every
+   messaging key may be stolen at any time, and the certificate's maker,
+   the reveal and its checks run. It says only that no rule gives x away,
+   which holds here by the rules' text: x is an exponent or inside cert,
+   and Tamarin takes neither apart. A rule that answered [x]P for a P of the
+   attacker's would still pass it; that's rule 1's, and rule 8 here is read
+   from the rules (README, Two keys). */
+lemma spend_key_secret_beside_the_reveal:
+  "All P x #i #j. SpendKey(P, x)@i & K(x)@j ==> Ex #r. RevSpend(P)@r & #r < #j"
+
+/* Reachable, certificate included, no key stolen; and each excuse is needed.
+   The reader's own messaging key forges one for any Seedelf with a good
+   certificate (§19.5, §21.9): the attacker writes to the reader as itself
+   and shows another's Seedelf. The owner's Seedelf key does too: its thief
+   certifies the Seedelf for a messaging key it holds, here a principal's it
+   stole, writes to the reader with that key and reveals the Seedelf,
+   neither the owner's messaging key nor the reader's stolen. */
 lemma reveal_verifies: exists-trace
-  "Ex Ini Rsp cid p0 Ai w0 F N gS uS #s #a #v #k.
+  "Ex Ini Rsp cid p0 Ai w0 F N gS uS mS #s #a #c #v #k.
      IStart(Ini, Rsp, cid, p0, Ai, w0, F)@s & RAccept(Rsp, cid, p0, Ai, w0, F)@a
-   & IRevealed(Ini, cid, N)@v & RVerified(Rsp, cid, N, gS, uS)@k
-   & not (Ex P #r. RevLtk(P)@r)"
+   & Certified(Ini, N, gS, uS, mS)@c & IRevealed(Ini, cid, N)@v & RVerified(Rsp, cid, N, gS, uS)@k
+   & not (Ex P #r. RevLtk(P)@r) & not (Ex P #r. RevSpend(P)@r)"
 
+/* It peaked at 6.8 GB of live heap in 11 minutes (2026-11-28), against
+   8 GB's limit of 6.95: so room of its own (README). */
+// check.sh: CAP=12g
 lemma reader_key_forges_a_reveal: exists-trace
   "Ex Rsp cid p0 Ai w0 F N gS uS P #a #o #r #k.
      RAccept(Rsp, cid, p0, Ai, w0, F)@a & SeedelfOf(P, N, gS, uS)@o & RevLtk(Rsp)@r
    & RVerified(Rsp, cid, N, gS, uS)@k & not (P = Rsp)
    & not (Ex I R2 c2 p2 A2 w2 F2 #s. IStart(I, R2, c2, p2, A2, w2, F2)@s)
-   & not (Ex c M #v. IRevealed(P, c, M)@v) & not (Ex #q. RevLtk(P)@q)"
+   & not (Ex c M #v. IRevealed(P, c, M)@v) & not (Ex #q. RevLtk(P)@q)
+   & not (Ex Q #q. RevSpend(Q)@q)"
+
+lemma spend_key_forges_a_reveal: exists-trace
+  "Ex Rsp cid p0 Ai w0 F N gS uS P #a #o #s #k.
+     RAccept(Rsp, cid, p0, Ai, w0, F)@a & SeedelfOf(P, N, gS, uS)@o & RevSpend(P)@s
+   & RVerified(Rsp, cid, N, gS, uS)@k & not (P = Rsp)
+   & not (Ex I R2 c2 p2 A2 w2 F2 #t. IStart(I, R2, c2, p2, A2, w2, F2)@t)
+   & not (Ex c M #v. IRevealed(P, c, M)@v)
+   & not (Ex #q. RevLtk(P)@q) & not (Ex #q. RevLtk(Rsp)@q)"
+
+/* And the owner's messaging key: its thief writes to the reader as the
+   owner and reveals the owner's certified Seedelf, which the owner never
+   revealed, no Seedelf key stolen and the reader's messaging key safe. */
+lemma owner_messaging_key_forges_a_reveal: exists-trace
+  "Ex Rsp cid p0 Ai w0 F N gS uS P #a #o #r #k.
+     RAccept(Rsp, cid, p0, Ai, w0, F)@a & SeedelfOf(P, N, gS, uS)@o & RevLtk(P)@r
+   & RVerified(Rsp, cid, N, gS, uS)@k & not (P = Rsp)
+   & not (Ex I R2 c2 p2 A2 w2 F2 #t. IStart(I, R2, c2, p2, A2, w2, F2)@t)
+   & not (Ex c M #v. IRevealed(P, c, M)@v)
+   & not (Ex #q. RevLtk(Rsp)@q) & not (Ex Q #q. RevSpend(Q)@q)"
+
+#endif
+
+/* ---- Lemmas: writing to a Seedelf (-D=CERTIFICATE) ---- */
+
+#ifdef CERTIFICATE
+
+/* §21.4's binding (joint-security.md, B′): a writer writes to a Seedelf's
+   register only at its owner's messaging key, and only once the owner has
+   certified that Seedelf, unless the owner's Seedelf key was stolen before
+   it wrote. The owner's messaging key stolen is no excuse: the x half
+   stands in the way. The register is any of a principal's Seedelfs, and the
+   name any name, so a name the attacker minted with a copy is covered too. */
+lemma writes_only_where_the_owner_certified [reuse]:
+  "All Ini N gS uS Q cid P N0 #i #k.
+     IWroteTo(Ini, N, gS, uS, Q, cid)@i & SeedelfOf(P, N0, gS, uS)@k
+     ==> (Q = P & (Ex mS #c. Certified(P, N, gS, uS, mS)@c & #c < #i))
+       | (Ex #r. RevSpend(P)@r & #r < #i)"
+
+/* So a first message to a Seedelf is open to its owner's messaging key,
+   stolen at any time (m1_secret's x_B), or to its Seedelf key, stolen
+   before it was written, and to nothing else. */
+lemma first_message_to_a_seedelf_secret:
+  "All Ini N gS uS Q cid P N0 m #i #t #k #j.
+     IWroteTo(Ini, N, gS, uS, Q, cid)@i & ISent(Ini, Q, cid, 'm1', m)@t
+   & SeedelfOf(P, N0, gS, uS)@k & K(m)@j
+     ==> (Ex #r. RevLtk(P)@r) | (Ex #r. RevSpend(P)@r & #r < #i)"
+
+/* The Seedelf key stays secret, whatever Messages gives away: every
+   messaging key may be stolen at any time, and the certificate's maker and
+   every writer and reader run. As beside the reveal, it says only that no
+   rule gives x away (README, Two keys). */
+lemma spend_key_secret:
+  "All P x #i #j. SpendKey(P, x)@i & K(x)@j ==> Ex #r. RevSpend(P)@r & #r < #j"
+
+/* Reachable: a whole first contact through a certificate, no key stolen,
+   so none of the three lemmas above holds for want of one. */
+lemma first_contact_through_a_certificate: exists-trace
+  "Ex Ini P N gS uS mS cid p0 Ai w0 m #c #i #t #a.
+     Certified(P, N, gS, uS, mS)@c & IWroteTo(Ini, N, gS, uS, P, cid)@i
+   & ISent(Ini, P, cid, 'm1', m)@t & RRecv(P, cid, p0, Ai, w0, 'm1', m)@a
+   & not (Ex Q #r. RevLtk(Q)@r) & not (Ex Q #r. RevSpend(Q)@r)"
+
+/* The limit, and why the binding's excuse is needed: the Seedelf key,
+   stolen, certifies a messaging key the thief holds for the owner's
+   Seedelf, here a principal's it stole, and a writer writes to it, the
+   owner's messaging key safe. On
+   the wire the writer also refuses a Seedelf whose good certificates name
+   two m_S (§21.5); the list is the attacker here, which withholds the
+   owner's, as a relay can, or the thief listed first and the owner's wallet
+   then posted nothing (§21.8). */
+lemma spend_key_redirects_a_first_message: exists-trace
+  "Ex Ini N gS uS Q cid P m #i #t #k #s #j.
+     IWroteTo(Ini, N, gS, uS, Q, cid)@i & ISent(Ini, Q, cid, 'm1', m)@t
+   & SeedelfOf(P, N, gS, uS)@k & RevSpend(P)@s & #s < #i & K(m)@j
+   & not (Q = P) & not (Ex #r. RevLtk(P)@r)"
+
+/* And the other excuse: the owner's messaging key, stolen after the
+   message was written to its own certificate, opens it, no Seedelf key
+   stolen. */
+lemma owner_messaging_key_opens_a_first_message: exists-trace
+  "Ex Ini N gS uS P cid m #i #t #k #r #j.
+     IWroteTo(Ini, N, gS, uS, P, cid)@i & ISent(Ini, P, cid, 'm1', m)@t
+   & SeedelfOf(P, N, gS, uS)@k & RevLtk(P)@r & #i < #r & K(m)@j
+   & not (Ex Q #s. RevSpend(Q)@s)"
 
 #endif
 
@@ -778,7 +998,7 @@ lemma first_message_replays_without_the_cid_rule: exists-trace
    attacker would build a message without its key. Each trace lemma names
    its trace step by step, which only narrows what it says exists. */
 
-#ifdef not CONTINUATIONS & not NO_CID_RULE & not RESPONDER_STATE & not REVEAL & not SKIPPED
+#ifdef not CONTINUATIONS & not NO_CID_RULE & not RESPONDER_STATE & not REVEAL & not SKIPPED & not CERTIFICATE
 
 /* Each step's root key and chain key, one step at a time, each reused by
    the next. */

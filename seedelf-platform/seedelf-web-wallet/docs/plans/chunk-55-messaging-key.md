@@ -260,11 +260,33 @@ The design, for the session that builds it (2026-11-26; protocol.md §21.7 and �
 - **Built with the worker in 55e:** "That Seedelf doesn't take messages." at New message, before any work, and both lines that turning Messages, or a Seedelf, on lists it publicly; flows.md says each. 55f adds the e2e tests that hold them (and waits in two for the switch off's read of the whole list, which under two CPUs landed after their count), and the refusal's own words for a press made before the wallet has learned its Seedelfs (review 4's #5): "Still finding your Seedelfs. Try again shortly.", in en, es and ja, where it said it couldn't reach the server.
 - **flows.md and the e2e tests** in the same commit.
 
-### 55g ⬜ The models
+### 55g 🚧 The models (`web-wallet/messaging-key-models`; the owner's full run to come)
 
 - session.spthy and envelope.spthy with the handle's key x_m and the certificate binding M_S to S.
 - A lemma that the spending key stays secret whatever Messages gives away, x_m included.
 - Bounded runs under check.sh's caps, with their memory, cores and hours stated first.
+
+**Built (2026-11-28):**
+- **session.spthy:**
+  - **`-D=REVEAL`** has the Seedelf key x beside x_m, Seedelfs minted under x, h_S as a hash no one knows the log of, the certificate, and a reveal proved with x_m and checked against a good certificate at the press. Its owner lemma's excuses name each theft: the owner's x_m, the reader's x_m, and the owner's x. Each is shown needed by a trace.
+  - **`-D=CERTIFICATE`, new,** writes first contact to a Seedelf through a certificate from the list. It has B′'s twin, that a writer writes to a Seedelf only at its owner's x_m once the owner certified it, unless its x was stolen first. It also has a first message's secrecy to a Seedelf, `spend_key_secret`, and traces for each excuse.
+  - **The other five configurations' rules didn't change:** their one key is read as x_m.
+- **envelope.spthy:** comments only. Its second handle already stands for another Seedelf's messaging register on its hashed base.
+- **unlinkability.spthy:** a new cheap pair, that the list doesn't link one wallet's Seedelfs by their keys, and its control.
+- **The model's README:** a *Two keys* section, assumption 15 (how h_S, the certificate, the reveals and the list are modelled), and every earlier run marked as the one-key model's.
+
+**Run (8 GB, one core, each alone):**
+- **Every configuration's wellformedness checks pass.** Tamarin prints the unchanged configurations' theories as it did for the one-key file.
+- **Every new and changed lemma reads as it must,** in about 20 minutes of one core in all. The model's README has each one's steps and time.
+
+**Argued, not checked:**
+- **The other configurations' lemmas with x's theft.** A thief of the reader's x redirects first messages, so they hold of a first message written to a Seedelf only with that theft excused too: assumption 3, from `-D=CERTIFICATE`'s binding.
+- **The list's rule on two m_S isn't modelled.** The attacker is the list.
+- **`spend_key_secret` shows only that no rule gives x away.** Rule 8 is read from the rules, and Part B's algebra is beyond a symbolic model.
+
+**Reviewed (2026-11-28):** one Opus reviewer, given the code, the spec and the diff, not the README's reading. It found no attack lost. Its findings were folded in: `spend_key_secret`'s claim was narrowed, a one-key argument in assumption 14 rewritten, the two missing excuse traces added, and the pair's limit stated.
+
+**Left: the owner's full run,** on compute of its own: the PR has the command, with its memory, cores and hours.
 
 ### 55h ⬜ The gate
 
