@@ -133,12 +133,59 @@ Today Messages names no Seedelf to any server, and nothing public says which See
   - **Relay:** two highs. Posting and withdrawing in a loop could fill the list for good; fixed by compacting removals past a horizon, capping withdrawn digests at 32 for each register, and a daily preprod re-check. A percent-encoded pool name walked past the per-network off switch; fixed by refusing `%` under `/messaging/`. Then a rollback across a pool-list drop-in, saving at once after a withdrawal, unreadable files moved aside, and the deploy script's edge cases.
   - **Worker:** a mint's certificate refused before the chain had it, and never retried; withdrawals lost to a queued certify or a lock; and the copy's cap leading to withdrawing the wrong bytes, a half-seen conflict, and decisions on a partial read. Fixed by retrying with backoff, recording the withdrawal intent with the switch, group eviction that never drops the wallet's own, the relay's `already` naming the held digest, and reading to the end.
   - **Docs:** one-key sentences left in security.md, protocol.md §7, privacy.md and the policy, and the relay's timing visible at a first message, now stated.
+- **The review of the merged fixes (round 2, 2026-11-26), two reviewers:** the relay's list looped readers on its first page once it passed a page (fixed by renumbering every entry above `forgotten` at compaction and at an unclean restore), with a daily Koios budget, the deploy action's check and eight lows; the worker's turn-on raced its own withdrawal, with six lows; a withdrawal answered 503 is retried.
+- **Round 3 (2026-11-27), three read-only reviewers** (the seams between relay, client, test relays and spec: Fable; the relay's round-2 fixes: Opus; the worker's: Fable): no high, no path to either key, and the renumbering held at every edge tried.
+  - **Mediums:**
+    - A switch-off on a list copy that a gap left partial withdrew nothing.
+    - A copy that started empty could evict the wallet's own certificate and keep it out (found by two lenses apart).
+    - One address could spend preprod's day of Koios asks with certificates for Seedelfs that don't exist.
+    - Withdrawn digests held 4 KiB a Seedelf, so 16,384 mainnet Seedelfs could fill the list for good.
+  - **Lows:** lock races in `clear()`, a turn-off's mark and a Remove; a withdrawal timed behind a certificate's wait; the relay's 404 for a withdrawal no save held yet; a list made fresh from an unreadable file; the Koios day not persisted; no directory fsync; the runbook's stop block; the test relays.
+  - **The owner's call (2026-11-27):** fix all of these, and defer three narrow relay lows (below).
+- **Fix round 3 (2026-11-27 to 28), one fixer an area:** the first pair stopped at the month's spend limit part way, and a second pair on Opus finished from their diff, each fix with a test that fails on the code as committed.
+  - **The relay:**
+    - One address gets at most 100 of preprod's day of Koios asks, and a post that asks is charged to its window as the ask is made.
+    - A withdrawn digest is held as its first 8 bytes per (N, register).
+    - A withdrawal no save holds yet is answered as its save says, never 404.
+    - A list whose file won't read is numbered above the file's `next` and at least 2^42 µs above the clock.
+    - The Koios day is saved with the list, and the folder is synced after the rename.
+    - The runbook's stop block writes beside the drop-in and moves it in.
+    - The fixer also found a lock cycle in the first pair's work (the list, Koios's day and the window, taken in three orders) and broke it by reading Koios's day before the list's lock.
+    - 357 tests.
+  - **The worker:**
+    - A pass or a press never decides on a copy that's part of the list. With a withdrawal's mark standing, the list is read on to its end, Messages off too.
+    - The wallet's own Seedelfs are never evicted from its copy.
+    - A withdrawal's waits are its own: a 503 about listing holds certificates alone.
+    - `clear()` makes its kept withdrawals and their mark durable first.
+    - A turn-off's and a Remove's mark is written first in its own step. It names no pair, since the mark is unsealed and naming one would say which Seedelf is the wallet's.
+    - A Remove's withdrawal is `firm`.
+    - The test relays count as `list.rs` does.
+    - 4,774 tests.
+  - **protocol.md:** §21.7 and §21.8 say all of this. **The privacy policy's** unshipped 26 November entry, and its *Turning off withdraws*, say that the list may be read with Messages off to find a listing to withdraw.
+  - **For the owner:** a Seedelf made in this browser that the user turned off is on again after Start Messages again, and listed again, since its choice lived in the inbox. Unchanged; a test measures it.
+- **Review 4 (2026-11-28), one Opus reviewer on round 3's fixes alone, across areas:** no high, no lock cycle, no path to either key, and the relay, the worker, the test relays and §21.7 agree on every word and wait the fixes touch. Five lows and a test gap:
+  - **Fixed, each with a test that fails without it:**
+    - A copy never read here (a second browser of the phrase, the relay out of reach at the turn-on) counted as the whole list, so the switch off withdrew nothing, for good. A missing record now counts as part of the list while the switch is on or a switch off's mark stands. A wallet that never turned Messages on still asks the relay nothing.
+    - Start Messages again went on past a failed read of the list record and deleted the inbox, whose choices named the pairs to withdraw. It now stops before anything goes, and pressed again starts again.
+    - The edge's traffic allowances' 503s held only certificates' posts. They hold a withdrawal's too now (§21.8 says so).
+  - **Left, in the 1.10.x list:**
+    - A Remove on a copy that's part of the list, below. The chain check heals it.
+    - The read from the list's start that `ownNoted` makes, once the wallet's own Seedelf proves to be among those its copy let go, tells the relay operator that this address holds one of the oldest groups. That happens only past the copy's 256 KiB room. Not reading again would bring back W-B. It goes with the room's look before mainnet.
+    - A test gap: no test reaches the preprod 429 at the moment of the ask (`Unchecked::Window`, the window filling between the price check and the ask); the path reads right.
 - **Left for 1.10.x:**
+  - from round 3, the relay:
+    - two unclean restores from one snapshot, with every save failing between them and both within about 72 minutes, give out the same numbers, so a reader can miss an entry until the next gap;
+    - mainnet drops a listed certificate on its first absent view, and db-sync and Kupo can trade places, so one posted within a minute of its mint through Kupo's view can go (the wallet posts it again);
+    - a withdrawal rebuilds the entries and rewrites the whole list file before answering, bounded by the window and the price;
+  - the known lock between a turn-on's choice write and its drop write, measured in round 3:
+    - after a lock, the withdrawal is posted, and the next pass lists a new certificate a spacing later (2 to 10 minutes);
+    - after a worker stop in the same unlock, the Seedelf shows on but isn't listed until the next unlock;
   - keeping a moved Seedelf's retired M_S as a handle for 48 hours (§21.8: not built, since the wallet never moves one);
   - a binding that checks a withdrawal, so the test relays can check its proof (the relay's Rust does);
-  - a withdrawal made from the wallet's own messaging register and a listing digest, without the certificate's bytes. Today, an `already` naming other bytes has the wallet re-read the list for them, and a switch off before that read ends leaves the relay's certificate listed until the relay drops it;
+  - a withdrawal made from the wallet's own messaging register and a listing digest, without the certificate's bytes. Today an `already` naming other bytes has the wallet read the list on for them; since round 3 it does so with Messages off too, so a switch off before that read ends no longer leaves the certificate listed;
   - a lock between a Remove's mark and its queuing loses that Seedelf's withdrawal (the relay's chain check takes it down, within a day on preprod);
-  - the copy's cap and preprod's per-Seedelf lookup, to look at again before mainnet.
+  - a Remove made while the copy is part of the list, with its certificate not yet on the copy, loses its withdrawal: the pair is forgotten before a pass on the whole copy can find it (round 3's worker fixer; the chain check takes it down, as above);
+  - the copy's cap and preprod's per-Seedelf lookup, to look at again before mainnet, with review 4's from-the-start read past the room (above) and a test of the preprod 429 at the ask.
 
 - **x_m's derivation** in seedelf-crypto, beside v1, with its own vectors file, frozen when mainnet opens.
 - **The certificate** in seedelf-messaging: making, checking, its bytes. Its vectors are `messaging_certificate_v1.json`, recorded by `RECORD_MESSAGING_CERTIFICATE_VECTORS=1` [choice].
