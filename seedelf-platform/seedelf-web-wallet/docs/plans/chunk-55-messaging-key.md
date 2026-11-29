@@ -1,6 +1,6 @@
 # Chunk 55 · The messaging key
 
-**Status: ✅ 55a merged** (#419): protocol.md §21 specifies the key, the hashed base and the certificate, and joint-security.md argues the two keys, reviewed and attacked (2026-11-26). **✅ 55b to 55e merged** (#420, 2026-11-28): the crate, the relay, the bindings and the worker, through four rounds of review. **🚧 55f** (`web-wallet/messaging-key-screens`): the screens. Then the owner's own testing with the wallets, then 55g on compute of its own (the owner, 2026-11-28), then 55h. The plan was written 2026-11-26 on `web-wallet/messaging-key` from `main` (828cf7db) and merged as #418. **1.10.0 waits on it:** chunk 54's gate (54g) resumes for the release once this chunk's own gate (55h) is done. Each step gets its own branch, `web-wallet/messaging-key-<step>`, and its own PR from `main`, as chunk 54's steps do.
+**Status: ✅ 55a merged** (#419): protocol.md §21 specifies the key, the hashed base and the certificate, and joint-security.md argues the two keys, reviewed and attacked (2026-11-26). **✅ 55b to 55e merged** (#420, 2026-11-28): the crate, the relay, the bindings and the worker, through four rounds of review. **✅ 55f merged** (#421, 2026-11-28): the screens. **✅ 55g merged** (#422, 2026-11-28): the models on two keys, with the whole run done (2026-11-29). **Next: 55h**, the gate. The plan was written 2026-11-26 on `web-wallet/messaging-key` from `main` (828cf7db) and merged as #418. **1.10.0 waits on it:** chunk 54's gate (54g) resumes for the release once this chunk's own gate (55h) is done. Each step gets its own branch, `web-wallet/messaging-key-<step>`, and its own PR from `main`, as chunk 54's steps do.
 
 **The idea** came from a suggestion the owner pasted from ChatGPT (2026-11-26): "Maintain a single Seedelf identity while deriving independent spending and messaging secrets from the same recovery phrase using domain-separated HKDF. The spending secret authorizes the messaging public register through a domain-separated Schnorr proof that binds the messaging register to the Seedelf identity, network, and protocol version." It's chunk 54's call 21, the messaging-only key, with the binding made by a signature instead of a second Seedelf, so the handle stays one name.
 
@@ -252,7 +252,7 @@ The design, for the session that builds it (2026-11-26; protocol.md §21.7 and �
 - **The test relays:** `tests/fake-relay.ts` and `e2e/relay.ts` gain §21.7's routes, so the harness's two wallets post at the switch and read before writing. Every Messages test file runs through them.
 - **The funds scan never tests a register against x_m:** `isOwned` is `SeedelfKey`'s alone, and `MessagingKey` has no such method, so the types hold it.
 
-### 55f 🚧 The screens
+### 55f ✅ The screens (#421)
 
 - **New message:** a Seedelf with no good certificate "doesn't take messages", before any work is done.
 - **The switch:** one short line saying that turning a Seedelf on lists it publicly (call 2), in en, es and ja.
@@ -260,7 +260,7 @@ The design, for the session that builds it (2026-11-26; protocol.md §21.7 and �
 - **Built with the worker in 55e:** "That Seedelf doesn't take messages." at New message, before any work, and both lines that turning Messages, or a Seedelf, on lists it publicly; flows.md says each. 55f adds the e2e tests that hold them (and waits in two for the switch off's read of the whole list, which under two CPUs landed after their count), and the refusal's own words for a press made before the wallet has learned its Seedelfs (review 4's #5): "Still finding your Seedelfs. Try again shortly.", in en, es and ja, where it said it couldn't reach the server.
 - **flows.md and the e2e tests** in the same commit.
 
-### 55g 🚧 The models (`web-wallet/messaging-key-models`; the owner's full run to come)
+### 55g ✅ The models (#422; the whole run 2026-11-29)
 
 - session.spthy and envelope.spthy with the handle's key x_m and the certificate binding M_S to S.
 - A lemma that the spending key stays secret whatever Messages gives away, x_m included.
@@ -286,7 +286,7 @@ The design, for the session that builds it (2026-11-26; protocol.md §21.7 and �
 
 **Reviewed (2026-11-28):** one Opus reviewer, given the code, the spec and the diff, not the README's reading. It found no attack lost. Its findings were folded in: `spend_key_secret`'s claim was narrowed, a one-key argument in assumption 14 rewritten, the two missing excuse traces added, and the pair's limit stated.
 
-**Left: the owner's full run,** on compute of its own: the PR has the command, with its memory, cores and hours.
+**The whole run** (2026-11-29, main at deae035d, the defaults, 3 hours and 2 minutes): every lemma and pair read as it must, nothing warning, but for the eight that had no result on 2026-11-24, again with none. The model's README names them.
 
 ### 55h ⬜ The gate
 
