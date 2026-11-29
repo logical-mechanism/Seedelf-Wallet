@@ -1,11 +1,12 @@
 /*
  * Seedelf Messaging's unlinkability: security.md's property 3 for the bare
  * v1 envelope (construction.md §2, §4), as observational equivalence in
- * Tamarin (diff terms, proved with --diff), and for a reader that answers
- * (protocol.md §2, calls 13 and 16). Chunk 54's 54b, its follow-up, and
- * call 16. The README says what it shows and what it doesn't.
+ * Tamarin (diff terms, proved with --diff), for a reader that answers
+ * (protocol.md §2, calls 13 and 16), and for the certificate list's
+ * Seedelfs (§21.3). Chunk 54's 54b, its follow-up, call 16, and chunk 55's
+ * 55g. The README says what it shows and what it doesn't.
  *
- * Three pairs of systems, by flag:
+ * Four pairs of systems, by flag:
  *   (none)          envelopes to one recipient, against envelopes to one
  *                   recipient and to another: whether two envelopes go to
  *                   the same recipient;
@@ -16,8 +17,13 @@
  *                   with a second register that is its key's, against one
  *                   that is a key's no one holds: whether its answers tell
  *                   that two registers are one wallet's;
- * and four controls, two of the first and two of ANSWERS, each without one
- * of the reader's checks. -D=ANSWERS_REACHED is ANSWERS' two systems with a
+ *   -D=TWO_SEEDELFS one wallet's two Seedelfs, each with its messaging
+ *                   register on its hashed base and its certificate, against
+ *                   two wallets' (chunk 55, protocol.md §21.3): whether the
+ *                   list links Seedelfs by their keys;
+ * and five controls: two of the first and two of ANSWERS, each without one
+ * of the reader's checks, and one of TWO_SEEDELFS, on one base for all of
+ * a wallet's Seedelfs. -D=ANSWERS_REACHED is ANSWERS' two systems with a
  * trace lemma, proved on each, that the reader answers at all, so that
  * answers_alike can't hold for want of an answer. An envelope's header
  * carries p, c and a tag of w, never w itself (call 16). In the first two,
@@ -35,6 +41,8 @@
 // check.sh diff: answers_alike ANSWERS verified CAP=12g,LIMIT=7200
 // check.sh diff: unbound_ephemeral_answers_link ANSWERS_UNBOUND_EPHEMERAL falsified CAP=12g,LIMIT=7200
 // check.sh diff: unproven_ephemeral_answers_link ANSWERS_UNPROVEN_EPHEMERAL falsified CAP=12g,LIMIT=7200
+// check.sh diff: two_seedelfs_or_two_wallets TWO_SEEDELFS verified
+// check.sh diff: one_base_links_two_seedelfs TWO_SEEDELFS_ONE_BASE falsified
 
 theory SeedelfMessagingUnlinkability
 begin
@@ -44,10 +52,11 @@ builtins: diffie-hellman
 functions: aenc/3, adec/2, kdf_env/2, tag/1
 equations: adec(aenc(m, k, ad), k) = m
 
-#ifdef not ANSWERS & not ANSWERS_UNBOUND_EPHEMERAL & not ANSWERS_UNPROVEN_EPHEMERAL & not ANSWERS_REACHED
+#ifdef not ANSWERS & not ANSWERS_UNBOUND_EPHEMERAL & not ANSWERS_UNPROVEN_EPHEMERAL & not ANSWERS_REACHED & not TWO_SEEDELFS & not TWO_SEEDELFS_ONE_BASE
 
 /* Two recipients' registers, root registers (G, [y]G), both public. A
-   datum register's generator is itself [d]G, which changes nothing here. */
+   messaging register's base, a hashed point, is itself [d]G for a d no one
+   knows, which changes nothing here. */
 rule Recipients:
   [ Fr(~ya), Fr(~yb) ] --> [ !Two('g'^~ya, 'g'^~yb), !Keys(~ya, ~yb), Out(<'g'^~ya, 'g'^~yb>) ]
 
@@ -67,7 +76,7 @@ rule Seal_to_the_first:
 
 #endif
 
-#ifdef not FRESH & not BARE_REGISTER & not ANSWERS & not ANSWERS_UNBOUND_EPHEMERAL & not ANSWERS_UNPROVEN_EPHEMERAL & not ANSWERS_REACHED
+#ifdef not FRESH & not BARE_REGISTER & not ANSWERS & not ANSWERS_UNBOUND_EPHEMERAL & not ANSWERS_UNPROVEN_EPHEMERAL & not ANSWERS_REACHED & not TWO_SEEDELFS & not TWO_SEEDELFS_ONE_BASE
 
 /* To the first on the left, to the second on the right. */
 rule Seal_to_either:
@@ -219,6 +228,51 @@ restriction keys_check: "All a b #i. KeysCheck(a, b)@i ==> a = b"
 
 #ifdef ANSWERS_UNPROVEN_EPHEMERAL
 restriction ephemeral_check: "All a b #i. EphemeralCheck(a, b)@i ==> a = b"
+#endif
+
+/* ---- Two Seedelfs on the list (-D=TWO_SEEDELFS and its control) ---- */
+
+/* Two Seedelfs on chain, each with its datum register, its messaging
+   register on its hashed base and its certificate, all public (protocol.md
+   §21.3, §21.4, §21.7): one wallet's two on the left, sharing the Seedelf
+   key and the messaging key, and two wallets' on the right. hbase and cert
+   are session.spthy's: the hash to G1, and a certificate's proof, a
+   constructor no one opens. When the list shows certificates, which it
+   keeps no times for, isn't here (README). The control puts a wallet's
+   messaging registers on one base for all its Seedelfs, and must find the
+   link. */
+#ifdef TWO_SEEDELFS | TWO_SEEDELFS_ONE_BASE
+functions: hbase/3, cert/6
+#endif
+
+#ifdef TWO_SEEDELFS
+rule Two_seedelfs:
+  let g1 = 'g'^~s1
+      g2 = 'g'^~s2
+      u1 = g1^~x
+      u2 = g2^diff(~x, ~y)
+      m1 = hbase('n1', g1, u1)^~xm
+      m2 = hbase('n2', g2, u2)^diff(~xm, ~ym)
+  in
+  [ Fr(~s1), Fr(~s2), Fr(~x), Fr(~y), Fr(~xm), Fr(~ym) ]
+  -->
+  [ Out(<'n1', g1, u1, m1, cert(~x, ~xm, 'n1', g1, u1, m1)>),
+    Out(<'n2', g2, u2, m2, cert(diff(~x, ~y), diff(~xm, ~ym), 'n2', g2, u2, m2)>) ]
+#endif
+
+#ifdef TWO_SEEDELFS_ONE_BASE
+rule Two_seedelfs_on_one_base:
+  let g1 = 'g'^~s1
+      g2 = 'g'^~s2
+      u1 = g1^~x
+      u2 = g2^diff(~x, ~y)
+      m1 = 'g'^~xm
+      m2 = 'g'^diff(~xm, ~ym)
+  in
+  [ Fr(~s1), Fr(~s2), Fr(~x), Fr(~y), Fr(~xm), Fr(~ym) ]
+  -->
+  [ Out(<'n1', g1, u1, m1, cert(~x, ~xm, 'n1', g1, u1, m1)>),
+    Out(<'n2', g2, u2, m2, cert(diff(~x, ~y), diff(~xm, ~ym), 'n2', g2, u2, m2)>) ]
 #endif
 
 end
