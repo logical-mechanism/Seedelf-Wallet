@@ -6,7 +6,9 @@
 //
 // Only the worker calls it, and only for a network whose Messages switch is
 // on (messaging.ts), but a withdrawal of the wallet's own certificate, which
-// turning Messages off posts. Nothing here knows a key: a page is what everyone
+// turning Messages off posts, and the list's pages read on to its end where
+// such a withdrawal still has to be found there (the third review's W-A).
+// Nothing here knows a key: a page is what everyone
 // downloads, and a post is an envelope with its proof of work. Beside the
 // envelopes, each pool keeps a list of certificates (chunk 55, protocol.md
 // §21.7): read whole by every wallet in pages behind a cursor, never by name,
@@ -278,13 +280,15 @@ export function readCertificatePage(bytes: Uint8Array): CertificatePage {
  * posting's bytes); none where the answer named none that reads. `refused`: never as it is, `status` the relay's (a 400
  * or a 413 for its bytes; a 409 for two certificates held for the Seedelf already, `two`, a register that isn't the
  * Seedelf's now, `moved`, these bytes withdrawn before, `withdrawn`, check 3′, or its Seedelf withdrawn too often at that
- * register, `tooOften`, check 3″). The rest as an envelope's post (`PostAnswer`): a price, or a wait, `network` for
- * every certificate post (the edge's bucket, the list full or another of the server's 503s).
+ * register, `tooOften`, check 3″). The rest as an envelope's post (`PostAnswer`): a price, or a wait: `network` for
+ * every post to the list, a withdrawal's too (the edge's bucket, the server's `busy`); `listing` for certificates' posts
+ * alone (a 503 about listing: the list full, the chain not read now), which no withdrawal waits (the third review's
+ * W-D); `size` for this address's window, or this post.
  */
 export type CertificateAnswer =
   | { kind: "kept"; fresh: boolean; digest?: string }
   | { kind: "price"; bits: number; retryAfterMs?: number }
-  | { kind: "wait"; scope: "size" | "network"; retryAfterMs: number }
+  | { kind: "wait"; scope: "size" | "network" | "listing"; retryAfterMs: number }
   | { kind: "refused"; status: number; conflict?: "two" | "moved" | "withdrawn" | "tooOften" };
 
 /**
@@ -303,6 +307,13 @@ export type WithdrawalAnswer =
 /** The relay's words for its 409s (§21.7, check 3′, check 3″, check 6 and check 8). */
 const TWO_HELD = "two certificates for this Seedelf already";
 const TOO_OFTEN = "this Seedelf was withdrawn too often at this register: move it to list it again";
+/**
+ * The relay's words for the 503 that holds every post from an address, a certificate's and a withdrawal's alike: its
+ * address tables full (messaging/mod.rs `Unpriced::Busy`).
+ */
+const SERVER_BUSY = "busy";
+/** The edge's words for its traffic allowances spent (edge.rs, protocol.md §17.4): every request waits an hour. */
+const OVER_ALLOWANCE = ["over the traffic allowance", "messaging is over its traffic allowance"];
 /** The relay's words for a withdrawal's 404 (§21.7's withdrawals, check 3): only these say the digest isn't held. */
 const NO_SUCH_CERTIFICATE = "no such certificate";
 const NOT_NOW = "not this Seedelf's register now";
@@ -684,10 +695,15 @@ export class RelayClient {
         // The relay's own words (its window for this address): as a 512-byte envelope's post would wait.
         return { kind: "wait", scope: "size", retryAfterMs: wait };
       }
-      case 503:
-        // The list full, or one of the server's bounds: every certificate post waits.
-        drop(response);
-        return { kind: "wait", scope: "network", retryAfterMs: retryAfterMs(response, POST_WAIT_S) };
+      case 503: {
+        // The server's `busy` and the edge's traffic allowances hold every post (review 4's #4). Any other 503 of this
+        // route is about listing (the list full, an hour; the chain not read now, on preprod as long as its day of Koios
+        // takes): certificates' posts wait it, a withdrawal never does, since it reads no chain and frees room (W-D).
+        // One whose words don't read is taken so too: a withdrawal posted meanwhile gets an answer of its own.
+        const error = (await answer().catch(() => undefined))?.error;
+        const every = error === SERVER_BUSY || (typeof error === "string" && OVER_ALLOWANCE.includes(error));
+        return { kind: "wait", scope: every ? "network" : "listing", retryAfterMs: retryAfterMs(response, POST_WAIT_S) };
+      }
       case 408:
         drop(response);
         return { kind: "wait", scope: "size", retryAfterMs: SLOW_BODY_WAIT_MS };

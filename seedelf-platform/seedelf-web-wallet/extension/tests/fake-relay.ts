@@ -15,17 +15,24 @@
 // of kind entries with the price a post is asked, and removals in a
 // certificate's place. A kept answer names the listing digest of the
 // certificate the list holds (F10): an `already`'s may be another posting's
-// bytes. Check 3″ holds at most 32 withdrawn digests for one Seedelf and
-// register (128 now). A path spelled with a percent-encoding is a 400, and a
-// body past its route's longest a 413, as the edge's. The list's cap counts
-// its removals and withdrawn digests too. A cursor below `forgotten`, or past
-// the last number given, is a gap; `renumberList` gives every entry a new
-// number above it, as a compaction or an unclean restore does. And its
-// withdrawals (§21.7): their checks in order (the length, the shape, a
-// certificate held under the digest, else a 404, the price and window, the
-// stamp over the unlisting digest, then the proof, through
-// `checkWithdrawal` where a test gives one), a removal in the withdrawn
-// certificate's place.
+// bytes. Check 3″ refuses a Seedelf at its register once its withdrawn
+// digests and its listed certificates are 128 together, as the relay counts
+// them (list.rs `too_often`). A path spelled with a percent-encoding is a 400,
+// and a body past its route's longest a 413, as the edge's. The list's cap
+// counts its removals and withdrawn digests too, each withdrawn digest as its
+// first 8 bytes and each withdrawn Seedelf's record once, and check 3′ looks
+// for a withdrawn digest at its Seedelf and register alone, as list.rs keeps
+// them (`WITHDRAWN_LEN`); a full list's 503 says an hour; the chain-down 503
+// says a minute, or what a test sets (`chainRetryAfter`). A cursor below
+// `forgotten`, or past the last number
+// given, is a gap; `renumberList` gives every entry a new number above it, as
+// a compaction or an unclean restore does. And its withdrawals (§21.7): their
+// checks in order (the length, the shape, a certificate held under the
+// digest, else a 404, the price and window, the stamp over the unlisting
+// digest, then the proof, through `checkWithdrawal` where a test gives one),
+// a removal in the withdrawn certificate's place; one whose save a test has
+// fail (`saveFails`) is a 503 `can't save now`, its certificate put back
+// after its removal, as the relay puts it (list.rs `unwithdraw`).
 
 import { sha256 } from "@noble/hashes/sha2.js";
 
@@ -103,10 +110,14 @@ export interface FakeRelay {
   put(pool: NetworkName, envelope: string): void;
   /**
    * Each pool's certificate list (§21.7), in the order it took its entries, its next number, and the listing digests a
-   * withdrawal took down (check 3′: those bytes are never listed again).
+   * withdrawal took down (check 3′: those bytes are never listed again), each as its Seedelf and register (`shapeOf`'s
+   * `seedelf`) and its first 8 bytes, as the relay keeps them (list.rs `WITHDRAWN_LEN`), with how many each holds.
    */
   lists: Map<string, { entries: ListEntry[]; next: bigint; forgotten: bigint; withdrawn: Set<string>; withdrawnAt: Map<string, number> }>;
-  /** Check 3″'s bound: the most withdrawn digests held for one (N, register), 128 as the relay's. */
+  /**
+   * Check 3″'s bound: the most withdrawn digests and listed certificates together for one (N, register), 128 as the
+   * relay's (list.rs `MOST_WITHDRAWN`, `too_often`).
+   */
   withdrawnMost: number;
   /**
    * Renumbers every entry of `pool`'s list above a new `forgotten`, as the relay's compaction and an unclean restore do:
@@ -124,6 +135,17 @@ export interface FakeRelay {
    * chain now`. Without one, every certificate passes it.
    */
   chain?: (pool: string, name: string, register: { generator: string; publicValue: string }) => boolean | "down";
+  /**
+   * What the chain-down 503's Retry-After says (s): 60 without one, as the relay's own; on preprod the relay says
+   * however long its day of Koios, or its back-off, still has to run.
+   */
+  chainRetryAfter?: number;
+  /**
+   * How many withdrawals' saves fail from here on. Each is answered 503 `can't save now`, Retry-After 60, its
+   * certificate put back as the relay puts it (list.rs `unwithdraw`): listed again after its removal, at the next
+   * number, its digest not kept.
+   */
+  saveFails?: number;
   /** What the list holds at most, its certificates' bytes (§21.7's cap): past it, a 503. */
   listCap: number;
   /**
@@ -185,6 +207,11 @@ function shapeOf(
     name: hexOf(c.subarray(32, 32 + n)),
     register: { generator: hexOf(c.subarray(32 + n, 32 + n + 48)), publicValue: hexOf(c.subarray(32 + n + 48, 32 + n + 96)) },
   };
+}
+
+/** A withdrawn digest as the list keeps it (list.rs `WITHDRAWN_LEN`): at its Seedelf and register, its first 8 bytes. */
+function withdrawnKey(seedelf: string, digest: string): string {
+  return `${seedelf}:${digest.slice(0, 16)}`;
 }
 
 /** A withdrawal's stamp digest (§21.7): what its post's work is over. */
@@ -455,10 +482,11 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
     // listing digest of the one held, which may be another posting's bytes (F10).
     const same = held.findIndex((h) => h.seedelf === shape.seedelf && h.messaging === shape.messaging);
     if (same >= 0) return json(200, { kept: "already", digest: hexOf(listingDigest(name, entries[same]!.bytes)) });
-    // 3′. Not withdrawn: bytes a withdrawal took down are never listed again.
-    if (pool.at.withdrawn.has(hexOf(listingDigest(name, certificate)))) return json(409, { error: "withdrawn" });
-    // 3″. Not withdrawn too often: fewer than 32 withdrawn digests held for its Seedelf and register.
-    if ((pool.at.withdrawnAt.get(shape.seedelf) ?? 0) >= relay.withdrawnMost) {
+    // 3′. Not withdrawn: bytes a withdrawal took down are never listed again, looked for at their Seedelf and register.
+    if (pool.at.withdrawn.has(withdrawnKey(shape.seedelf, hexOf(listingDigest(name, certificate))))) return json(409, { error: "withdrawn" });
+    // 3″. Not withdrawn too often: fewer than 128 withdrawn digests and listed certificates together for its Seedelf
+    // and register, so every one listed can be withdrawn.
+    if ((pool.at.withdrawnAt.get(shape.seedelf) ?? 0) + held.filter((h) => h.seedelf === shape.seedelf).length >= relay.withdrawnMost) {
       return json(409, { error: "this Seedelf was withdrawn too often at this register: move it to list it again" });
     }
     // 4. The price and the address's window, as a 512-byte envelope's.
@@ -477,14 +505,16 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
     if (new Set(held.filter((h) => h.seedelf === shape.seedelf).map((h) => h.messaging)).size >= 2) {
       return json(409, { error: "two certificates for this Seedelf already" });
     }
-    // The cap counts every entry's bytes, removals included, and the withdrawn digests, 32 bytes each.
-    const used = pool.at.entries.reduce((n, e) => n + e.bytes.length, 0) + 32 * pool.at.withdrawn.size;
-    if (used + certificate.length > relay.listCap) return json(503, { error: "the list is full" });
+    // The cap counts every entry's bytes, removals included, and the withdrawn digests, 8 bytes each, with each withdrawn
+    // Seedelf's record once (its name's length, its name and its register), as list.rs counts them.
+    const records = [...pool.at.withdrawnAt.keys()].reduce((n, seedelf) => n + seedelf.length / 2, 0);
+    const used = pool.at.entries.reduce((n, e) => n + e.bytes.length, 0) + 8 * pool.at.withdrawn.size + records;
+    if (used + certificate.length > relay.listCap) return json(503, { error: "the list is full" }, { "retry-after": "3600" });
     // 7. The points and the proof.
     if (relay.checkCertificate && !relay.checkCertificate(name, hexOf(certificate))) return json(400, { error: "the certificate doesn't check" });
     // 8. The chain: its register the datum of the contract UTxO that holds its Seedelf now.
     const chain = relay.chain?.(name, shape.name, shape.register) ?? true;
-    if (chain === "down") return json(503, { error: "can't check the chain now" }, { "retry-after": "60" });
+    if (chain === "down") return json(503, { error: "can't check the chain now" }, { "retry-after": String(relay.chainRetryAfter ?? 60) });
     if (!chain) return json(409, { error: "not this Seedelf's register now" });
     pool.push(certificate);
     return json(200, { kept: "new", digest: hexOf(listingDigest(name, certificate)) });
@@ -520,9 +550,16 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
     if (work(unlistingDigest(name, withdrawal), nonce) < price) return json(402, { error: "more proof of work", price });
     // 6. The proof, against the held certificate's messaging register.
     if (relay.checkWithdrawal && !relay.checkWithdrawal(name, hexOf(held.bytes), hexOf(withdrawal))) return json(400, { error: "the withdrawal doesn't check" });
+    // A save that fails: the certificate went for a removal, and is put back after it, at the next number.
+    if (relay.saveFails) {
+      relay.saveFails--;
+      pool.remove(held.bytes);
+      pool.push(held.bytes);
+      return json(503, { error: "can't save now" }, { "retry-after": "60" });
+    }
     pool.remove(held.bytes);
-    pool.at.withdrawn.add(digest);
     const seedelf = shapeOf(name, held.bytes)!.seedelf;
+    pool.at.withdrawn.add(withdrawnKey(seedelf, digest));
     pool.at.withdrawnAt.set(seedelf, (pool.at.withdrawnAt.get(seedelf) ?? 0) + 1);
     return json(200, { withdrawn: true });
   }
