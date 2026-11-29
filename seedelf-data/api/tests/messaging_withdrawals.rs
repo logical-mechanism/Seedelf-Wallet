@@ -527,68 +527,134 @@ fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// One Seedelf at one register, listed and withdrawn in a loop, each time
-/// with a fresh aux: 128 times, then no certificate is listed for it there,
-/// whatever its m_S, with words that say why. At 127, one more is listed
-/// and a second isn't, so two listed then never make 129. Each loop left a
-/// removal and a digest, so the cap bounds the loop; moving the Seedelf, a
-/// new register, starts it fresh.
+/// Preprod's pool with a list of 16 KiB, a stand-in for its 8 MiB: the one
+/// the gate's repro (55h, relay F1) filled from one name.
+static SMALL_LIST: [Config; 1] = [Config {
+    name: "preprod",
+    cap: 8 << 20,
+    prices: CHEAP,
+    window: WINDOW,
+    list: Listing {
+        network: 0,
+        cap: 16 * 1024,
+    },
+}];
+
+/// One Seedelf's name listed and withdrawn in a loop, each time with a
+/// fresh aux (55h's relay F1): its removals, its certificates listed and the
+/// registers it has withdrawn digests at count together, and at 16 no
+/// certificate is listed for that name at any register, its last or a new
+/// one, whatever its m_S, with check 3″'s words, before the price. So 15
+/// times at one register (its record the 16th), or 8 times moved at each
+/// withdrawal, as one spend can move many Seedelf tokens (8 removals, 8
+/// registers). Its withdrawn bytes are still refused as withdrawn, check 3′
+/// first. Another Seedelf, from an address that never posted, is listed:
+/// one name leaves at most 16 entries and records in the list, where moving
+/// used to start its loop fresh until the list was full and every other
+/// Seedelf a 503.
 #[tokio::test]
-async fn a_seedelf_withdrawn_128_times_at_its_register_takes_no_more_until_it_moves() {
-    let relayed = relayed(Relay::with_pools(None, &CHEAP_POOLS));
-    let posting = |nonce: u64, x_m: u64| Made {
-        nonce,
-        ..Made::preprod(b"loop", 2, x_m)
-    };
+async fn a_name_with_16_entries_and_registers_takes_no_more_at_any_register() {
+    let relayed = relayed(Relay::with_pools(None, &SMALL_LIST));
     let words = "this Seedelf was withdrawn too often at this register: move it to list it again";
-    for i in 0..128u64 {
-        let client = format!("198.51.100.{}", i % 8);
-        list(&relayed, &posting(100 + i, 3), &client, 1).await;
-        if i == 127 {
-            // Another m_S beside the last: refused, as it too could go.
-            let other = posting(900, 4);
-            let body = paid(other.digest("preprod"), &other.bytes(), 1);
-            let (status, answer, _) = post(&relayed.app, CERTIFICATES, &client, body).await;
+    // (its name, how many times, how many a register)
+    for (name, times, each) in [(&b"stay"[..], 15u64, 15u64), (&b"move"[..], 8, 1)] {
+        let posting = |i: u64| Made {
+            nonce: 100 + i,
+            ..Made::preprod(name, 2 + i / each, 3)
+        };
+        for i in 0..times {
+            let client = format!("198.51.100.{}", i % 8);
+            list(&relayed, &posting(i), &client, 1).await;
+            let (status, answer) = withdraw(&relayed, &posting(i), &client).await;
             assert_eq!(
-                (status, &answer["error"]),
-                (StatusCode::CONFLICT, &words.into())
+                (status, answer),
+                (StatusCode::OK, json!({ "withdrawn": true })),
+                "{i}"
             );
         }
-        let (status, answer) = withdraw(&relayed, &posting(100 + i, 3), &client).await;
-        assert_eq!(
-            (status, answer),
-            (StatusCode::OK, json!({ "withdrawn": true })),
-            "{i}"
-        );
-    }
-    assert_eq!(relayed.relay.health()["preprod"]["withdrawn"], 128);
-    for made in [posting(500, 3), posting(501, 4)] {
-        let body = paid(made.digest("preprod"), &made.bytes(), 1);
-        let (status, answer, _) = post(&relayed.app, CERTIFICATES, "203.0.113.7", body).await;
+        // At its last register with a fresh aux or another m_S, or moved again.
+        let last = 2 + (times - 1) / each;
+        for made in [
+            Made {
+                nonce: 500,
+                ..Made::preprod(name, last, 3)
+            },
+            Made::preprod(name, last, 4),
+            Made::preprod(name, last + 1, 3),
+        ] {
+            relayed.chain("preprod").hold(&made.name, &made.register());
+            let body = paid(made.digest("preprod"), &made.bytes(), 1);
+            let (status, answer, _) = post(&relayed.app, CERTIFICATES, "203.0.113.7", body).await;
+            assert_eq!(
+                (status, &answer["error"]),
+                (StatusCode::CONFLICT, &words.into()),
+                "{:?} {}",
+                made.name,
+                made.register
+            );
+            // Before the price: unpaid, the same.
+            let unpaid = [&0u64.to_be_bytes()[..], &made.bytes()].concat();
+            let (status, _, _) = post(&relayed.app, CERTIFICATES, "203.0.113.8", unpaid).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+        }
+        // Every withdrawn one is still refused as withdrawn.
+        let old = posting(times - 1);
+        relayed.chain("preprod").hold(&old.name, &old.register());
+        let (status, answer, _) = post(
+            &relayed.app,
+            CERTIFICATES,
+            "203.0.113.9",
+            paid(old.digest("preprod"), &old.bytes(), 1),
+        )
+        .await;
         assert_eq!(
             (status, &answer["error"]),
-            (StatusCode::CONFLICT, &words.into())
+            (StatusCode::CONFLICT, &"withdrawn".into())
         );
-        // Before the price: unpaid, the same.
-        let unpaid = [&0u64.to_be_bytes()[..], &made.bytes()].concat();
-        let (status, _, _) = post(&relayed.app, CERTIFICATES, "203.0.113.8", unpaid).await;
-        assert_eq!(status, StatusCode::CONFLICT);
     }
-    // Every withdrawn one is still refused as withdrawn.
-    let old = posting(100, 3);
-    let (status, answer, _) = post(
-        &relayed.app,
-        CERTIFICATES,
-        "203.0.113.9",
-        paid(old.digest("preprod"), &old.bytes(), 1),
-    )
-    .await;
-    assert_eq!(
-        (status, &answer["error"]),
-        (StatusCode::CONFLICT, &"withdrawn".into())
-    );
-    // Moved: a new register, listed as ever.
-    list(&relayed, &Made::preprod(b"loop", 3, 3), "203.0.113.7", 1).await;
+    assert_eq!(relayed.relay.health()["preprod"]["withdrawn"], 15 + 8);
+    // Another Seedelf, from an address that never posted: listed.
+    let honest = Made {
+        x: 11,
+        ..Made::preprod(b"good", 99, 5)
+    };
+    list(&relayed, &honest, "203.0.113.50", 1).await;
+    assert_eq!(relayed.relay.health()["preprod"]["certificates"], 1);
+}
+
+/// What a withdrawal's lasting doesn't cover (§21.7; 55h's relay F2, its
+/// crash path): a listing a crash lost before the minute's save leaves no
+/// digest, since the list never held it once restored, so after its
+/// wallet's fresh posting is withdrawn, whoever kept the first bytes lists
+/// them again, until the Seedelf moves. A list file that won't read forgets
+/// every digest the same way. A limit §21.7 states, pinned here so a fix
+/// shows.
+#[tokio::test]
+async fn a_listing_a_crash_lost_leaves_no_digest_so_its_bytes_can_come_back() {
+    let dir = std::env::temp_dir().join(format!("seedelf-relay-crash-lost-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let first = Made::preprod(b"owner", 2, 3);
+    let again = Made {
+        nonce: 2,
+        ..Made::preprod(b"owner", 2, 3)
+    };
+    {
+        let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+        list(&relayed, &first, "198.51.100.1", 1).await;
+        // A crash: no save, no clean mark.
+    }
+    let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+    assert_eq!(relayed.relay.health()["preprod"]["certificates"], 0);
+    // The wallet finds its own missing and makes it again; then its owner
+    // turns Messages off.
+    list(&relayed, &again, "198.51.100.1", 1).await;
+    let (status, _) = withdraw(&relayed, &again, "198.51.100.1").await;
+    assert_eq!(status, StatusCode::OK);
+    // A stranger who read the first posting while it was listed posts it.
+    list(&relayed, &first, "203.0.113.66", 1).await;
+    assert_eq!(relayed.relay.health()["preprod"]["certificates"], 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// An `already` names the certificate held, by its listing digest, which

@@ -681,7 +681,8 @@ async fn preprods_recheck_asks_once_a_day_and_drops_only_what_a_second_ask_finds
     // Not yet 10 minutes: nothing.
     assert_eq!(steps(&relay, &mut rounds, start + 599).await, 0);
     // Ten: Ivan and Kim asked again, found elsewhere again: Ivan's
-    // certificate goes, and Kim's absence counts once.
+    // certificate goes, its digest kept as Kim's is (55h's relay F2), and
+    // each one's absence counts once.
     assert_eq!(steps(&relay, &mut rounds, start + 600).await, 2);
     let (flags, _, _, entries) = page(&app, "preprod", Some(cursor)).await;
     assert_eq!(
@@ -692,16 +693,17 @@ async fn preprods_recheck_asks_once_a_day_and_drops_only_what_a_second_ask_finds
         )
     );
     assert_eq!(relay.health()["preprod"]["certificates"], 1);
-    assert_eq!(relay.health()["preprod"]["withdrawn"], 1);
+    assert_eq!(relay.health()["preprod"]["withdrawn"], 2);
     // An hour on, nothing is asked: once a day.
     assert_eq!(steps(&relay, &mut rounds, start + 3600).await, 0);
     assert_eq!(koios.asked(), asked + 5);
-    // Two days more: Judy and Kim each day, then Kim again; found elsewhere
-    // a third time, his digest goes. Judy, still there, stays.
+    // Two days more: Ivan, Judy and Kim each day, then Ivan and Kim again;
+    // found elsewhere a third time, their digests go. Judy, still there,
+    // stays.
     for day in 1..=2 {
         let now = start + day * 25 * 3600;
-        assert_eq!(steps(&relay, &mut rounds, now).await, 2, "day {day}");
-        assert_eq!(steps(&relay, &mut rounds, now + 600).await, 1, "day {day}");
+        assert_eq!(steps(&relay, &mut rounds, now).await, 3, "day {day}");
+        assert_eq!(steps(&relay, &mut rounds, now + 600).await, 2, "day {day}");
     }
     assert_eq!(relay.health()["preprod"]["withdrawn"], 0);
     assert_eq!(relay.health()["preprod"]["certificates"], 1);
@@ -723,6 +725,110 @@ async fn preprods_recheck_asks_once_a_day_and_drops_only_what_a_second_ask_finds
     assert_eq!(relay.health()["preprod"]["certificates"], 1);
 }
 
+/// A certificate the re-check drops leaves its digest, as a withdrawal's
+/// does (55h's relay F2): Koios finds its Seedelf elsewhere twice, ten
+/// minutes apart, and it goes; then Koios holds it at its register again
+/// (it never left, or came back). Its bytes, which every reader had, are
+/// refused `withdrawn`, by anyone; the wallet's fresh posting is listed, and
+/// once its owner withdraws that one, the first bytes are still refused, so
+/// the Seedelf takes no messages against its owner's turn-off.
+#[tokio::test]
+async fn a_certificate_the_recheck_dropped_is_never_listed_again_at_its_register() {
+    let koios = KoiosMock::start();
+    let view = Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO).unwrap();
+    let (app, relay) = preprod(&CHEAP_POOLS, view);
+    let first = Made::preprod(b"owner", 2, 3);
+    let again = Made {
+        nonce: 2,
+        ..Made::preprod(b"owner", 2, 3)
+    };
+    list_all(&app, &koios, &[&first]).await;
+    koios.rows(&first.name, vec![]);
+    let mut rounds = HashMap::new();
+    let now = unix_now();
+    assert_eq!(steps(&relay, &mut rounds, now).await, 1);
+    assert_eq!(steps(&relay, &mut rounds, now + 600).await, 1);
+    assert_eq!(relay.health()["preprod"]["certificates"], 0);
+    assert_eq!(relay.health()["preprod"]["withdrawn"], 1);
+    koios.hold(&first.name, &first.register());
+    let refused = async |made: &Made, client: &str| {
+        let (status, body, _) = post(
+            &app,
+            &path("preprod"),
+            client,
+            certificate_post("preprod", &made.bytes()),
+        )
+        .await;
+        assert_eq!(
+            (status, &body["error"]),
+            (StatusCode::CONFLICT, &"withdrawn".into()),
+            "{body}"
+        );
+    };
+    refused(&first, "198.51.100.66").await;
+    // The wallet finds its own missing and makes it again, a fresh aux.
+    list_all(&app, &koios, &[&again]).await;
+    // Its owner turns Messages off; a stranger posts the first bytes.
+    assert_eq!(withdraw(&app, &again).await, StatusCode::OK);
+    refused(&first, "198.51.100.67").await;
+    refused(&again, "198.51.100.67").await;
+    assert_eq!(relay.health()["preprod"]["certificates"], 0);
+    assert_eq!(relay.health()["preprod"]["withdrawn"], 2);
+}
+
+/// Koios's day's budget the other way (55h's relay R3): posts take only
+/// what the day leaves the re-check, so posts for Seedelfs that exist
+/// nowhere, from addresses enough to pass every address's share, can't
+/// spend the re-check's share. Past their own, a post is a 503 until the
+/// day ends, Koios not asked, and the re-check still asks.
+#[tokio::test]
+async fn posts_take_only_what_the_days_budget_leaves_the_recheck() {
+    let koios = KoiosMock::start();
+    let budget = Budget {
+        a_day: 6,
+        for_posts: 2,
+        for_recheck: 2,
+        per_address: 6,
+    };
+    let view = Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO)
+        .unwrap()
+        .with_budget(budget);
+    let (app, relay) = preprod(&CHEAP_POOLS, view);
+    let olga = Made::preprod(b"olga", 2, 3);
+    list_all(&app, &koios, &[&olga]).await;
+    for i in 0.. {
+        assert!(i < 10, "posts that never stop");
+        let (status, body, retry) = post(
+            &app,
+            &path("preprod"),
+            &format!("198.51.100.{i}"),
+            certificate_post("preprod", &nowhere(i).bytes()),
+        )
+        .await;
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            assert_eq!(body["error"], "can't check the chain now");
+            let now = unix_now();
+            let until_tomorrow = (now.div_euclid(86_400) + 1) * 86_400 - now;
+            let retry = retry.unwrap() as i64;
+            assert!(
+                (until_tomorrow - 2..=until_tomorrow + 2).contains(&retry),
+                "{retry}"
+            );
+            break;
+        }
+        assert_eq!(
+            (status, &body["error"]),
+            (StatusCode::CONFLICT, &NOT_NOW.into())
+        );
+    }
+    // Posts asked 4 of the 6: the last 2 are the re-check's.
+    assert_eq!(koios.asked(), 4);
+    let mut rounds = HashMap::new();
+    assert_eq!(steps(&relay, &mut rounds, unix_now()).await, 1);
+    assert_eq!(asked_about(&koios), olga.name);
+    assert_eq!(koios.asked(), 5);
+}
+
 /// Koios's day's budget: the re-check takes only what posts leave, so a
 /// post still has its check once the re-check has stopped; a post past the
 /// whole day's is a 503 until the day ends; and the next day the round goes
@@ -733,6 +839,7 @@ async fn the_recheck_takes_only_what_the_days_budget_leaves_posts_and_goes_on_th
     let budget = Budget {
         a_day: 6,
         for_posts: 2,
+        for_recheck: 0,
         per_address: 6,
     };
     let view = Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO)
@@ -1153,7 +1260,8 @@ async fn mainnets_view_is_the_private_indexs_and_a_move_leaves_a_removal() {
         )
     );
     assert_eq!(relay.health()["mainnet"]["certificates"], 0);
-    // Her old register is refused, her new one kept.
+    // Her old register is refused (its bytes at check 3′ now, the sweep
+    // having kept their digest), her new one kept.
     let (status, _, _) = post(
         &app,
         &mainnet,
@@ -1302,6 +1410,57 @@ async fn mainnets_sweep_forgets_a_withdrawn_digest_after_three_sweeps_elsewhere(
         (StatusCode::CONFLICT, &NOT_NOW.into())
     );
     let _ = CONTRACT_HASH;
+}
+
+/// The sweep's drop leaves its digest too (55h's relay F2): the index finds
+/// a Seedelf elsewhere on one tip, db-sync and Kupo trading places, and its
+/// certificate goes; on the next it's at its register again. Its bytes are
+/// refused `withdrawn`, its wallet's fresh posting is listed, and the digest
+/// stays while the Seedelf does.
+#[tokio::test]
+async fn a_certificate_the_sweep_dropped_is_never_listed_again_at_its_register() {
+    let (script, state) = mainnet_view().await;
+    let erin = Made::mainnet(&seedelf(5), 2, 3);
+    let again = Made {
+        nonce: 2,
+        ..Made::mainnet(&seedelf(5), 2, 3)
+    };
+    script.lock().unwrap().outputs = vec![(erin.name.clone(), erin.register())];
+    let relay =
+        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", View::index(state.clone()));
+    let (app, relay) = app_with(relay, state.clone());
+    let mainnet = path("mainnet");
+    let posted = async |made: &Made| {
+        post(
+            &app,
+            &mainnet,
+            "203.0.113.7",
+            certificate_post("mainnet", &made.bytes()),
+        )
+        .await
+    };
+    assert_eq!(posted(&erin).await.0, StatusCode::OK);
+    script.lock().unwrap().outputs[0] = (
+        erin.name.clone(),
+        Made::mainnet(&seedelf(5), 6, 3).register(),
+    );
+    new_block(&state, 2);
+    assert_eq!(relay.sweep_once().await, 1);
+    script.lock().unwrap().outputs[0] = (erin.name.clone(), erin.register());
+    new_block(&state, 3);
+    assert_eq!(relay.sweep_once().await, 0);
+    let (status, body, _) = posted(&erin).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &"withdrawn".into())
+    );
+    let (status, body, _) = posted(&again).await;
+    assert_eq!((status, &body["kept"]), (StatusCode::OK, &"new".into()));
+    for block in 4..8 {
+        new_block(&state, block);
+        relay.sweep_once().await;
+    }
+    assert_eq!(relay.health()["mainnet"]["withdrawn"], 1);
 }
 
 /// A certificate for a Seedelf that exists nowhere: a key pair is all it
@@ -1455,6 +1614,7 @@ async fn a_restart_within_the_day_doesnt_give_koioss_day_again() {
     let budget = Budget {
         a_day: 2,
         for_posts: 0,
+        for_recheck: 0,
         ..KOIOS_BUDGET
     };
     let view = || {
