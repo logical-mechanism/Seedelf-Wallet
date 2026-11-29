@@ -441,6 +441,21 @@ describe("W-B: the copy's room and the wallet's own Seedelfs (protocol.md §21.7
     expect(relay.certificatesIn("preprod")).not.toContain(own);
   });
 
+  it("a first message pressed before the wallet has learned its Seedelfs says so, in its own words, and reads no list", async () => {
+    // 55f: the refusal named the server, which nothing had asked (review 4's #5 left it so).
+    const { relay, directory, bob } = await crowded();
+    await party(15, relay, directory, CAROL_SEEDELF);
+    const restored = await party(24, relay, directory, undefined, { listRoomBytes: 2400 });
+    restored.own.push({ name: BOB_SEEDELF, register: bob.own[0]!.register });
+    restored.keptView = false;
+    await restored.messaging.switch("preprod", true);
+    await restored.messaging.whenIdle();
+    restored.trace.length = 0;
+    await expect(restored.messaging.start("preprod", CAROL_SEEDELF, "hello Carol")).rejects.toThrow("Still finding your Seedelfs. Try again shortly.");
+    expect(listReads(restored)).toEqual([]);
+    expect(posted(restored)).toBe(0);
+  });
+
   it("one learned only after the copy let it go is found by the next read from the list's start, however many reads that takes, and none is made for it", async () => {
     const relay = checkedRelay();
     const directory: Directory = new Map();

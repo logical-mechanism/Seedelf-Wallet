@@ -1,6 +1,6 @@
 # Chunk 55 · The messaging key
 
-**Status: ✅ 55a merged** (#419): protocol.md §21 specifies the key, the hashed base and the certificate, and joint-security.md argues the two keys, reviewed and attacked (2026-11-26). **🚧 55b, 55d and 55e** (`web-wallet/messaging-key-crate`, one PR): x_m's derivation is built and checked; the crate's Seedelf, handle and certificate modules and the bindings' `MessagingKey` build; the tests, vectors and the worker are under way. The plan was written 2026-11-26 on `web-wallet/messaging-key` from `main` (828cf7db) and merged as #418. **1.10.0 waits on it:** chunk 54's gate (54g) resumes for the release once this chunk's own gate (55h) is done. Each step gets its own branch, `web-wallet/messaging-key-<step>`, and its own PR from `main`, as chunk 54's steps do.
+**Status: ✅ 55a merged** (#419): protocol.md §21 specifies the key, the hashed base and the certificate, and joint-security.md argues the two keys, reviewed and attacked (2026-11-26). **✅ 55b to 55e merged** (#420, 2026-11-28): the crate, the relay, the bindings and the worker, through four rounds of review. **🚧 55f** (`web-wallet/messaging-key-screens`): the screens. Then the owner's own testing with the wallets, then 55g on compute of its own (the owner, 2026-11-28), then 55h. The plan was written 2026-11-26 on `web-wallet/messaging-key` from `main` (828cf7db) and merged as #418. **1.10.0 waits on it:** chunk 54's gate (54g) resumes for the release once this chunk's own gate (55h) is done. Each step gets its own branch, `web-wallet/messaging-key-<step>`, and its own PR from `main`, as chunk 54's steps do.
 
 **The idea** came from a suggestion the owner pasted from ChatGPT (2026-11-26): "Maintain a single Seedelf identity while deriving independent spending and messaging secrets from the same recovery phrase using domain-separated HKDF. The spending secret authorizes the messaging public register through a domain-separated Schnorr proof that binds the messaging register to the Seedelf identity, network, and protocol version." It's chunk 54's call 21, the messaging-only key, with the binding made by a signature instead of a second Seedelf, so the handle stays one name.
 
@@ -94,7 +94,7 @@ Today Messages names no Seedelf to any server, and nothing public says which See
 
 ## Steps
 
-### 55a ⬜ The argument and the spec
+### 55a ✅ The argument and the spec (#419)
 
 - **joint-security.md, for two keys.**
   - x's inventory: uses 1, 2 and 3, 7's funds part, 8 and 9, and the certificate. x_m's: what Messages does.
@@ -112,7 +112,7 @@ Today Messages names no Seedelf to any server, and nothing public says which See
   - what a writer's wallet does when a Seedelf's certificate is missing or doesn't verify. Weighed: it writes nothing, does no work and says the Seedelf doesn't take messages; two good certificates for one register with different m_S count as none (protocol.md §21.5, §21.8).
 - **Reviewed before 55b:** two models attacking the argument, as 1.10.0's written arguments were, and a fresh read of the spec. Done 2026-11-26: a fresh read of §21 (Sonnet) and two attacks on §21 and joint-security.md (Fable and Opus). None found a way to x or x_m, or to forge a spend, a certificate, a reveal or a first message, and both attacks found the claim that x_m needs no static DH sound. Their findings are folded in: the headline scoped (an x_m thief can forge a "Verified" label to its owner), the policy in the certificate, m_S in the reveal, re-certifying after a move left to the user, the key type and the base computed in the crate (55b, 55d), and call 9.
 
-### 55b 🚧 The crate and seedelf-crypto
+### 55b ✅ The crate and seedelf-crypto (#420)
 
 **55b, 55d and 55e land together** (a 55b call, 2026-11-26): one branch, `web-wallet/messaging-key-crate`, a commit for each step, one PR. A writer can't start without the reader's certificate, so the crate's new start, receive and reveal move the bindings and the worker in the same mergeable state, or main's Messages tests fail. A one-key shim in between would have meant a second reveal format and its own vectors for one step. The relay (55c) is seedelf-data's and its own PR, its copy of the certificate checks with it.
 
@@ -179,7 +179,6 @@ Today Messages names no Seedelf to any server, and nothing public says which See
     - A Remove on a copy that's part of the list, below. The chain check heals it.
     - A test gap: no test reaches the preprod 429 at the moment of the ask (`Unchecked::Window`, the window filling between the price check and the ask); the path reads right.
     - A view of the contract that doesn't show one of the wallet's old Seedelfs yet, at a copy's first read past the room, still lets its certificate go until the next read from the start; meanwhile a turn-on of it posts a listing (answered `already`). Narrow: it needs the data source to miss a Seedelf it already holds.
-    - A press made before a copy's first view of the contract (once a copy, in the seconds after a restore) is refused as `listOffline`, "Can't reach the server…", whose "Try again shortly" is right but whose reason isn't. Words of its own need en, es and ja.
 - **Left for 1.10.x:**
   - from round 3, the relay:
     - two unclean restores from one snapshot, with every save failing between them and both within about 72 minutes, give out the same numbers, so a reader can miss an entry until the next gap;
@@ -208,14 +207,14 @@ Today Messages names no Seedelf to any server, and nothing public says which See
 - **The relay's copy of the checks** (seedelf-data can't depend on the workspace), held to the certificate vectors: built in 55c, with the list's routes.
 - **The two CLAUDE.md files change with it:** the root's *One key, many uses* invariant and seedelf-platform's line that the crate's key is the Seedelf key, once the code has two keys.
 
-### 55c ✅ The relay (built, the same PR's seedelf-data part, deployed after the merge)
+### 55c ✅ The relay (#420, the same PR's seedelf-data part, deployed after the merge)
 
 - **The list's routes, per network:** post one certificate; read the list in pages behind a cursor, as the pool is read.
 - **Checks, as for an envelope:** points, sizes and both proofs. Priced with a stamp, with a cap per name and per pool.
 - **On mainnet [choice; call 6],** each kept certificate is checked against the data layer's own view of the contract, and dropped once its register isn't the Seedelf's. So a flood of certificates under made-up registers can't push the real one out. Preprod has no chain on the data layer, so there it's the proofs and the caps alone.
 - **Kept in memory with a snapshot,** as the pool is; the off switch covers it. Deployed before the wallet's upload.
 
-### 55d ✅ WebAssembly (built with 55b, the same PR)
+### 55d ✅ WebAssembly (#420)
 
 - **x_m derived at unlock beside x, and held as x is:**
   - in an allocation of its own, wiped in place at `free()`;
@@ -224,7 +223,7 @@ Today Messages names no Seedelf to any server, and nothing public says which See
 - **A key type of its own** (rule 8; both attacks, 2026-11-26): a `MessagingKey` class with none of the funds methods (no `isOwned`, `createProof`, `baseRegister` or one-time key). Every `messaging*` export takes only it, so passing x where x_m belongs fails at the call instead of quietly running on the spending key. The certificate's maker alone takes both keys, and refuses when [x_m]G = [x]G.
 - **There are exports to make and check a certificate.** Making a certificate is the only Messages call that takes x.
 
-### 55e ✅ The worker (built, the same PR)
+### 55e ✅ The worker (#420)
 
 The design, for the session that builds it (2026-11-26; protocol.md §21.7 and §21.8 are what it implements):
 
@@ -253,11 +252,12 @@ The design, for the session that builds it (2026-11-26; protocol.md §21.7 and �
 - **The test relays:** `tests/fake-relay.ts` and `e2e/relay.ts` gain §21.7's routes, so the harness's two wallets post at the switch and read before writing. Every Messages test file runs through them.
 - **The funds scan never tests a register against x_m:** `isOwned` is `SeedelfKey`'s alone, and `MessagingKey` has no such method, so the types hold it.
 
-### 55f ⬜ The screens
+### 55f 🚧 The screens
 
 - **New message:** a Seedelf with no good certificate "doesn't take messages", before any work is done.
 - **The switch:** one short line saying that turning a Seedelf on lists it publicly (call 2), in en, es and ja.
-- **Call 18's warning,** re-worded for two keys (call 7, with chunk 54's call 22).
+- **Call 18's warning,** kept word for word until mainnet opens (call 7, with chunk 54's call 22).
+- **Built with the worker in 55e:** "That Seedelf doesn't take messages." at New message, before any work, and both lines that turning Messages, or a Seedelf, on lists it publicly; flows.md says each. 55f adds the e2e tests that hold them (and waits in two for the switch off's read of the whole list, which under two CPUs landed after their count), and the refusal's own words for a press made before the wallet has learned its Seedelfs (review 4's #5): "Still finding your Seedelfs. Try again shortly.", in en, es and ja, where it said it couldn't reach the server.
 - **flows.md and the e2e tests** in the same commit.
 
 ### 55g ⬜ The models
@@ -297,9 +297,9 @@ Each has a recommendation, which the owner can overturn.
    - So anyone can read which Seedelfs take messages, and the relay sees which address posted each certificate. Both are said plainly in privacy.md, in the policy's dated entry and in one line at the switch.
    - Certificates are posted apart from each other, and the list keeps no times.
    - A certificate for every Seedelf at its mint, so the list wouldn't single out the ones that read, was weighed and set aside the same day.
-3. ❓ **x_m per network.** **Recommended: yes.** It's what keeps a preprod flaw away from mainnet's messages.
-4. ❓ **x_m from the seed.**
-   - **Recommended: from the BIP39 seed,** a sibling of v1, so it isn't a use of x.
+3. ✅ **x_m per network** (the owner, 2026-11-28: "yes to calls 3, 4, 7 and 8"), as built in 55b. It's what keeps a preprod flaw away from mainnet's messages.
+4. ✅ **x_m from the seed** (the owner, 2026-11-28), as built in 55b.
+   - **From the BIP39 seed,** a sibling of v1, so it isn't a use of x.
    - The alternative is HKDF of x, as the one-time keys are (use 8), which a CLI's random x could use too.
 5. ✅ **M_S's base: a hashed one** (changed in 55a; the owner, 2026-11-26: "yes to the call 5 and call 9. I think they would work well.").
    - **Recommended: h_S = hash_to_G1(network ‖ N ‖ g_S ‖ u_S)** (protocol.md §21.3). A restore still rebuilds it from the chain and the phrase, nobody chooses the point, so no certificate is a static-DH answer on x_m, and a Seedelf's messaging register is never on another register's base.
@@ -309,9 +309,9 @@ Each has a recommendation, which the owner can overturn.
    - Mainnet from the data layer's own view, with removals as Seedelfs move; preprod from Koios at post time, with no re-check yet (protocol.md §21.7, check 8).
    - The relay has read no chain until now: a change to 54c's design.
    - **No per-address cap on certificates held** (the owner, 2026-11-26): it would keep a record of which address posted how many for as long as certificates live, and the chain check already holds the list to two certificates for each real Seedelf.
-7. ❓ **Call 18's warning after the split** (with chunk 54's call 22). Funds no longer depend on Messages' math, but a memory-level bug still reaches both keys.
-   - **Recommended: keep a short warning until mainnet opens,** in the owner's words.
-8. ❓ **Rotation later,** with the generation in the format now. **Recommended: yes.**
+7. ✅ **Call 18's warning after the split** (with chunk 54's call 22; the owner, 2026-11-28). Funds no longer depend on Messages' math, but a memory-level bug still reaches both keys.
+   - **Kept word for word until mainnet opens:** "Messages are a test for now: use a wallet that isn't your mainnet wallet.", which stays true with two keys.
+8. ✅ **Rotation later,** with the generation in the format now (the owner, 2026-11-28).
 9. ✅ **Withdrawing a certificate: a withdrawal signed by x_m** (Opus's attack; the owner, 2026-11-26, as recommended), **built in 1.10.0** (the owner the same day: "In 1.10.0"): protocol.md §21.7's withdrawal, joint-security.md's new use of x_m first, then the crate, the bindings, the relay's route and the worker's post at turn-off, in this PR. Turning Messages off leaves the Seedelf's certificate good on the public list, so it still reads as taking messages, and writers still pay a first message's stamp for nothing.
    - **Recommended: a withdrawal, signed by x_m, never x,** posted when the user turns Messages or that Seedelf off. It proves x_m on h_S over a hash of the one certificate it withdraws, so a later posting, made with a fresh aux, is other bytes that an old withdrawal can't take down. It's a new use of x_m, so joint-security.md and protocol.md §21 come first, in 55c.
    - The alternative is to say at the switch that turning off doesn't take the Seedelf off the list, and that moving it does.

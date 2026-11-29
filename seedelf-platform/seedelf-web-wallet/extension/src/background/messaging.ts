@@ -5367,13 +5367,17 @@ export class MessagingService {
 
   /**
    * Why a press's read of `network`'s list failed (finding 6), as its refusal: the switch off, the wallet locked, the
-   * relay's Messages stopped (its 410), this address's day of reading used up, or no answer.
+   * relay's Messages stopped (its 410), this address's day of reading used up, the wallet's own Seedelfs not learned
+   * yet, or no answer.
    */
   private async unread(network: NetworkName): Promise<Error> {
     if (!(await this.isOn(network))) return new Error(t("messages.noneOff"));
     if ((await this.deps.wallet.state()) !== "unlocked") return new WalletLocked(t("worker.wallet.locked"));
     if (await this.stopOf(network)) return new MessagingRefused("paused", t("worker.messaging.listPaused"));
     if ((await this.heldUntil(SESSION_READ_AFTER, network, DAY_READ_MAX_MS)) !== undefined) return new MessagingRefused("day_read", t("worker.messaging.listDayRead"));
+    // No list read yet before the wallet has learned its own Seedelfs on this network (`listNow`'s `viewed`, review 4's
+    // #5): nothing was asked of the server.
+    if (this.lists.get(network)?.viewed === false) return new MessagingRefused("unviewed", t("worker.messaging.listUnviewed"));
     return new MessagingRefused("offline", t("worker.messaging.listOffline"));
   }
 
