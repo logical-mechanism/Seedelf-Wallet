@@ -26,7 +26,14 @@
 //!   **Within a day's budget** ([`KOIOS_BUDGET`]): at most 4,000 requests a
 //!   day, below the public tier's 5,000 for one address, of which the
 //!   re-check never takes the last 1,000, kept for posts, so a round takes
-//!   as many days as the budget needs. A 429 stops every request for its
+//!   as many days as the budget needs, and no one address's posts take more
+//!   than 100 (round 3's R-A). A post's ask is charged to its address's
+//!   window as it goes, whatever comes of it, as a kept short envelope is.
+//!   So neither the re-check nor one address keeps another's post from its
+//!   check; many addresses together can still spend the day, and a post
+//!   then waits for the next. The day's count is saved with preprod's list
+//!   (`list::KoiosDay`), so a restart doesn't give it again; the addresses'
+//!   shares are in memory alone. A 429 stops every request for its
 //!   `Retry-After`, or an hour, and so does a run of 5 failures.
 //!
 //! A view that can't be read now is [`Unreadable`]: the post is a 503, and
@@ -38,6 +45,7 @@
 //! (on preprod it reads Koios alone) could match the two by their times.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -47,6 +55,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tracing::warn;
 
+use super::list::KoiosDay;
 use crate::constants::{CONTRACT_HASH, SEEDELF_POLICY};
 use crate::lovejoin::datum::register_of;
 use crate::state::{AppState, Throttle};
@@ -64,6 +73,16 @@ pub struct Unreadable {
 impl Unreadable {
     /// The view didn't answer: a minute.
     pub const NOW: Unreadable = Unreadable { retry_after: 60 };
+}
+
+/// Why a post's check 8 wasn't made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unchecked {
+    /// The chain can't be read now: a 503.
+    Unreadable(Unreadable),
+    /// Its ask would take its address past its window: a 429 in this many
+    /// seconds, as the window's.
+    Window(u64),
 }
 
 /// Each view of the chain read gets the next number (`List::judge`'s
@@ -110,13 +129,22 @@ impl View {
     }
 
     /// The register of the contract UTxO that holds the Seedelf named `name`
-    /// now: none where no contract UTxO does, more than one does, or its
-    /// datum isn't a register.
-    pub async fn register(&self, name: &[u8]) -> Result<Option<Register>, Unreadable> {
+    /// now, for the post `post`: none where no contract UTxO does, more than
+    /// one does, or its datum isn't a register. Only Koios's view takes the
+    /// post's share of the day and charges its window.
+    pub async fn register(
+        &self,
+        name: &[u8],
+        post: Post<'_>,
+    ) -> Result<Option<Register>, Unchecked> {
         match self {
-            View::Nowhere => Err(Unreadable::NOW),
-            View::Index(index) => Ok(index.registers().await?.of(name)),
-            View::Koios(koios) => koios.register(name).await,
+            View::Nowhere => Err(Unchecked::Unreadable(Unreadable::NOW)),
+            View::Index(index) => Ok(index
+                .registers()
+                .await
+                .map_err(Unchecked::Unreadable)?
+                .of(name)),
+            View::Koios(koios) => koios.register(name, post).await,
         }
     }
 
@@ -284,17 +312,24 @@ pub struct Budget {
     /// Requests, at most.
     pub a_day: u32,
     /// Of them, the last this many are posts' alone: the re-check stops
-    /// short of them, so a post always has its check.
+    /// short of them, so it never keeps a post from its check.
     pub for_posts: u32,
+    /// The most one address's posts ask (`super::address_key`): no address
+    /// spends the day for the rest (round 3's R-A).
+    pub per_address: u32,
 }
 
 /// The relay's budget [choice]: Koios's public tier allows one address
 /// 5,000 requests a day, and the relay keeps under it, leaving the rest to
 /// whatever else shares the droplet's address. The re-check takes at most
-/// 3,000, so a round of more Seedelfs than that takes days.
+/// 3,000, so a round of more Seedelfs than that takes days. One address
+/// asks at most 100, a fortieth of the day: a wallet asks once for each
+/// Seedelf it turns on, and again only while its mint isn't on Koios yet,
+/// so many wallets behind one address fit in it.
 pub const KOIOS_BUDGET: Budget = Budget {
     a_day: 4_000,
     for_posts: 1_000,
+    per_address: 100,
 };
 
 /// A run of this many failures in a row (no answer within the deadline, a
@@ -315,31 +350,46 @@ const KOIOS_BACK_OFF_MOST: u64 = 86_400;
 /// number.
 type Kept = (Instant, Option<Register>, u64);
 
+/// A post's ask: its address (`super::address_key`), whose share of the
+/// day it takes ([`Budget::per_address`]), and the charge to its address's
+/// window that goes with it: an ask is charged whatever comes of it, so it
+/// fails, or is refused for the window's seconds, all or nothing.
+#[derive(Clone, Copy)]
+pub struct Post<'a> {
+    pub address: IpAddr,
+    pub charge: &'a (dyn Fn() -> Result<(), u64> + Sync),
+}
+
 /// Who asks Koios: a post's check 8, or the re-check, which takes only
 /// what the budget leaves posts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Asker {
-    Post,
+#[derive(Clone, Copy)]
+pub enum Asker<'a> {
+    Post(Post<'a>),
     Recheck,
 }
 
 /// Why Koios gave no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unasked {
-    /// It wasn't asked: the day's budget is spent, or every request is
-    /// stopped, for this many seconds more.
+    /// It wasn't asked: the day's budget, or the post's address's share of
+    /// it, is spent, or every request is stopped, for this many seconds
+    /// more.
     Waiting(u64),
+    /// It wasn't asked: the post's address's window is full, for this many
+    /// seconds.
+    Window(u64),
     /// It was asked and didn't answer.
     Failed,
 }
 
-impl From<Unasked> for Unreadable {
+impl From<Unasked> for Unchecked {
     fn from(unasked: Unasked) -> Self {
         match unasked {
-            Unasked::Waiting(secs) => Unreadable {
+            Unasked::Waiting(secs) => Unchecked::Unreadable(Unreadable {
                 retry_after: secs.max(1),
-            },
-            Unasked::Failed => Unreadable::NOW,
+            }),
+            Unasked::Window(secs) => Unchecked::Window(secs),
+            Unasked::Failed => Unchecked::Unreadable(Unreadable::NOW),
         }
     }
 }
@@ -348,6 +398,8 @@ impl From<Unasked> for Unreadable {
 enum Failure {
     /// Not sent.
     Waiting(u64),
+    /// Not sent: the post's window is full for this many seconds.
+    Window(u64),
     /// A 429, and its `Retry-After` in seconds if it named one.
     Limited(Option<u64>),
     Other,
@@ -359,6 +411,9 @@ struct Spent {
     /// Its Unix day.
     day: i64,
     asked: u32,
+    /// What each address's posts asked of it, in memory alone and gone with
+    /// the day: at most `asked` addresses.
+    by_address: HashMap<IpAddr, u32>,
     /// Failures in a row.
     failures: u32,
     /// Every request stops until then, Unix seconds.
@@ -444,6 +499,28 @@ impl Koios {
         self
     }
 
+    /// The day's asks as they stand: what preprod's list saves.
+    pub fn day(&self) -> KoiosDay {
+        let spent = self.spent.lock().expect("spent lock");
+        KoiosDay {
+            day: spent.day,
+            asked: spent.asked,
+        }
+    }
+
+    /// The day's asks as a list saved them, at start: a restart within the
+    /// day doesn't give it again. Never the addresses' shares, which aren't
+    /// saved.
+    pub fn resume(&self, saved: KoiosDay) {
+        let mut spent = self.spent.lock().expect("spent lock");
+        if saved.day > spent.day {
+            spent.day = saved.day;
+            spent.asked = saved.asked;
+        } else if saved.day == spent.day {
+            spent.asked = spent.asked.max(saved.asked);
+        }
+    }
+
     fn kept(&self, name: &[u8]) -> Option<(Option<Register>, u64)> {
         let kept = self.kept.lock().expect("kept lock");
         let (at, answer, view) = kept.get(name)?;
@@ -461,8 +538,9 @@ impl Koios {
 
     /// Takes one request of the day's budget for `asker` at `now`, Unix
     /// seconds, or says how long to wait: every request stopped, or the
-    /// day's share spent until the day ends.
-    fn take(&self, asker: Asker, now: i64) -> Result<(), Failure> {
+    /// day's share spent until the day ends, the post's address's share
+    /// too. A post's is charged to its window as it's taken, or refused.
+    fn take(&self, asker: Asker<'_>, now: i64) -> Result<(), Failure> {
         let mut spent = self.spent.lock().expect("spent lock");
         if now < spent.until {
             return Err(Failure::Waiting((spent.until - now) as u64));
@@ -472,13 +550,23 @@ impl Koios {
         if day > spent.day {
             spent.day = day;
             spent.asked = 0;
+            spent.by_address.clear();
         }
+        let tomorrow = ((day + 1) * 86_400 - now) as u64;
         let most = match asker {
-            Asker::Post => self.budget.a_day,
+            Asker::Post(_) => self.budget.a_day,
             Asker::Recheck => self.budget.a_day.saturating_sub(self.budget.for_posts),
         };
         if spent.asked >= most {
-            return Err(Failure::Waiting(((day + 1) * 86_400 - now) as u64));
+            return Err(Failure::Waiting(tomorrow));
+        }
+        if let Asker::Post(post) = asker {
+            let mine = spent.by_address.get(&post.address).copied().unwrap_or(0);
+            if mine >= self.budget.per_address {
+                return Err(Failure::Waiting(tomorrow));
+            }
+            (post.charge)().map_err(Failure::Window)?;
+            spent.by_address.insert(post.address, mine + 1);
         }
         spent.asked += 1;
         Ok(())
@@ -500,7 +588,7 @@ impl Koios {
                 spent.failures = 0;
                 Some(after.unwrap_or(KOIOS_BACK_OFF).min(KOIOS_BACK_OFF_MOST))
             }
-            Err(Failure::Waiting(_)) => None,
+            Err(Failure::Waiting(_) | Failure::Window(_)) => None,
             Err(Failure::Other) => {
                 spent.failures += 1;
                 (spent.failures >= KOIOS_FAILURES).then(|| {
@@ -539,10 +627,14 @@ impl Koios {
         }
     }
 
-    /// The register `name` is at, for a post's check 8: [`Koios::answer`]
-    /// now.
-    pub async fn register(&self, name: &[u8]) -> Result<Option<Register>, Unreadable> {
-        match self.answer(name, Asker::Post, unix_now()).await {
+    /// The register `name` is at, for the post `post`'s check 8:
+    /// [`Koios::answer`] now.
+    pub async fn register(
+        &self,
+        name: &[u8],
+        post: Post<'_>,
+    ) -> Result<Option<Register>, Unchecked> {
+        match self.answer(name, Asker::Post(post), unix_now()).await {
             Ok((register, _)) => Ok(register),
             Err(unasked) => Err(unasked.into()),
         }
@@ -557,7 +649,7 @@ impl Koios {
     pub async fn answer(
         &self,
         name: &[u8],
-        asker: Asker,
+        asker: Asker<'_>,
         now: i64,
     ) -> Result<(Option<Register>, u64), Unasked> {
         if let Some(answer) = self.kept(name) {
@@ -583,6 +675,7 @@ impl Koios {
                 return Ok(answer);
             }
             Ok(Err(Failure::Waiting(secs))) => return Err(Unasked::Waiting(secs)),
+            Ok(Err(Failure::Window(secs))) => return Err(Unasked::Window(secs)),
             Ok(Err(_)) => true,
             Err(_) => {
                 if sent {

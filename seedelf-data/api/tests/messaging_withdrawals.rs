@@ -64,9 +64,10 @@ static CHEAP_POOLS: [Config; 2] = [
     },
 ];
 
-/// Room for two short certificates and a withdrawal's 64 bytes (its
-/// removal's and its digest's): after one is withdrawn, one more fits, and
-/// a byte less wouldn't.
+/// Room for two short certificates and a withdrawal's 138 bytes (its
+/// removal's 32, its Seedelf's record, a 1-byte name and a register, 98,
+/// and its digest's 8): after one is withdrawn, one more fits, and a byte
+/// less wouldn't.
 static TWO_AND_A_WITHDRAWAL: [Config; 1] = [Config {
     name: "preprod",
     cap: 8 << 20,
@@ -74,7 +75,7 @@ static TWO_AND_A_WITHDRAWAL: [Config; 1] = [Config {
     window: WINDOW,
     list: Listing {
         network: 0,
-        cap: 2 * 273 + 64,
+        cap: 2 * 273 + 32 + 98 + 8,
     },
 }];
 
@@ -228,8 +229,8 @@ async fn page(app: &Router, client: &str, after: Option<u64>) -> (u8, u64, u8, V
 
 /// Taken, a withdrawal answers 200 `{"withdrawn": true}`; its certificate
 /// goes, a removal entry naming it in the next page; its Seedelf has room
-/// for another m_S; and the list's room comes back, less the 64 bytes the
-/// removal and the kept digest count.
+/// for another m_S; and the list's room comes back, less the 138 bytes the
+/// removal, the Seedelf's record and the kept digest count.
 #[tokio::test]
 async fn a_taken_withdrawal_is_a_removal_in_the_next_page_and_frees_room() {
     let relayed = relayed(Relay::with_pools(None, &TWO_AND_A_WITHDRAWAL));
@@ -752,6 +753,204 @@ async fn a_withdrawal_whose_save_fails_is_put_back_and_answers_503() {
     let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
     assert_eq!(relayed.relay.health()["preprod"]["certificates"], 0);
     assert_eq!(relayed.relay.health()["preprod"]["withdrawn"], 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A FIFO where the list's next save writes its partial: the save waits
+/// in `File::create` until something opens it to read, and then fails, at
+/// its write or its sync. A disk that stalls, then fails (`fail`). A test
+/// that fails first ends the stall as it unwinds, so the save's thread
+/// doesn't hold it up for good.
+struct Stall(Option<std::path::PathBuf>);
+
+impl Stall {
+    fn new(dir: &std::path::Path) -> Self {
+        let partial = dir.join("messaging-preprod.list.partial");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&partial)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        Stall(Some(partial))
+    }
+
+    /// Ends the stall: the save waiting on it fails.
+    fn fail(mut self) {
+        let partial = self.0.take().unwrap();
+        std::thread::spawn(move || drop(std::fs::File::open(&partial).unwrap()))
+            .join()
+            .unwrap();
+    }
+}
+
+impl Drop for Stall {
+    fn drop(&mut self) {
+        if let Some(partial) = self.0.take() {
+            std::thread::spawn(move || drop(std::fs::File::open(&partial)));
+        }
+    }
+}
+
+async fn until_taken(relay: &Relay) {
+    for _ in 0..500 {
+        if relay.health()["preprod"]["certificates"] == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never taken");
+}
+
+/// A withdrawal's post that hangs up while its save is under way (a wallet
+/// whose 30 s ran out) still has its certificate put back when that save
+/// fails, by the save itself; and a post of it meanwhile, the wallet's
+/// retry, is never told 404 `no such certificate`, which the wallet takes
+/// for done: it waits for the save, and is answered as it says (round 3's
+/// R-C). Taken again once the disk is back, it's 200, and a restart finds
+/// it so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withdrawal_whose_post_hangs_up_mid_save_is_put_back_and_its_retry_waits() {
+    let dir = std::env::temp_dir().join(format!(
+        "seedelf-relay-withdrawal-hangup-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let nina = Made::preprod(b"nina", 2, 3);
+    let body = withdrawal_post("preprod", &nina.withdrawal("preprod", nina.x_m), 1);
+    {
+        let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+        list(&relayed, &nina, "203.0.113.7", 1).await;
+        relayed.relay.save(false);
+        let stall = Stall::new(&dir);
+        let first = {
+            let (app, body) = (relayed.app.clone(), body.clone());
+            tokio::spawn(async move { post(&app, WITHDRAWALS, "203.0.113.7", body).await })
+        };
+        until_taken(&relayed.relay).await;
+        // The wallet gives up on it: its request is dropped mid-save.
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        let retry = {
+            let (app, body) = (relayed.app.clone(), body.clone());
+            tokio::spawn(async move { post(&app, WITHDRAWALS, "203.0.113.7", body).await })
+        };
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!retry.is_finished(), "{:?}", retry.await.unwrap());
+        stall.fail();
+        let (status, answer, retry_after) = retry.await.unwrap();
+        assert_eq!(
+            (status, answer, retry_after),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({ "error": "can't save now" }),
+                Some(60)
+            )
+        );
+        assert_eq!(relayed.relay.health()["preprod"]["certificates"], 1);
+        assert_eq!(relayed.relay.health()["preprod"]["withdrawn"], 0);
+        // The disk back: taken, and saved.
+        let (status, answer, _) = post(&relayed.app, WITHDRAWALS, "203.0.113.7", body).await;
+        assert_eq!(
+            (status, answer),
+            (StatusCode::OK, json!({ "withdrawn": true }))
+        );
+        // Dropped with no save: a crash.
+    }
+    let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+    assert_eq!(relayed.relay.health()["preprod"]["certificates"], 0);
+    assert_eq!(relayed.relay.health()["preprod"]["withdrawn"], 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Two posts of one withdrawal while its save is under way, a wallet's on
+/// two browsers, say: the second isn't told 404 while the first's save may
+/// still fail; both are answered as that save says, a 503 when it fails,
+/// and the certificate is back for the next to take (round 3's R-C).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_post_of_a_withdrawal_mid_save_is_answered_as_the_first() {
+    let dir = std::env::temp_dir().join(format!(
+        "seedelf-relay-withdrawal-twice-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let otto = Made::preprod(b"otto", 2, 3);
+    let body = withdrawal_post("preprod", &otto.withdrawal("preprod", otto.x_m), 1);
+    let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+    list(&relayed, &otto, "203.0.113.7", 1).await;
+    relayed.relay.save(false);
+    let stall = Stall::new(&dir);
+    let posts: Vec<_> = ["203.0.113.7", "198.51.100.1"]
+        .into_iter()
+        .map(|client| {
+            let (app, body) = (relayed.app.clone(), body.clone());
+            let post = tokio::spawn(async move { post(&app, WITHDRAWALS, client, body).await });
+            (client, post)
+        })
+        .collect();
+    until_taken(&relayed.relay).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    for (client, post) in &posts {
+        assert!(!post.is_finished(), "{client}");
+    }
+    stall.fail();
+    for (client, post) in posts {
+        let (status, answer, _) = post.await.unwrap();
+        assert_eq!(
+            (status, answer),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({ "error": "can't save now" })
+            ),
+            "{client}"
+        );
+    }
+    assert_eq!(relayed.relay.health()["preprod"]["certificates"], 1);
+    let (status, answer, _) = post(&relayed.app, WITHDRAWALS, "203.0.113.7", body).await;
+    assert_eq!(
+        (status, answer),
+        (StatusCode::OK, json!({ "withdrawn": true }))
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A save is synced through to its folder, so a rename holds through a
+/// power loss (round 3's R-F): a folder that can't be opened to sync is a
+/// save that failed, and a withdrawal's answer then a 503, its certificate
+/// back; the folder readable again, it's taken.
+#[tokio::test]
+async fn a_save_whose_folder_cant_be_synced_has_failed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!(
+        "seedelf-relay-withdrawal-folder-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pam = Made::preprod(b"pam", 2, 3);
+    let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+    list(&relayed, &pam, "203.0.113.7", 1).await;
+    // Written and renamed into, but not read: no sync.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+    if std::fs::File::open(&dir).is_ok() {
+        // Root opens any folder: nothing to show here.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        return;
+    }
+    let (status, answer) = withdraw(&relayed, &pam, "203.0.113.7").await;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        (status, answer),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "can't save now" })
+        )
+    );
+    assert_eq!(relayed.relay.health()["preprod"]["certificates"], 1);
+    let (status, _) = withdraw(&relayed, &pam, "203.0.113.7").await;
+    assert_eq!(status, StatusCode::OK);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

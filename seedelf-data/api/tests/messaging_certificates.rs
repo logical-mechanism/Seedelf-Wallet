@@ -1061,10 +1061,10 @@ async fn a_restart_keeps_the_list() {
     };
     // The list file: its header, then each entry's number, kind, length and
     // bytes, then its withdrawn digests, none, then the re-check's place,
-    // none yet: its time and a 0.
+    // none yet: its time and a 0, then Koios's day: its day and its asks.
     assert_eq!(
         std::fs::read(&file).unwrap().len(),
-        21 + 3 * (11 + 273) + 4 + 9
+        21 + 3 * (11 + 273) + 4 + 9 + 12
     );
     {
         let Relayed { app, relay, .. } = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
@@ -1113,4 +1113,86 @@ async fn a_restart_keeps_the_list() {
         assert!(dir.join("messaging-preprod.clean").exists());
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A list started again because its file won't read is numbered above
+/// every cursor an earlier life may have given out, as an unclean restore
+/// numbers one and further (round 3's R-D): above the file's own `next`
+/// and the numbers a crash may have given after it, when its first bytes
+/// still say it, and far above the clock whatever they say, a `next` broken
+/// too, below what was given or past what any list reaches, among them. So
+/// a cursor from before is a gap, and stays one after a clean restart. Each
+/// earlier life here was an unclean restore's, whose numbers run some 71
+/// minutes of microseconds ahead of the clock.
+#[tokio::test]
+async fn a_list_started_again_from_a_file_that_wont_read_numbers_above_every_earlier_cursor() {
+    let reader = "203.0.113.9";
+    for broken in ["entries", "next", "past", "whole"] {
+        let dir = std::env::temp_dir().join(format!(
+            "seedelf-relay-list-lost-{broken}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("messaging-preprod.list");
+        let restarted = || relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+        // Some entries, saved, then a crash: the restart numbers above them,
+        // and a reader reads to the end.
+        {
+            let Relayed { app, relay, .. } = restarted();
+            for i in 0..2 {
+                let (status, _) = post(&app, "203.0.113.7", paid("preprod", &short(i), 1)).await;
+                assert_eq!(status, StatusCode::OK);
+            }
+            relay.save(false);
+        }
+        let cursor = {
+            let Relayed { app, relay, .. } = restarted();
+            relay.save(false);
+            page(&app, reader, None).await.cursor
+        };
+        match broken {
+            // Its first entry's kind made one no list has: the file isn't
+            // one, its first bytes still give its numbering.
+            "entries" => {
+                let mut bytes = std::fs::read(&file).unwrap();
+                bytes[21 + 8] = 9;
+                std::fs::write(&file, bytes).unwrap();
+            }
+            // And its `next` broken too: 0, below every number it gave, or
+            // one no list reaches, whose numbering would run out.
+            "next" | "past" => {
+                let mut bytes = std::fs::read(&file).unwrap();
+                bytes[21 + 8] = 9;
+                let next = if broken == "next" { 0 } else { u64::MAX - 1 };
+                bytes[1..9].copy_from_slice(&next.to_be_bytes());
+                std::fs::write(&file, bytes).unwrap();
+            }
+            // Can't be read at all.
+            _ => {
+                std::fs::remove_file(&file).unwrap();
+                std::fs::create_dir(&file).unwrap();
+            }
+        }
+        {
+            let Relayed { app, relay, .. } = restarted();
+            assert_eq!(relay.health()["preprod"]["certificates"], 0);
+            let fresh = page(&app, reader, None).await;
+            assert!(fresh.cursor > cursor, "{broken}: {} {cursor}", fresh.cursor);
+            assert!(fresh.cursor < 1 << 62, "{broken}: {}", fresh.cursor);
+            assert_eq!(page(&app, reader, Some(cursor)).await.flags, 2, "{broken}");
+            let (status, _) = post(&app, "203.0.113.7", paid("preprod", &short(5), 1)).await;
+            assert_eq!(status, StatusCode::OK);
+            relay.save(true);
+        }
+        // A clean restart: still a gap, and the list as it is.
+        let Relayed { app, .. } = restarted();
+        let after = page(&app, reader, Some(cursor)).await;
+        assert_eq!(
+            (after.flags, after.certificates()),
+            (2, vec![short(5)]),
+            "{broken}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -30,7 +30,9 @@ use seedelf_data_api::messaging::certificate::{listing_digest, unlisting_digest}
 use seedelf_data_api::messaging::check::stamp_bits;
 use seedelf_data_api::messaging::list::seedelf_key;
 use seedelf_data_api::messaging::price::Prices;
-use seedelf_data_api::messaging::view::{Budget, KOIOS_DEADLINE, KOIOS_KEPT, Koios, View};
+use seedelf_data_api::messaging::view::{
+    Budget, KOIOS_BUDGET, KOIOS_DEADLINE, KOIOS_KEPT, Koios, View,
+};
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, POOLS, Relay, Round};
 use seedelf_data_api::state::AppState;
@@ -87,6 +89,18 @@ static LOW_CEILING: [Config; 1] = [Config {
         half_life: Duration::from_secs(600),
     },
     window: WINDOW,
+    list: POOLS[1].list,
+}];
+
+/// As CHEAP_POOLS's preprod, with a window of three envelopes.
+static SMALL_WINDOW: [Config; 1] = [Config {
+    name: "preprod",
+    cap: 8 << 20,
+    prices: CHEAP,
+    window: Limits {
+        envelopes: 3,
+        units: 4096,
+    },
     list: POOLS[1].list,
 }];
 
@@ -719,6 +733,7 @@ async fn the_recheck_takes_only_what_the_days_budget_leaves_posts_and_goes_on_th
     let budget = Budget {
         a_day: 6,
         for_posts: 2,
+        per_address: 6,
     };
     let view = Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO)
         .unwrap()
@@ -1287,4 +1302,197 @@ async fn mainnets_sweep_forgets_a_withdrawn_digest_after_three_sweeps_elsewhere(
         (StatusCode::CONFLICT, &NOT_NOW.into())
     );
     let _ = CONTRACT_HASH;
+}
+
+/// A certificate for a Seedelf that exists nowhere: a key pair is all it
+/// takes, so anyone can post one, and each asks Koios.
+fn nowhere(i: u64) -> Made {
+    Made::preprod(format!("nowhere{i}").as_bytes(), 1000 + i, 5)
+}
+
+/// One address's posts take at most its share of preprod's day of Koios,
+/// 100 of the 4,000 (round 3's R-A): past it, its posts are a 503 until the
+/// day ends and ask nothing, while another address's post has its check.
+/// So posts for Seedelfs that exist nowhere, each a 409, can't spend the
+/// day for everyone from one address: here one /56, each post from a /64
+/// of its own, so the edge's buckets don't slow them.
+#[tokio::test]
+async fn one_address_takes_at_most_its_share_of_koioss_day() {
+    let koios = KoiosMock::start();
+    let view = Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO).unwrap();
+    let (app, relay) = preprod(&CHEAP_POOLS, view);
+    let them = |i: u64| format!("2001:db8:0:{:x}::1", 0x100 + i);
+    for i in 0..100 {
+        let (status, body, _) = post(
+            &app,
+            &path("preprod"),
+            &them(i),
+            certificate_post("preprod", &nowhere(i).bytes()),
+        )
+        .await;
+        assert_eq!(
+            (status, &body["error"]),
+            (StatusCode::CONFLICT, &NOT_NOW.into()),
+            "{i}"
+        );
+    }
+    assert_eq!(koios.asked(), 100);
+    let (status, body, retry) = post(
+        &app,
+        &path("preprod"),
+        &them(0xff),
+        certificate_post("preprod", &nowhere(100).bytes()),
+    )
+    .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            &"can't check the chain now".into()
+        )
+    );
+    let now = unix_now();
+    let until_tomorrow = (now.div_euclid(86_400) + 1) * 86_400 - now;
+    let retry = retry.unwrap() as i64;
+    assert!(
+        (until_tomorrow - 2..=until_tomorrow + 2).contains(&retry),
+        "{retry}"
+    );
+    assert_eq!(koios.asked(), 100);
+    // Another address has its check, and the re-check its share.
+    let olga = Made::preprod(b"olga", 2, 3);
+    koios.hold(&olga.name, &olga.register());
+    let (status, body, _) = post(
+        &app,
+        &path("preprod"),
+        "203.0.113.9",
+        certificate_post("preprod", &olga.bytes()),
+    )
+    .await;
+    assert_eq!((status, &body["kept"]), (StatusCode::OK, &"new".into()));
+    assert!(relay.recheck_step(&mut HashMap::new(), now).await);
+    assert_eq!(koios.asked(), 102);
+}
+
+/// A post's ask of Koios is charged to its address's window as it goes,
+/// whatever comes of it, as a short envelope kept is (round 3's R-A): three
+/// posts for Seedelfs that exist nowhere fill a window of three, and the
+/// next is refused at the price, before its proof, Koios not asked. A post
+/// listed is counted there once, not again as it's listed.
+#[tokio::test]
+async fn an_ask_of_koios_is_charged_to_its_addresss_window_whatever_comes_of_it() {
+    let koios = KoiosMock::start();
+    let view = Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO).unwrap();
+    let (app, _) = preprod(&SMALL_WINDOW, view);
+    let them = "198.51.100.66";
+    for i in 0..3 {
+        let (status, _, _) = post(
+            &app,
+            &path("preprod"),
+            them,
+            certificate_post("preprod", &nowhere(i).bytes()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{i}");
+    }
+    let (status, body, _) = post(
+        &app,
+        &path("preprod"),
+        them,
+        certificate_post("preprod", &nowhere(3).bytes()),
+    )
+    .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            &"this address's share of the pool is full for now".into()
+        )
+    );
+    assert_eq!(koios.asked(), 3);
+    // Another address: one listed, then two that exist nowhere, fill its
+    // three; a fourth is refused.
+    let me = "203.0.113.9";
+    let olga = Made::preprod(b"olga", 2, 3);
+    koios.hold(&olga.name, &olga.register());
+    let (status, _, _) = post(
+        &app,
+        &path("preprod"),
+        me,
+        certificate_post("preprod", &olga.bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for i in 10..12 {
+        let (status, _, _) = post(
+            &app,
+            &path("preprod"),
+            me,
+            certificate_post("preprod", &nowhere(i).bytes()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{i}");
+    }
+    let (status, _, _) = post(
+        &app,
+        &path("preprod"),
+        me,
+        certificate_post("preprod", &nowhere(12).bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// Koios's day is saved with preprod's list (round 3's R-E): a restart
+/// within the day, clean or not, doesn't give it again, and a post past it
+/// is a 503 until the day ends, Koios not asked.
+#[tokio::test]
+async fn a_restart_within_the_day_doesnt_give_koioss_day_again() {
+    let dir = std::env::temp_dir().join(format!("seedelf-relay-koios-day-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let koios = KoiosMock::start();
+    let budget = Budget {
+        a_day: 2,
+        for_posts: 0,
+        ..KOIOS_BUDGET
+    };
+    let view = || {
+        Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO)
+            .unwrap()
+            .with_budget(budget)
+    };
+    let (pia, quinn, rob) = (
+        Made::preprod(b"pia", 2, 3),
+        Made::preprod(b"quinn", 4, 3),
+        Made::preprod(b"rob", 6, 3),
+    );
+    {
+        let (app, relay) = preprod_in(&dir, view());
+        list_all(&app, &koios, &[&pia]).await;
+        relay.save(false);
+    }
+    {
+        let (app, relay) = preprod_in(&dir, view());
+        list_all(&app, &koios, &[&quinn]).await;
+        relay.save(true);
+    }
+    let (app, _) = preprod_in(&dir, view());
+    koios.hold(&rob.name, &rob.register());
+    let (status, body, _) = post(
+        &app,
+        &path("preprod"),
+        "203.0.113.7",
+        certificate_post("preprod", &rob.bytes()),
+    )
+    .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            &"can't check the chain now".into()
+        )
+    );
+    assert_eq!(koios.asked(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

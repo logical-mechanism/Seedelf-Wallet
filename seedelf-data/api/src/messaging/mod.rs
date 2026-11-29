@@ -75,7 +75,7 @@ use list::{Key, List, Listed, Recheck, RoundAt, Unlisted};
 use pool::{Full, Held, Kept, LENGTH_LEN, PAGE_BYTES, PAGE_HEADER, PAGE_VERSION, Page, Snapshot};
 use price::{Asked, Counts, Prices};
 use reading::{Reading, Reads};
-use view::{Asker, Unasked, Unreadable, View};
+use view::{Asker, Post, Unasked, Unchecked, Unreadable, View};
 use window::{Limits, Window};
 
 /// A pool's numbers.
@@ -202,7 +202,9 @@ pub struct Pool {
     list: Mutex<List>,
     /// Envelopes' and certificates' alike.
     counts: Mutex<Counts>,
-    /// Taken before `held`, or `list`, when both are, never after.
+    /// Taken before `held`, or `list`, when both are, never after; and
+    /// inside Koios's day's lock, by a post's ask (`view::Post`), so that
+    /// lock is never taken with this one or `list` held.
     window: Mutex<Window>,
     /// What each address was sent of it in the last day, envelopes' pages
     /// and the list's together. Taken alone, never with another lock held.
@@ -323,9 +325,10 @@ impl Pool {
 
     /// Lists a certificate whose checks have passed, as [`Pool::keep`]
     /// keeps an envelope: its address's window is checked again and
-    /// counted with the insert, as a short envelope's, and so are its
-    /// Seedelf's two and the list's cap, so posts at once can't pass them
-    /// together; one listed meanwhile is "already".
+    /// counted with the insert, as a short envelope's, unless its ask of
+    /// Koios was `charged` to it already, and so are its Seedelf's two and
+    /// the list's cap, so posts at once can't pass them together; one
+    /// listed meanwhile is "already".
     fn list(
         &self,
         digest: [u8; 32],
@@ -333,19 +336,20 @@ impl Pool {
         certificate: &[u8],
         address: IpAddr,
         instant: Instant,
+        charged: bool,
     ) -> Result<Listed, NotListed> {
         let mut window = self.window.lock().expect("window lock");
         let mut list = self.list.lock().expect("list lock");
         if list.already(&key) {
             return Ok(Listed::Already);
         }
-        if let Some(secs) = window.wait(address, CERTIFICATE_AS, instant) {
+        if !charged && let Some(secs) = window.wait(address, CERTIFICATE_AS, instant) {
             return Err(NotListed::Window(secs));
         }
         let listed = list
             .insert(digest, key, certificate, self.config.list.cap)
             .map_err(NotListed::Room)?;
-        if listed == Listed::New {
+        if listed == Listed::New && !charged {
             window.record(address, CERTIFICATE_AS, instant);
         }
         Ok(listed)
@@ -517,6 +521,12 @@ impl Relay {
     /// 8): mainnet's the index's, preprod's Koios's (main.rs).
     pub fn with_view(mut self, pool: &str, view: View) -> Self {
         if let Some(at) = self.pools.iter_mut().find(|p| p.config.name == pool) {
+            // Koios's day as the list saved it: a restart within it doesn't
+            // give it again (round 3's R-E).
+            if let Some(koios) = view.as_koios() {
+                let saved = at.list.lock().expect("list lock").koios_day();
+                koios.resume(saved);
+            }
             at.view = view;
         }
         self
@@ -610,7 +620,7 @@ impl Relay {
                         let mut list = pool.list.lock().expect("list lock");
                         list.judge(name, &key, present, today, view);
                     }
-                    Err(Unasked::Waiting(_)) => continue,
+                    Err(Unasked::Waiting(_) | Unasked::Window(_)) => continue,
                     // Asked again at the next step; failed twice, left for
                     // the next round, judged neither way.
                     Err(Unasked::Failed) => {
@@ -660,7 +670,7 @@ impl Relay {
                     }
                     true
                 }
-                Err(Unasked::Waiting(_)) => continue,
+                Err(Unasked::Waiting(_) | Unasked::Window(_)) => continue,
                 Err(Unasked::Failed) => round.failed.replace(key) == Some(key),
             };
             if passed {
@@ -763,17 +773,38 @@ impl Relay {
 /// is never written: the file there is kept as it is (`load_list`).
 /// Whether what it holds is saved: always, with no file to save to; never
 /// for that list, or a write that failed.
+///
+/// It settles the withdrawals the snapshot holds that no save held yet: a
+/// write that held them makes them stand, and one that failed puts each
+/// back (`List::saved`, `List::not_saved`). A relay that saves nothing
+/// settles each as saved. Koios's day goes with the list (`KoiosDay`).
 fn save_list(pool: &Pool, clean: bool) -> bool {
     let Some(files) = &pool.list_file else {
+        let mut list = pool.list.lock().expect("list lock");
+        let unsaved = list.unsaved();
+        list.saved(&unsaved);
         return true;
     };
     if pool.list_unread.load(Ordering::Relaxed) {
+        let mut list = pool.list.lock().expect("list lock");
+        let unsaved = list.unsaved();
+        list.not_saved(pool.config.name, &unsaved);
         return false;
     }
+    // Read before the list's lock, never under it: a post's ask takes
+    // Koios's day, then the window (`view::Post`), and the window comes
+    // before the list.
+    let koios = pool.view.as_koios().map(|koios| koios.day());
     let snapshot = {
         let mut list = pool.list.lock().expect("list lock");
+        if let Some(koios) = koios {
+            list.set_koios_day(koios);
+        }
         list.changed.then(|| list.snapshot())
     };
+    let unsaved = snapshot
+        .as_ref()
+        .map_or_else(Vec::new, |snapshot| snapshot.unsaved().to_vec());
     let bytes = snapshot.map(|snapshot| snapshot.encode());
     let saved = save_to(
         files,
@@ -783,8 +814,12 @@ fn save_list(pool: &Pool, clean: bool) -> bool {
         pool.config.name,
         "certificates",
     );
-    if !saved {
-        pool.list.lock().expect("list lock").changed = true;
+    let mut list = pool.list.lock().expect("list lock");
+    if saved {
+        list.saved(&unsaved);
+    } else {
+        list.changed = true;
+        list.not_saved(pool.config.name, &unsaved);
     }
     saved
 }
@@ -896,15 +931,20 @@ fn load(name: &str, files: Option<&Files>) -> (Held, bool) {
 /// marked it; an empty list where there's no file. A file that can't be
 /// read, or isn't a list this pool's could be, is moved aside, as
 /// `messaging-<pool>.list.unreadable.<Unix seconds>`, never overwritten,
-/// and the list starts empty, a new one every earlier cursor is a gap in.
-/// If it can't be moved, it's left as it is and the list is never saved
-/// over it (`true`).
+/// and the list starts empty, a new one every earlier cursor is a gap in,
+/// numbered above them, as an unclean restore is and further (`List::lost`,
+/// round 3's R-D), so a clean restart later never brings one into its
+/// range. If it
+/// can't be moved, it's left as it is and the list is never saved over it
+/// (`true`).
 fn load_list(config: &Config, files: Option<&Files>) -> (List, bool) {
     let micros = unix_micros();
     let Some(files) = files else {
         return (List::new(micros), false);
     };
     let (name, network) = (config.name, config.list.network);
+    // What the file's first bytes still say of its numbering, if they do.
+    let mut unread = None;
     match found(files) {
         Found::Saved(bytes, clean) => {
             if let Some(list) = list::Snapshot::decode(&bytes)
@@ -913,6 +953,7 @@ fn load_list(config: &Config, files: Option<&Files>) -> (List, bool) {
                 return (list, false);
             }
             warn!(pool = name, "a messaging pool's list file isn't one");
+            unread = Some(bytes);
         }
         // As for the pool: written at the next save, so a clean restart
         // reads back where the numbering stood.
@@ -928,16 +969,15 @@ fn load_list(config: &Config, files: Option<&Files>) -> (List, bool) {
     let aside = files
         .file
         .with_file_name(format!("messaging-{name}.list.unreadable.{}", unix_now()));
+    let list = List::lost(unread.as_deref(), micros);
     match std::fs::rename(&files.file, &aside) {
         Ok(()) => {
             warn!(pool = name, aside = %aside.display(), "so it's moved aside, and the list starts empty");
-            let mut list = List::new(micros);
-            list.changed = true;
             (list, false)
         }
         Err(error) => {
             warn!(pool = name, kind = %error.kind(), "and it can't be moved aside, so the list starts empty and is never saved over it");
-            (List::new(micros), true)
+            (list, true)
         }
     }
 }
@@ -990,8 +1030,11 @@ fn mark_partial(mark: &Path) -> PathBuf {
     mark.with_extension("clean.partial")
 }
 
-/// Written whole to `partial`, then renamed into place. Nothing is left
-/// behind when that fails, to fill a disk that's nearly full.
+/// Written whole to `partial`, then renamed into place, and the folder
+/// synced after the rename, so the rename holds through a power loss too
+/// (round 3's R-F): a withdrawal's 200 rests on it. Nothing is left behind
+/// when that fails, to fill a disk that's nearly full. A folder that can't
+/// be synced is a write that failed, though the file is in place.
 fn write(path: &Path, partial: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let written = std::fs::File::create(partial).and_then(|mut file| {
         file.write_all(bytes)?;
@@ -1000,8 +1043,13 @@ fn write(path: &Path, partial: &Path, bytes: &[u8]) -> std::io::Result<()> {
     });
     if written.is_err() {
         let _ = std::fs::remove_file(partial);
+        return written;
     }
-    written
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    std::fs::File::open(folder).and_then(|folder| folder.sync_all())
 }
 
 /// How often the mainnet sweep runs [choice]: the names answer it reads is
@@ -1320,11 +1368,14 @@ fn more_work(bits: u32) -> Response {
 ///    Seedelf's register now`, counted against the address's own price as
 ///    row 7's is [choice]; and a 503 `can't check the chain now` when the
 ///    view can't be read, its `Retry-After` 60, or on preprod however long
-///    Koios's day's budget or its back-off still has to run. A certificate
-///    is never listed unchecked.
+///    Koios's day's budget, the address's share of it or its back-off still
+///    has to run; and on preprod row 4's 429 when the ask would take the
+///    address past its window. A certificate is never listed unchecked.
 ///
 /// From row 7 on, a post is counted against its address whatever comes of
-/// it, a request dropped while the chain is read too (`Counted`).
+/// it, a request dropped while the chain is read too (`Counted`); and on
+/// preprod, one that asks Koios in its address's window too, as it asks
+/// (`view::Post`, round 3's R-A).
 async fn post_certificate(
     State(relay): State<Arc<Relay>>,
     UrlPath(name): UrlPath<String>,
@@ -1360,7 +1411,7 @@ async fn post_certificate(
                 &certificate::listing_digest(pool.config.name, &held),
             );
         }
-        if list.withdrawn(&digest) {
+        if list.withdrawn(&key.seedelf, &digest) {
             return unlisted(Unlisted::Withdrawn);
         }
         if list.too_often(&key.seedelf) {
@@ -1394,21 +1445,42 @@ async fn post_certificate(
     if let Err(why) = certificate::check_proof(&shape) {
         return bad(why.reason());
     }
-    match pool.view.register(shape.name()).await {
+    // On Koios's view, an ask takes the address's share of the day and is
+    // charged to its window as it goes, whatever comes of it (round 3's
+    // R-A); the list then counts it there no more.
+    let charged = AtomicBool::new(false);
+    let charge = || {
+        let mut window = pool.window.lock().expect("window lock");
+        if let Some(secs) = window.wait(address, CERTIFICATE_AS, instant) {
+            return Err(secs);
+        }
+        window.record(address, CERTIFICATE_AS, instant);
+        charged.store(true, Ordering::Relaxed);
+        Ok(())
+    };
+    let post = Post {
+        address,
+        charge: &charge,
+    };
+    match pool.view.register(shape.name(), post).await {
         Ok(Some(register)) if register[..] == *shape.register() => {}
         Ok(_) => {
             let body = json!({ "error": "not this Seedelf's register now" });
             return (StatusCode::CONFLICT, axum::Json(body)).into_response();
         }
-        Err(Unreadable { retry_after }) => {
+        Err(Unchecked::Unreadable(Unreadable { retry_after })) => {
             return refuse(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "can't check the chain now",
                 retry_after,
             );
         }
+        Err(Unchecked::Window(secs)) => {
+            return refuse(StatusCode::TOO_MANY_REQUESTS, WINDOW_FULL, secs);
+        }
     }
-    match pool.list(digest, key, bytes, address, instant) {
+    let charged = charged.load(Ordering::Relaxed);
+    match pool.list(digest, key, bytes, address, instant, charged) {
         Ok(Listed::New) => {
             counted.kept();
             listed("new", &digest)
@@ -1489,10 +1561,14 @@ impl Drop for Counted<'_> {
 /// the list is saved before the answer, so a crash after it can't bring the
 /// certificate back for its wallet to think withdrawn; then the post is
 /// counted as a kept short envelope [choice]: 200 `{"withdrawn": true}`. A
-/// save that fails puts the certificate back in memory (`List::unwithdraw`)
-/// and answers 503 `can't save now`, `Retry-After` 60. One taken meanwhile
-/// by another post of it is a 404 too. From row 6 on, a post is counted
-/// against its address whatever comes of it (`Counted`).
+/// save that fails puts the certificate back in memory (`List::not_saved`,
+/// in the save itself, so a post whose client hung up meanwhile puts it
+/// back too) and answers 503 `can't save now`, `Retry-After` 60. A post of
+/// a withdrawal taken that no save holds yet, one taken meanwhile by
+/// another post of it among them, is checked as the first was, against the
+/// certificate taken, and answered as that one's save says, never 404
+/// (round 3's R-C): the wallet takes a 404 for done. From row 6 on, a post
+/// is counted against its address whatever comes of it (`Counted`).
 async fn post_withdrawal(
     State(relay): State<Arc<Relay>>,
     UrlPath(name): UrlPath<String>,
@@ -1514,12 +1590,13 @@ async fn post_withdrawal(
         Ok(withdrawal) => withdrawal,
         Err(refused) => return bad(refused.reason()),
     };
-    let Some(held) = pool
-        .list
-        .lock()
-        .expect("list lock")
-        .certificate(withdrawal.digest())
-    else {
+    // The certificate held, or the one a withdrawal of it took that no save
+    // holds yet.
+    let Some(held) = ({
+        let list = pool.list.lock().expect("list lock");
+        list.certificate(withdrawal.digest())
+            .or_else(|| list.pending(withdrawal.digest()))
+    }) else {
         return no_such_certificate();
     };
     let address = client.map_or(NO_ADDRESS, |Extension(Client(ip))| address_key(ip));
@@ -1541,34 +1618,32 @@ async fn post_withdrawal(
     if let Err(refused) = certificate::check_withdrawal_proof(&withdrawal, &shape) {
         return bad(refused.reason());
     }
-    let taken = {
+    {
         let mut window = pool.window.lock().expect("window lock");
         let taken = pool
             .list
             .lock()
             .expect("list lock")
             .withdraw(withdrawal.digest(), unix_day());
+        // Not taken: taken by another post of it, whose save this one waits
+        // for below.
         if taken {
             window.record(address, CERTIFICATE_AS, instant);
         }
-        taken
-    };
-    if !taken {
-        // Taken meanwhile by another post of it: counted as refused, as
-        // every post that reaches the proof is counted.
-        return no_such_certificate();
     }
     // Saved before the answer, so a crash after it can't bring the
-    // certificate back for its wallet to think withdrawn.
+    // certificate back for its wallet to think withdrawn. Settled by the
+    // save itself (`save_list`): it stands once a save holds it, and goes
+    // back if that save fails, whether this post still waits or not.
     let saving = relay.clone();
-    let saved = tokio::task::spawn_blocking(move || saving.save_list(&name))
-        .await
-        .unwrap_or(false);
-    if !saved {
-        pool.list
-            .lock()
-            .expect("list lock")
-            .unwithdraw(pool.config.name, &held);
+    let _ = tokio::task::spawn_blocking(move || saving.save_list(&name)).await;
+    let seedelf = Key::of(&shape).seedelf;
+    if !pool
+        .list
+        .lock()
+        .expect("list lock")
+        .withdrawal_saved(&seedelf, withdrawal.digest())
+    {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "can't save now", 60);
     }
     counted.kept();
@@ -2407,7 +2482,7 @@ mod tests {
         let pool = relay.pool("preprod").unwrap();
         let (a, b, c) = (shaped(1, 1), shaped(1, 2), shaped(2, 1));
         for (bytes, key, digest) in [&a, &b, &c] {
-            let listed = pool.list(*digest, *key, bytes, NO_ADDRESS, Instant::now());
+            let listed = pool.list(*digest, *key, bytes, NO_ADDRESS, Instant::now(), false);
             assert_eq!(listed, Ok(Listed::New));
         }
         let app = routes().with_state(relay.clone());
@@ -2452,7 +2527,7 @@ mod tests {
         );
         // The Seedelf has room for another m_S again, and it's the last entry.
         let d = shaped(1, 3);
-        let listed = pool.list(d.2, d.1, &d.0, NO_ADDRESS, Instant::now());
+        let listed = pool.list(d.2, d.1, &d.0, NO_ADDRESS, Instant::now(), false);
         assert_eq!(listed, Ok(Listed::New));
         let (_, _, _, last) = get(Some(cursor)).await;
         assert_eq!(last.last().unwrap(), &(list::CERTIFICATE, d.0.clone()));
@@ -2474,18 +2549,24 @@ mod tests {
             pool.window.lock().unwrap().wait(me, CERTIFICATE_AS, now),
             None
         );
-        assert_eq!(pool.list(a.2, a.1, &a.0, me, now), Ok(Listed::New));
+        assert_eq!(pool.list(a.2, a.1, &a.0, me, now, false), Ok(Listed::New));
         assert!(matches!(
-            pool.list(b.2, b.1, &b.0, me, now),
+            pool.list(b.2, b.1, &b.0, me, now, false),
             Err(NotListed::Window(secs)) if secs > 36 * 3600
         ));
-        assert_eq!(pool.list(a.2, a.1, &a.0, me, now), Ok(Listed::Already));
+        assert_eq!(
+            pool.list(a.2, a.1, &a.0, me, now, false),
+            Ok(Listed::Already)
+        );
         // A Seedelf's two, reached meanwhile from other addresses.
         let other = |i: u8| IpAddr::from([198, 51, 100, i]);
         let (c, d) = (shaped(1, 2), shaped(1, 3));
-        assert_eq!(pool.list(c.2, c.1, &c.0, other(1), now), Ok(Listed::New));
         assert_eq!(
-            pool.list(d.2, d.1, &d.0, other(2), now),
+            pool.list(c.2, c.1, &c.0, other(1), now, false),
+            Ok(Listed::New)
+        );
+        assert_eq!(
+            pool.list(d.2, d.1, &d.0, other(2), now, false),
             Err(NotListed::Room(Unlisted::Two))
         );
         // A certificate is a short envelope in the window: the address that
@@ -2581,7 +2662,7 @@ mod tests {
         assert!(!list.partial.exists() && !list.mark_partial.exists());
         let (bytes, key, digest) = shaped(1, 1);
         let at = relay.pool("preprod").unwrap();
-        at.list(digest, key, &bytes, NO_ADDRESS, Instant::now())
+        at.list(digest, key, &bytes, NO_ADDRESS, Instant::now(), false)
             .unwrap();
         // A folder where the list's file goes: the rename fails.
         std::fs::create_dir(&list.file).unwrap();

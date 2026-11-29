@@ -124,7 +124,7 @@ An earlier form of this step moved the node's and db-sync's traffic into the tun
   curl -s https://mainnet.seedelf.logicalmechanism.io/messaging/v1/preprod/certificates | head -c 13 | od -An -tx1
   ```
 
-  A preprod certificate post that answers 503 `can't check the chain now` for minutes on end means the relay can't reach Koios preprod (`PREPROD_KOIOS_URL`, by default `https://preprod.koios.rest/api/v1`).
+  A preprod certificate post that answers 503 `can't check the chain now` for minutes on end means the relay can't reach Koios preprod (`PREPROD_KOIOS_URL`, by default `https://preprod.koios.rest/api/v1`), unless its `Retry-After` runs to midnight UTC: then the day's 4,000 requests, or the 100 of the address it posts from, are spent ([Koios's day's budget](../README.md#the-list-of-certificates)).
 - **The edge's limits at start:** `journalctl -u seedelf-data-api -b | grep "the edge's limits"` names each cap: in flight per address (`in_flight_messaging_address`, `in_flight_data_address`), in flight in all (`in_flight_messaging`, `in_flight_data`), the data answers held (`answers_mib`), the answers compressed at once (`compressing`) and the connections (`connections`). Unset, they're 16, 64, 512, 2048, 256, 64 and 8192 ([the edge](../README.md#the-edge)).
 - **HTTP/1.1 and HTTP/2 alone:** `curl -sI https://mainnet.seedelf.logicalmechanism.io/health | grep -i alt-svc` prints nothing: Caddy offers no HTTP/3.
 - **Limits,** from a third machine, never the maintainer's:
@@ -197,7 +197,7 @@ Seedelf Messaging stops for one network, or for both, and the rest of the data l
 - **The restart** takes every part away for a moment, and a wallet that reads then goes to Koios for 5 minutes. Its stop saves the pools clean.
 - **Never `DATA_MESSAGING_GB_MONTH=0`:** the API refuses `0` at start and doesn't run, however often systemd starts it again. Every route is down, and every wallet's reads go to Koios on 5-minute holds.
 
-**By hand, both networks at once,** on the VPS, as `seedelf`: the same lever, `true`. Each block takes the deploy script's lock, so it never runs beside a deploy, a rollback or an Action's run, and says `STOP` if one is under way. A by-hand `true` and the Actions agree. The Actions read `true` as both networks, so `messaging-on-preprod` after it leaves mainnet stopped. This block makes `true` of whatever the drop-in holds, one network or none, and the undo below removes the drop-in, whichever set it. If systemd can't reload or restart, each puts the drop-in back as it was, and says `FAILED`. **To stop both,** it prints the machine's name, then `"relay":"off"` from `/health` and each pool's page, `410`, or `FAILED` and why. Run again, it says `STOP` and changes nothing:
+**By hand, both networks at once,** on the VPS, as `seedelf`: the same lever, `true`. Each block takes the deploy script's lock, so it never runs beside a deploy, a rollback or an Action's run, and says `STOP` if one is under way. A by-hand `true` and the Actions agree. The Actions read `true` as both networks, so `messaging-on-preprod` after it leaves mainnet stopped. This block makes `true` of whatever the drop-in holds, one network or none, and the undo below removes the drop-in, whichever set it. If the drop-in can't be written or removed, or systemd can't reload or restart, each puts the drop-in back as it was, and says `FAILED`. The stop writes the new drop-in beside the old and moves it into place, as the deploy script does, so a write cut short never leaves half of one. **To stop both,** it prints the machine's name, then `"relay":"off"` from `/health` and each pool's page, `410`, or `FAILED` and why. Run again, it says `STOP` and changes nothing:
 
 ```bash
 # seedelf-data-layer (the VPS)
@@ -212,22 +212,25 @@ elif grep -qsE '^[[:space:]]*(export[[:space:]]+)?DATA_MESSAGING_OFF[[:space:]]*
 elif grep -qsxE 'Environment=DATA_MESSAGING_OFF=(true|mainnet,preprod)' "$f"; then
   echo "STOP: Messages is stopped already for both networks ($f)"
 else
-  # The drop-in as it was, put back if systemd can't reload or restart.
+  # The drop-in as it was, put back if it can't be written, or systemd can't
+  # reload or restart.
   old=$(mktemp)
-  trap 'rm -f "$old"' EXIT
+  trap 'rm -f "$old" "$f.new"' EXIT
   if [ -e "$f" ]; then cp -p "$f" "$old"; had=yes; else had=no; fi
   back() {
     if [ "$had" = yes ]; then cp -p "$old" "$f"; else rm -f "$f"; fi
     systemctl daemon-reload || true
-    if [ "$step" = restart ]; then systemctl restart seedelf-data-api || true; fi
-    echo "FAILED: systemctl $step failed, so the drop-in is back as it was: journalctl -u seedelf-data-api -n 20"
+    if [ "$step" = "systemctl restart" ]; then systemctl restart seedelf-data-api || true; fi
+    echo "FAILED: $step failed, so the drop-in is back as it was: journalctl -u seedelf-data-api -n 20"
   }
-  mkdir -p "$(dirname "$f")"
-  printf '[Service]\nEnvironment=DATA_MESSAGING_OFF=true\n' > "$f"
+  step="the drop-in's write"
   trap back ERR
-  step=daemon-reload
+  mkdir -p "$(dirname "$f")"
+  printf '[Service]\nEnvironment=DATA_MESSAGING_OFF=true\n' > "$f.new"
+  mv -f "$f.new" "$f"
+  step="systemctl daemon-reload"
   systemctl daemon-reload
-  step=restart
+  step="systemctl restart"
   systemctl restart seedelf-data-api
   trap - ERR
   for i in $(seq 30); do curl -s -m 2 -o /dev/null 127.0.0.1:8099/health && break; sleep 1; done
@@ -256,21 +259,23 @@ elif grep -qsE '^[[:space:]]*(export[[:space:]]+)?DATA_MESSAGING_OFF[[:space:]]*
 elif [ ! -e "$f" ]; then
   echo "STOP: Messages isn't stopped by this lever (there's no $f)"
 else
-  # The drop-in as it was, put back if systemd can't reload or restart.
+  # The drop-in as it was, put back if it can't be removed, or systemd can't
+  # reload or restart.
   old=$(mktemp)
   trap 'rm -f "$old"' EXIT
   cp -p "$f" "$old"
   back() {
     cp -p "$old" "$f"
     systemctl daemon-reload || true
-    if [ "$step" = restart ]; then systemctl restart seedelf-data-api || true; fi
-    echo "FAILED: systemctl $step failed, so the drop-in is back as it was: journalctl -u seedelf-data-api -n 20"
+    if [ "$step" = "systemctl restart" ]; then systemctl restart seedelf-data-api || true; fi
+    echo "FAILED: $step failed, so the drop-in is back as it was: journalctl -u seedelf-data-api -n 20"
   }
-  rm -f "$f"
+  step="the drop-in's removal"
   trap back ERR
-  step=daemon-reload
+  rm -f "$f"
+  step="systemctl daemon-reload"
   systemctl daemon-reload
-  step=restart
+  step="systemctl restart"
   systemctl restart seedelf-data-api
   trap - ERR
   for i in $(seq 30); do curl -s -m 2 -o /dev/null 127.0.0.1:8099/health && break; sleep 1; done

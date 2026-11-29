@@ -19,8 +19,9 @@
 //! this and nothing else.
 //!
 //! **A withdrawal lasts** (§21.7, check 3′): each withdrawn digest is kept,
-//! with the Seedelf and register its certificate named, so those bytes are
-//! never listed again while that register stands. At most
+//! as its first [`WITHDRAWN_LEN`] bytes, with the Seedelf and register its
+//! certificate named, so those bytes are never listed again while that
+//! register stands. At most
 //! [`MOST_WITHDRAWN`] for one Seedelf at one register: a certificate is
 //! listed for it there only while its withdrawn and its listed together are
 //! fewer (`Unlisted::TooOften`), until it moves, so a loop of posting and
@@ -88,6 +89,34 @@ pub const DIGEST_LEN: usize = 32;
 /// A datum register's bytes, `g_S ‖ u_S`.
 const REGISTER_LEN: usize = 96;
 
+/// A withdrawn digest as the list keeps and counts it: the listing digest's
+/// first 8 bytes (round 3's R-B), 8 of the cap's bytes where the whole was
+/// 32, so a Seedelf's [`MOST_WITHDRAWN`] take 1 KiB, not 4. Enough for
+/// check 3′: the same bytes posted again have the same digest, all 32 bytes
+/// of it, so they're refused as ever; and a digest is looked for only among
+/// its own Seedelf's at its register (`Withdrawn`), where only a holder of
+/// that register's x lists a certificate (its proof, and the chain check)
+/// and only that certificate's x_m withdraws one, so nobody else adds a
+/// digest there. A fresh certificate of the owner's whose digest starts
+/// with one of those 128 (about 2^-57 a post) is refused as withdrawn, and
+/// the wallet's next, with a new aux (`remake`, messaging.ts), is listed;
+/// nobody else's certificate is ever refused by it. The withdrawal's own
+/// bytes still name the whole digest.
+pub const WITHDRAWN_LEN: usize = 8;
+
+/// A withdrawn digest, as [`WITHDRAWN_LEN`] keeps it.
+type Short = [u8; WITHDRAWN_LEN];
+
+fn short(digest: &[u8; DIGEST_LEN]) -> Short {
+    digest[..WITHDRAWN_LEN].try_into().expect("8 bytes")
+}
+
+/// What a withdrawn Seedelf's own record costs the cap, its digests aside:
+/// its name, with its length, and its register, as the snapshot holds them.
+fn record_len(name: &[u8]) -> usize {
+    1 + name.len() + REGISTER_LEN
+}
+
 /// At most this many certificates name one Seedelf at one register, each
 /// with its own m_S (§21.7's check 6): two good ones already mean two
 /// holders of x, and a writer takes neither (§21.5).
@@ -112,7 +141,11 @@ pub const MOST_WITHDRAWN: usize = 128;
 /// behind) forgets nothing, however often it's read.
 pub const ABSENT_TO_FORGET: u8 = 3;
 
-/// The snapshot's format version.
+/// The snapshot's format version. Still 1 though round 3 changed the
+/// format (withdrawn digests of 8 bytes, Koios's day after the re-check's
+/// place): the list isn't deployed yet (chunk 55's branch), so no file of
+/// the earlier format exists to read, and there's nothing to migrate. Once
+/// a list file is on the VPS, a change of format is a new version.
 const SNAPSHOT_VERSION: u8 = 1;
 
 /// More numbers than a list gives out between two saves, many times over:
@@ -121,6 +154,16 @@ const SNAPSHOT_VERSION: u8 = 1;
 /// save's `next`, so it stays above every cursor given out since, whatever
 /// the clock says (as pool.rs's).
 const UNSAVED: u64 = 1 << 32;
+
+/// How far above the clock a list numbers, at least, when its file couldn't
+/// be read, so its last `next` is unknown or not to be trusted
+/// (`List::lost`): 1,024 unclean restores' [`UNSAVED`], about 51 days of
+/// microseconds. Past an earlier such start's own lead, a list's numbering
+/// runs ahead of the clock only by the [`UNSAVED`] each unclean restore
+/// adds, and the clock gains a second a second on it, so only a crash loop
+/// of more than 1,024 restores, each saved, in less than that leaves a
+/// cursor above it.
+const LOST_LEAD: u64 = UNSAVED << 10;
 
 /// What an entry holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,12 +261,15 @@ impl Listings {
     }
 }
 
-/// A Seedelf at a register some of whose certificates were withdrawn.
+/// A Seedelf at a register some of whose certificates were withdrawn: its
+/// record is [`record_len`] bytes of the cap, and each digest
+/// [`WITHDRAWN_LEN`] more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Withdrawn {
     name: Vec<u8>,
     register: [u8; REGISTER_LEN],
-    digests: Vec<[u8; DIGEST_LEN]>,
+    /// Each one once.
+    digests: Vec<Short>,
     /// Checks in a row that found the Seedelf elsewhere: in memory alone.
     absent: u8,
     /// The view of the chain the last of them was counted on (`judge`'s
@@ -239,6 +285,14 @@ pub struct Recheck {
     /// When the round began, Unix seconds: 0 for none yet.
     pub began: i64,
     pub at: RoundAt,
+}
+
+/// The relay's day of asks to Koios as the list saves it (`view::Koios`'s
+/// budget): its Unix day and how many asks went that day. No address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KoiosDay {
+    pub day: i64,
+    pub asked: u32,
 }
 
 /// A round's place: it walks the Seedelfs the list knows by key, smallest
@@ -292,16 +346,26 @@ pub struct List {
     /// removal finds it.
     by_digest: HashMap<[u8; DIGEST_LEN], u64>,
     /// Each Seedelf at a register whose certificates were withdrawn, by its
-    /// key, and each withdrawn digest's Seedelf: check 3′'s.
+    /// key, with its withdrawn digests: check 3′'s.
     withdrawn: HashMap<[u8; 32], Withdrawn>,
-    withdrawn_digests: HashMap<[u8; DIGEST_LEN], [u8; 32]>,
-    /// Its entries' bytes and 32 for each withdrawn digest: what the cap
-    /// counts.
+    /// How many withdrawn digests they hold.
+    withdrawals: usize,
+    /// The withdrawals taken that no save holds yet, each with the
+    /// certificate it took (round 3's R-C): a save that holds them settles
+    /// them (`saved`), one that fails puts each back (`not_saved`), and until
+    /// then a post of one is answered as its own will be. In memory alone.
+    unsaved: HashMap<[u8; DIGEST_LEN], Bytes>,
+    /// Its entries' bytes, and each withdrawn Seedelf's record and digests:
+    /// what the cap counts.
     bytes: usize,
     next: u64,
     forgotten: u64,
     /// Preprod's re-check's place, saved with the list.
     recheck: Recheck,
+    /// The relay's day of asks to Koios, saved with the list (round 3's
+    /// R-E): its Unix day and how many went, so a restart within it doesn't
+    /// give the day again. Preprod's; 0 for none.
+    koios: KoiosDay,
     /// Changed since the last snapshot.
     pub changed: bool,
     /// How many times `take_out` has rebuilt the entries: a test's.
@@ -319,21 +383,63 @@ impl List {
             seedelfs: HashMap::new(),
             by_digest: HashMap::new(),
             withdrawn: HashMap::new(),
-            withdrawn_digests: HashMap::new(),
+            withdrawals: 0,
+            unsaved: HashMap::new(),
             bytes: 0,
             next,
             forgotten: next - 1,
             recheck: Recheck::default(),
+            koios: KoiosDay::default(),
             changed: false,
             #[cfg(test)]
             passes: 0,
         }
     }
 
-    /// Whether a withdrawal took down the certificate with this listing
-    /// digest: its bytes are never listed again (§21.7's check 3′).
-    pub fn withdrawn(&self, digest: &[u8; DIGEST_LEN]) -> bool {
-        self.withdrawn_digests.contains_key(digest)
+    /// An empty list started because its file wouldn't read (round 3's
+    /// R-D), numbered above every cursor an earlier life may have given out:
+    /// [`UNSAVED`] above the `next` the file's first bytes still give (a
+    /// file cut short, or one whose entries don't read), as an unclean
+    /// restore numbers, and [`LOST_LEAD`] above the clock in any case, since
+    /// those bytes may be as broken as the rest, and a life since the save
+    /// may have numbered past them. A `next` at 2^62 or more, which no
+    /// list reaches (some 146,000 years of microseconds), is taken for
+    /// garbage, so the numbering never runs out. Every cursor from before
+    /// is a gap, and stays one after a restart, clean or not.
+    pub fn lost(saved: Option<&[u8]>, now_micros: u64) -> Self {
+        let next = saved
+            .filter(|bytes| bytes.first() == Some(&SNAPSHOT_VERSION))
+            .and_then(|bytes| bytes.get(1..9))
+            .map(|next| u64::from_be_bytes(next.try_into().expect("8 bytes")))
+            .filter(|next| *next < 1 << 62);
+        let start = next
+            .map_or(0, |next| next + UNSAVED)
+            .max(now_micros.saturating_add(LOST_LEAD));
+        let mut list = List::new(start);
+        list.changed = true;
+        list
+    }
+
+    /// Whether a withdrawal took down the certificate of the Seedelf
+    /// `seedelf` (`Key::seedelf`) with this listing digest: its bytes are
+    /// never listed again (§21.7's check 3′). Only that Seedelf's withdrawn
+    /// digests are looked at ([`WITHDRAWN_LEN`]).
+    pub fn withdrawn(&self, seedelf: &[u8; 32], digest: &[u8; DIGEST_LEN]) -> bool {
+        self.withdrawn
+            .get(seedelf)
+            .is_some_and(|withdrawn| withdrawn.digests.contains(&short(digest)))
+    }
+
+    /// The certificate a withdrawal of this digest took that no save holds
+    /// yet (`unsaved`).
+    pub fn pending(&self, digest: &[u8; DIGEST_LEN]) -> Option<Bytes> {
+        self.unsaved.get(digest).cloned()
+    }
+
+    /// Whether a withdrawal of this certificate, of the Seedelf `seedelf`,
+    /// stands and a save holds it: what a withdrawal's 200 says.
+    pub fn withdrawal_saved(&self, seedelf: &[u8; 32], digest: &[u8; DIGEST_LEN]) -> bool {
+        self.withdrawn(seedelf, digest) && !self.unsaved.contains_key(digest)
     }
 
     /// Whether this Seedelf, at its register (`Key::seedelf`), has
@@ -348,7 +454,7 @@ impl List {
 
     /// The withdrawn digests it keeps.
     pub fn withdrawals(&self) -> usize {
-        self.withdrawn_digests.len()
+        self.withdrawals
     }
 
     /// The certificates it holds.
@@ -408,7 +514,7 @@ impl List {
         if self.already(&key) {
             return Ok(Listed::Already);
         }
-        if self.withdrawn(&digest) {
+        if self.withdrawn(&key.seedelf, &digest) {
             return Err(Unlisted::Withdrawn);
         }
         if self.too_often(&key.seedelf) {
@@ -473,9 +579,10 @@ impl List {
     /// A withdrawal (§21.7) on `today`, Unix days: takes the certificate
     /// with this listing digest off the list, for a removal entry naming it,
     /// at the next number, so its readers drop their copies and its Seedelf
-    /// has room for another; and keeps the digest, 32 bytes in the cap's
-    /// count, with its Seedelf and register, so the same bytes are never
-    /// listed again. Whether it was held.
+    /// has room for another; and keeps the digest, [`WITHDRAWN_LEN`] bytes
+    /// in the cap's count, with its Seedelf and register, so the same bytes
+    /// are never listed again. It's unsaved until a save holds it
+    /// (`unsaved`). Whether it was held.
     pub fn withdraw(&mut self, digest: &[u8; DIGEST_LEN], today: u32) -> bool {
         let Some(bytes) = self.certificate(digest) else {
             return false;
@@ -483,20 +590,56 @@ impl List {
         let number = self.by_digest[digest];
         let shape = listed_shape(&bytes);
         let seedelf = Key::of(&shape).seedelf;
-        let register: [u8; REGISTER_LEN] = shape.register().try_into().expect("96 bytes");
-        let withdrawn = self.withdrawn.entry(seedelf).or_insert_with(|| Withdrawn {
-            name: shape.name().to_vec(),
-            register,
-            digests: Vec::new(),
-            absent: 0,
-            counted: 0,
-        });
-        if self.withdrawn_digests.insert(*digest, seedelf).is_none() {
-            withdrawn.digests.push(*digest);
-            self.bytes += DIGEST_LEN;
+        if !self.withdrawn.contains_key(&seedelf) {
+            self.bytes += record_len(shape.name());
+            self.withdrawn.insert(
+                seedelf,
+                Withdrawn {
+                    name: shape.name().to_vec(),
+                    register: shape.register().try_into().expect("96 bytes"),
+                    digests: Vec::new(),
+                    absent: 0,
+                    counted: 0,
+                },
+            );
+        }
+        let withdrawn = self.withdrawn.get_mut(&seedelf).expect("just made");
+        if !withdrawn.digests.contains(&short(digest)) {
+            withdrawn.digests.push(short(digest));
+            self.withdrawals += 1;
+            self.bytes += WITHDRAWN_LEN;
         }
         self.take_out(vec![(number, *digest)], today);
+        self.unsaved.insert(*digest, bytes);
         true
+    }
+
+    /// The withdrawals taken that no save holds yet.
+    pub fn unsaved(&self) -> Vec<[u8; DIGEST_LEN]> {
+        self.unsaved.keys().copied().collect()
+    }
+
+    /// The unsaved withdrawals a snapshot holds, now saved: they stand, and
+    /// their posts are answered 200.
+    pub fn saved(&mut self, digests: &[[u8; DIGEST_LEN]]) {
+        for digest in digests {
+            self.unsaved.remove(digest);
+        }
+    }
+
+    /// The unsaved withdrawals a snapshot held whose save failed, each put
+    /// back (`unwithdraw`) unless it can't be, under `pool`: then it stays
+    /// unsaved, for the next save to settle. So a withdrawal stands only once
+    /// a save holds it, whether or not its own post is still waiting.
+    pub fn not_saved(&mut self, pool: &str, digests: &[[u8; DIGEST_LEN]]) {
+        for digest in digests {
+            let Some(certificate) = self.unsaved.get(digest).cloned() else {
+                continue;
+            };
+            if self.unwithdraw(pool, &certificate) {
+                self.unsaved.remove(digest);
+            }
+        }
     }
 
     /// Puts back a certificate a withdrawal took whose save then failed, so
@@ -508,7 +651,7 @@ impl List {
     /// posting), or its Seedelf has two again, which only its owner's x can
     /// have done meanwhile; the withdrawal then stands, saved with the next
     /// save.
-    pub fn unwithdraw(&mut self, pool: &str, certificate: &Bytes) -> bool {
+    fn unwithdraw(&mut self, pool: &str, certificate: &Bytes) -> bool {
         let shape = listed_shape(certificate);
         let key = Key::of(&shape);
         let held = self.seedelfs.get(&key.seedelf).map_or(0, Listings::count);
@@ -516,13 +659,15 @@ impl List {
             return false;
         }
         let digest = certificate::listing_digest(pool, certificate);
-        if let Some(seedelf) = self.withdrawn_digests.remove(&digest) {
-            self.bytes -= DIGEST_LEN;
-            if let Some(withdrawn) = self.withdrawn.get_mut(&seedelf) {
-                withdrawn.digests.retain(|kept| *kept != digest);
-                if withdrawn.digests.is_empty() {
-                    self.withdrawn.remove(&seedelf);
-                }
+        if let Some(withdrawn) = self.withdrawn.get_mut(&key.seedelf)
+            && let Some(at) = withdrawn.digests.iter().position(|d| *d == short(&digest))
+        {
+            withdrawn.digests.remove(at);
+            self.withdrawals -= 1;
+            self.bytes -= WITHDRAWN_LEN;
+            if withdrawn.digests.is_empty() {
+                self.bytes -= record_len(&withdrawn.name);
+                self.withdrawn.remove(&key.seedelf);
             }
         }
         let number = self.next;
@@ -636,10 +781,8 @@ impl List {
             withdrawn.counted = view;
             if withdrawn.absent >= ABSENT_TO_FORGET {
                 let withdrawn = self.withdrawn.remove(key).expect("just found");
-                for digest in &withdrawn.digests {
-                    self.withdrawn_digests.remove(digest);
-                }
-                self.bytes -= withdrawn.digests.len() * DIGEST_LEN;
+                self.withdrawals -= withdrawn.digests.len();
+                self.bytes -= record_len(&withdrawn.name) + withdrawn.digests.len() * WITHDRAWN_LEN;
                 self.changed = true;
             }
         }
@@ -827,11 +970,15 @@ impl List {
     /// The snapshot: `version (1) | next (8) | forgotten (8) | count (4) |
     /// count × (number (8) | kind (1) | length (2) | entry) | withdrawn (4)
     /// | withdrawn × (len(N) (1) | N | register (96) | digests (1) |
-    /// digests × digest (32)) | began (8) | at (1) | key (32, when at is
-    /// 2)`, big-endian, a removal's entry its digest and its day (4), and
-    /// the last three the re-check's place (`Recheck`: at 0 done, 1 begun,
-    /// 2 after the key). Its parts are copied out under the lock (the
-    /// certificates are shared, not copied); the bytes are made after.
+    /// digests × digest (8)) | began (8) | at (1) | key (32, when at is 2)
+    /// | Koios's day (8) | its asks (4)`, big-endian, a removal's entry its
+    /// digest and its day (4), a withdrawn digest its first 8 bytes
+    /// ([`WITHDRAWN_LEN`]), `began` to `key` the re-check's place (`Recheck`:
+    /// at 0 done, 1 begun, 2 after the key), and the last two the relay's
+    /// day of asks to Koios (`KoiosDay`). Its parts are copied out under the
+    /// lock (the certificates are shared, not copied); the bytes are made
+    /// after. It names the unsaved withdrawals it holds, for its save to
+    /// settle (`saved`, `not_saved`).
     pub fn snapshot(&mut self) -> Snapshot {
         self.changed = false;
         let mut withdrawn: Vec<SavedWithdrawn> = self
@@ -850,6 +997,21 @@ impl List {
                 .collect(),
             withdrawn,
             recheck: self.recheck,
+            koios: self.koios,
+            unsaved: self.unsaved(),
+        }
+    }
+
+    /// The relay's day of asks to Koios, as saved.
+    pub fn koios_day(&self) -> KoiosDay {
+        self.koios
+    }
+
+    /// Its day of asks to Koios now, saved with the list.
+    pub fn set_koios_day(&mut self, koios: KoiosDay) {
+        if self.koios != koios {
+            self.koios = koios;
+            self.changed = true;
         }
     }
 
@@ -867,7 +1029,8 @@ impl List {
     /// checked, and some 200,000 proofs would hold a start for minutes.
     /// Nothing, if the snapshot isn't one this list could have written: a
     /// certificate whose shape isn't this pool's, one held twice, a third
-    /// for one Seedelf, or a withdrawn digest twice. Never cut to the cap:
+    /// for one Seedelf, or a withdrawn digest twice for one Seedelf. Never
+    /// cut to the cap:
     /// one lowered since refuses new certificates, and pushes out none.
     pub fn restore(
         snapshot: Snapshot,
@@ -887,11 +1050,13 @@ impl List {
             seedelfs: HashMap::new(),
             by_digest: HashMap::new(),
             withdrawn: HashMap::with_capacity(snapshot.withdrawn.len()),
-            withdrawn_digests: HashMap::new(),
+            withdrawals: 0,
+            unsaved: HashMap::new(),
             bytes: 0,
             next,
             forgotten: snapshot.forgotten,
             recheck: snapshot.recheck,
+            koios: snapshot.koios,
             changed: !clean,
             #[cfg(test)]
             passes: 0,
@@ -901,12 +1066,12 @@ impl List {
             if digests.is_empty() || list.withdrawn.contains_key(&seedelf) {
                 return None;
             }
-            for digest in &digests {
-                if list.withdrawn_digests.insert(*digest, seedelf).is_some() {
-                    return None;
-                }
+            let mut seen = HashSet::with_capacity(digests.len());
+            if !digests.iter().all(|digest| seen.insert(*digest)) {
+                return None;
             }
-            list.bytes += digests.len() * DIGEST_LEN;
+            list.withdrawals += digests.len();
+            list.bytes += record_len(&name) + digests.len() * WITHDRAWN_LEN;
             list.withdrawn.insert(
                 seedelf,
                 Withdrawn {
@@ -982,7 +1147,7 @@ pub fn encode(page: &Page, price: u8) -> Vec<u8> {
 
 /// A withdrawn Seedelf as a snapshot holds it: its name, its register and
 /// its withdrawn digests.
-type SavedWithdrawn = (Vec<u8>, [u8; REGISTER_LEN], Vec<[u8; DIGEST_LEN]>);
+type SavedWithdrawn = (Vec<u8>, [u8; REGISTER_LEN], Vec<Short>);
 
 /// What a snapshot holds.
 pub struct Snapshot {
@@ -993,12 +1158,20 @@ pub struct Snapshot {
     /// Each withdrawn Seedelf's name, register and digests.
     withdrawn: Vec<SavedWithdrawn>,
     recheck: Recheck,
+    koios: KoiosDay,
+    /// The unsaved withdrawals it holds: not encoded.
+    unsaved: Vec<[u8; DIGEST_LEN]>,
 }
 
 /// A removal's entry in a snapshot: its digest, then its day.
 const SAVED_REMOVAL_LEN: usize = DIGEST_LEN + 4;
 
 impl Snapshot {
+    /// The unsaved withdrawals it holds (`List::snapshot`).
+    pub fn unsaved(&self) -> &[[u8; DIGEST_LEN]] {
+        &self.unsaved
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let size: usize = self
             .entries
@@ -1044,6 +1217,8 @@ impl Snapshot {
                 out.extend_from_slice(&key);
             }
         }
+        out.extend_from_slice(&self.koios.day.to_be_bytes());
+        out.extend_from_slice(&self.koios.asked.to_be_bytes());
         out
     }
 
@@ -1051,7 +1226,8 @@ impl Snapshot {
     /// order and below `next`, every entry a certificate of 273 to 304
     /// bytes or a removal of a digest and a day, each withdrawn Seedelf a
     /// name of 1 to 32 bytes, a register and at least one digest, the
-    /// re-check's place one of its three, and no byte left over. The
+    /// re-check's place one of its three, then Koios's day, and no byte left
+    /// over. The
     /// certificates' shapes are `List::restore`'s to read.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut at = bytes;
@@ -1101,8 +1277,8 @@ impl Snapshot {
             let register: [u8; REGISTER_LEN] = take(REGISTER_LEN)?.try_into().ok()?;
             let digests = usize::from(take(1)?[0]);
             let digests = (0..digests)
-                .map(|_| take(DIGEST_LEN)?.try_into().ok())
-                .collect::<Option<Vec<[u8; DIGEST_LEN]>>>()?;
+                .map(|_| take(WITHDRAWN_LEN)?.try_into().ok())
+                .collect::<Option<Vec<Short>>>()?;
             withdrawn.push((name, register, digests));
         }
         let began = i64::from_be_bytes(take(8)?.try_into().ok()?);
@@ -1111,6 +1287,10 @@ impl Snapshot {
             1 => RoundAt::Start,
             2 => RoundAt::After(take(32)?.try_into().ok()?),
             _ => return None,
+        };
+        let koios = KoiosDay {
+            day: i64::from_be_bytes(take(8)?.try_into().ok()?),
+            asked: u32::from_be_bytes(take(4)?.try_into().ok()?),
         };
         if !at.is_empty() || forgotten >= next {
             return None;
@@ -1121,6 +1301,8 @@ impl Snapshot {
             entries,
             withdrawn,
             recheck: Recheck { began, at: round },
+            koios,
+            unsaved: Vec::new(),
         })
     }
 }
@@ -1310,11 +1492,12 @@ pub(crate) mod tests {
         let digest = certificate::listing_digest("preprod", &second);
         assert!(list.withdraw(&digest, DAY));
         assert!(!list.withdraw(&digest, DAY));
-        assert!(list.withdrawn(&digest) && list.withdrawals() == 1);
-        // Its removal's 32 bytes, and the withdrawn digest's.
+        assert!(was_withdrawn(&list, &second) && list.withdrawals() == 1);
+        // Its removal's 32 bytes, its Seedelf's record and the withdrawn
+        // digest's 8.
         assert_eq!(
             (list.certificates(), list.len(), list.bytes()),
-            (2, 3, 2 * 273 + 32 + 32)
+            (2, 3, 2 * 273 + 32 + RECORD + 8)
         );
         // The reader who held it is told to drop it, and nothing more.
         let page = list.page(Some(read), PAGE_BYTES);
@@ -1366,13 +1549,13 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(!back.changed);
-        // The removal's 32 bytes and the withdrawn digest's.
+        // The removal's 32 bytes, the record and the withdrawn digest's.
         assert_eq!(
             (back.certificates(), back.len(), back.bytes()),
-            (2, 3, 2 * 273 + 64)
+            (2, 3, 2 * 273 + 32 + RECORD + 8)
         );
         // The withdrawal lasts across it.
-        assert!(back.withdrawn(&digest));
+        assert!(was_withdrawn(&back, &shaped(2, 0, 0)));
         assert_eq!(
             listed(&mut back, &shaped(2, 0, 0), CAP),
             Err(Unlisted::Withdrawn)
@@ -1465,21 +1648,36 @@ pub(crate) mod tests {
         let mut short_removal = good.clone();
         short_removal[second + 9..second + 11].copy_from_slice(&32u16.to_be_bytes());
         assert!(Snapshot::decode(&short_removal).is_none());
-        // The re-check's place last: none yet, its time and a 0. Any other
-        // place than its three isn't one, nor a key cut short.
-        let place = good.len() - 1;
-        assert_eq!(&good[place - 8..], &[0; 9]);
+        // The re-check's place, then Koios's day, last: none yet, a 0 time
+        // and a 0, then a 0 day and 0 asks. Any other place than its three
+        // isn't one, nor a key cut short.
+        let koios = good.len() - 12;
+        let place = koios - 1;
+        assert_eq!(&good[place - 8..], &[0; 21]);
         let mut round = good.clone();
         round[place] = 3;
         assert!(Snapshot::decode(&round).is_none());
         round[place] = 2;
         assert!(Snapshot::decode(&round).is_none());
-        round.extend_from_slice(&[7; 31]);
-        assert!(Snapshot::decode(&round).is_none());
-        round.push(7);
-        assert!(Snapshot::decode(&round).is_some());
+        let keyed = |key: &[u8]| [&round[..=place], key, &good[koios..]].concat();
+        assert!(Snapshot::decode(&keyed(&[7; 31])).is_none());
+        assert!(Snapshot::decode(&keyed(&[7; 32])).is_some());
+        // Koios's day is read back as it was written.
+        list.set_koios_day(KoiosDay {
+            day: 20_000,
+            asked: 7,
+        });
+        let back = Snapshot::decode(&list.snapshot().encode()).unwrap();
+        let back = List::restore(back, false, "preprod", NETWORK_PREPROD, MICROS).unwrap();
+        assert_eq!(
+            back.koios_day(),
+            KoiosDay {
+                day: 20_000,
+                asked: 7
+            }
+        );
         // A withdrawn Seedelf with no name, or none of its digests.
-        let tail = place - 8 - (4 + 1 + 1 + 96 + 1 + 32);
+        let tail = place - 8 - (4 + 1 + 1 + 96 + 1 + WITHDRAWN_LEN);
         let mut nameless = good.clone();
         nameless[tail + 4] = 0;
         assert!(Snapshot::decode(&nameless).is_none());
@@ -1518,6 +1716,8 @@ pub(crate) mod tests {
             ],
             withdrawn: vec![],
             recheck: Recheck::default(),
+            koios: KoiosDay::default(),
+            unsaved: vec![],
         };
         assert!(List::restore(twice, true, "preprod", NETWORK_PREPROD, MICROS).is_none());
         let three = Snapshot {
@@ -1534,8 +1734,22 @@ pub(crate) mod tests {
                 .collect(),
             withdrawn: vec![],
             recheck: Recheck::default(),
+            koios: KoiosDay::default(),
+            unsaved: vec![],
         };
         assert!(List::restore(three, true, "preprod", NETWORK_PREPROD, MICROS).is_none());
+        // A withdrawn digest twice for one Seedelf: never a save's either.
+        let register = [7u8; 96];
+        let doubled = Snapshot {
+            next: MICROS,
+            forgotten: MICROS - 1,
+            entries: vec![],
+            withdrawn: vec![(vec![0x5e], register, vec![[1; 8], [1; 8]])],
+            recheck: Recheck::default(),
+            koios: KoiosDay::default(),
+            unsaved: vec![],
+        };
+        assert!(List::restore(doubled, true, "preprod", NETWORK_PREPROD, MICROS).is_none());
     }
 
     fn seedelf_of(bytes: &[u8]) -> [u8; 32] {
@@ -1546,8 +1760,19 @@ pub(crate) mod tests {
         certificate::listing_digest("preprod", bytes)
     }
 
-    /// Withdrawn digests count 32 bytes each against the cap, as removals
-    /// do, and survive a snapshot with the Seedelf and register they name;
+    /// Whether the certificate `bytes` was withdrawn (check 3′, by its
+    /// Seedelf).
+    fn was_withdrawn(list: &List, bytes: &[u8]) -> bool {
+        list.withdrawn(&seedelf_of(bytes), &digest(bytes))
+    }
+
+    /// A withdrawn Seedelf's record in the cap: `shaped`'s 1-byte name and
+    /// its register.
+    const RECORD: usize = 1 + 1 + 96;
+
+    /// Withdrawn digests count 8 bytes each against the cap, and their
+    /// Seedelf's record once, and survive a snapshot with the Seedelf and
+    /// register they name;
     /// `judge` forgets them only once the Seedelf has been found elsewhere
     /// three times in a row, a time it's found there starting the count
     /// again, and gives their bytes back.
@@ -1559,7 +1784,7 @@ pub(crate) mod tests {
             listed(&mut list, bytes, CAP).unwrap();
         }
         assert!(list.withdraw(&digest(&a), DAY));
-        assert_eq!(list.bytes(), 273 + 32 + 32);
+        assert_eq!(list.bytes(), 273 + 32 + RECORD + 8);
         // A cap of what's held now: no room for one more.
         let cap = list.bytes() + 272;
         assert_eq!(
@@ -1568,7 +1793,10 @@ pub(crate) mod tests {
         );
         let snapshot = Snapshot::decode(&list.snapshot().encode()).unwrap();
         let mut back = List::restore(snapshot, true, "preprod", NETWORK_PREPROD, MICROS).unwrap();
-        assert_eq!((back.withdrawals(), back.bytes()), (1, 273 + 64));
+        assert_eq!(
+            (back.withdrawals(), back.bytes()),
+            (1, 273 + 32 + RECORD + 8)
+        );
         assert_eq!(listed(&mut back, &a, CAP), Err(Unlisted::Withdrawn));
         // The withdrawn Seedelf is known by name and register, listed or not.
         let here = seedelf_of(&a);
@@ -1581,12 +1809,12 @@ pub(crate) mod tests {
                 back.judge("preprod", &here, present, DAY, view as u64 + 1),
                 0
             );
-            assert!(back.withdrawn(&digest(&a)), "{present}");
+            assert!(was_withdrawn(&back, &a), "{present}");
         }
         // A third time in a row: forgotten, its 32 bytes back.
         back.changed = false;
         assert_eq!(back.judge("preprod", &here, false, DAY, 6), 0);
-        assert!(!back.withdrawn(&digest(&a)) && back.changed);
+        assert!(!was_withdrawn(&back, &a) && back.changed);
         assert_eq!(back.bytes(), 273 + 32);
         assert!(!back.seedelfs().contains(&here));
         // A listed certificate found elsewhere goes at once, for a removal,
@@ -1619,8 +1847,12 @@ pub(crate) mod tests {
             Err(Unlisted::TooOften)
         );
         assert_eq!(listed(&mut list, &shaped(2, 0, 0), CAP), Ok(Listed::New));
-        // Each loop leaves a removal and a digest: 128 of each, then no more.
-        assert_eq!(list.bytes(), 273 + MOST_WITHDRAWN * 64);
+        // Each loop leaves a removal and a digest: 128 of each, then no more,
+        // and the Seedelf's record once.
+        assert_eq!(
+            list.bytes(),
+            273 + MOST_WITHDRAWN * (32 + WITHDRAWN_LEN) + RECORD
+        );
         // Forgotten after three absences: the Seedelf at that register is
         // new again, as when it's moved.
         let key = seedelf_of(&shaped(1, 0, 0));
@@ -1823,19 +2055,19 @@ pub(crate) mod tests {
         for _ in 0..10 {
             list.judge("preprod", &here, false, DAY, 7);
         }
-        assert!(list.withdrawn(&digest(&a)));
+        assert!(was_withdrawn(&list, &a));
         for _ in 0..10 {
             list.judge("preprod", &here, false, DAY, 8);
         }
-        assert!(list.withdrawn(&digest(&a)));
+        assert!(was_withdrawn(&list, &a));
         // Found there on another: the count starts again, and the view seen
         // before counts once more.
         list.judge("preprod", &here, true, DAY, 9);
         list.judge("preprod", &here, false, DAY, 8);
         list.judge("preprod", &here, false, DAY, 10);
-        assert!(list.withdrawn(&digest(&a)));
+        assert!(was_withdrawn(&list, &a));
         list.judge("preprod", &here, false, DAY, 11);
-        assert!(!list.withdrawn(&digest(&a)));
+        assert!(!was_withdrawn(&list, &a));
         // The sweep's views count so too.
         let b = shaped(2, 1, 0);
         listed(&mut list, &b, CAP).unwrap();
@@ -1843,15 +2075,16 @@ pub(crate) mod tests {
         for view in [20, 20, 20, 21, 21] {
             list.sweep("preprod", DAY, view, |_, _| false);
         }
-        assert!(list.withdrawn(&digest(&b)));
+        assert!(was_withdrawn(&list, &b));
         list.sweep("preprod", DAY, 22, |_, _| false);
-        assert!(!list.withdrawn(&digest(&b)));
+        assert!(!was_withdrawn(&list, &b));
     }
 
     /// A withdrawal whose save failed is put back: its digest no longer
     /// kept, and its certificate listed again after the removal, so a reader
     /// who read the removal reads it again and one from the oldest holds
-    /// it. Not when its Seedelf has two again.
+    /// it. Not when its Seedelf has two again: it stays unsaved, for the
+    /// next save. One a save holds stands (round 3's R-C).
     #[test]
     fn a_withdrawal_put_back_lists_its_certificate_again_after_its_removal() {
         let mut list = List::new(MICROS);
@@ -1861,12 +2094,18 @@ pub(crate) mod tests {
         let bytes = Bytes::from(shaped(1, 1, 0));
         let gone = digest(&bytes);
         assert!(list.withdraw(&gone, DAY));
+        // Taken, unsaved: its certificate is the one it took.
+        assert_eq!(list.pending(&gone), Some(bytes.clone()));
+        assert!(!list.withdrawal_saved(&seedelf_of(&bytes), &gone));
         let removal = list.page(Some(read), PAGE_BYTES);
         assert_eq!(removals(&removal), vec![gone]);
-        assert!(list.unwithdraw("preprod", &bytes));
-        assert!(!list.withdrawn(&gone));
+        let unsaved = list.snapshot().unsaved().to_vec();
+        assert_eq!(unsaved, vec![gone]);
+        list.not_saved("preprod", &unsaved);
+        assert!(!was_withdrawn(&list, &bytes) && list.pending(&gone).is_none());
         assert_eq!(list.certificate(&gone), Some(bytes.clone()));
-        // Its removal's bytes stay until it goes.
+        // Its removal's bytes stay until it goes; its record goes with its
+        // last digest.
         assert_eq!(list.bytes(), 2 * 273 + 32);
         let page = list.page(Some(removal.cursor), PAGE_BYTES);
         assert_eq!((page.flags, ids(&page)), (0, vec![(1, 1)]));
@@ -1881,12 +2120,24 @@ pub(crate) mod tests {
         assert_eq!(read_through(&list, None, None).0, vec![(2, 0), (1, 1)]);
         assert_eq!(keep(&mut list, 1, 1), Listed::Already);
         // Withdrawn again; then its Seedelf lists two more, and it can't
-        // come back: the withdrawal stands.
+        // come back: the withdrawal stays unsaved until a save holds it.
         assert!(list.withdraw(&gone, DAY));
         keep(&mut list, 1, 2);
         keep(&mut list, 1, 3);
-        assert!(!list.unwithdraw("preprod", &bytes));
-        assert!(list.withdrawn(&gone) && list.certificate(&gone).is_none());
+        let unsaved = list.snapshot().unsaved().to_vec();
+        list.not_saved("preprod", &unsaved);
+        assert!(was_withdrawn(&list, &bytes) && list.certificate(&gone).is_none());
+        assert_eq!(list.pending(&gone), Some(bytes.clone()));
+        list.saved(&unsaved);
+        assert!(list.withdrawal_saved(&seedelf_of(&bytes), &gone));
+        assert!(list.pending(&gone).is_none());
+        // A withdrawal taken after a snapshot isn't settled by its save.
+        keep(&mut list, 2, 1);
+        let snapshot = list.snapshot();
+        let later = digest(&shaped(2, 1, 0));
+        assert!(list.withdraw(&later, DAY));
+        list.saved(snapshot.unsaved());
+        assert!(list.pending(&later).is_some());
     }
 
     /// The re-check walks the Seedelfs the list knows by key, smallest
