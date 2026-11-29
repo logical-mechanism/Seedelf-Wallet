@@ -4,8 +4,9 @@
 //! view of the HTTP read buffer it arrived in would pin 8 to 132 KiB for its
 //! 512 counted bytes. The list of certificates (chunk 55's 55c) is measured
 //! after it: its cap counts certificates' bytes, and its indexes add about
-//! as much again (2.37 times, 647 bytes a 273-byte certificate, measured
-//! 2026-11-26), so mainnet's 64 MiB list holds about 150 MiB of heap. Its
+//! twice as much again (2.91 times, 798 bytes a 274-byte certificate,
+//! measured 2026-11-29 with each name's count of entries, 55h's fixes; 724
+//! before it), so mainnet's 64 MiB list holds about 190 MiB of heap. Its
 //! posts meet the chain check, a Koios on loopback in this process, filled
 //! before the count and keeping counts alone, read by a view that keeps no
 //! answer.

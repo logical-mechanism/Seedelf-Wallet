@@ -129,6 +129,26 @@ describe("Remove wallet's check", () => {
     expect(await ask({ type: "reset-check" }, w.ctx)).toEqual([]);
   });
 
+  it("lists withdrawals still taking Seedelfs off Messages' list, and removes the wallet only at a second yes (the 55h gate's W2)", async () => {
+    const w = await wallet();
+    // Messages turned off, two withdrawals still waiting their turn (messaging.ts `queueWithdrawals`): their mark, and
+    // the list record that queues them, which the reset deletes.
+    await w.t.local.set("seedelf.private.messagingWithdraw.preprod", { id: "0123456789abcdef", off: true });
+    await w.t.store.set("messagingList.preprod", { v: 1, queue: [1, 2].map((after) => ({ certificate: "AAAA", after, withdraw: true })) });
+    expect(await ask({ type: "reset-check" }, w.ctx)).toEqual([{ network: "preprod", sessions: [], chainSending: false, withdrawalsWaiting: 2 }]);
+    await expect(ask({ type: "reset-wallet" }, w.ctx)).rejects.toThrow(RESET_AT_STAKE());
+    expect(await ask({ type: "reset-wallet", force: true }, w.ctx)).toMatchObject({ state: "no-wallet" });
+  });
+
+  it("lists the withdrawals' mark with none queued as still making sure, never a count, and asks the second yes (the merged review's G4)", async () => {
+    const w = await wallet();
+    // Messages off, its mark standing, nothing queued yet (the list not read to its end, or no view of the contract).
+    await w.t.local.set("seedelf.private.messagingWithdraw.preprod", { id: "0123456789abcdef", off: true });
+    expect(await ask({ type: "reset-check" }, w.ctx)).toEqual([{ network: "preprod", sessions: [], chainSending: false, withdrawalsChecking: true }]);
+    await expect(ask({ type: "reset-wallet" }, w.ctx)).rejects.toThrow(RESET_AT_STAKE());
+    expect(await ask({ type: "reset-wallet", force: true }, w.ctx)).toMatchObject({ state: "no-wallet" });
+  });
+
   it("says a network whose records won't open, rather than nothing", async () => {
     const w = await wallet();
     await w.t.local.set("seedelf.private.sessions.preprod", { v: 1, nonce: "AAAA", data: "AAAA" });
@@ -351,6 +371,17 @@ describe("Remove wallet's screen", () => {
       "Mainnet: something no return takes is left in private session 4 (a mix).",
       "Mainnet: a Lovejoin chain is still sending. Removing the wallet stops it partway, its boxes less mixed.",
       "Preprod: couldn't read what's still open.",
+    ]);
+  });
+
+  it("says withdrawals still taking Seedelfs off Messages' list, which removing the wallet leaves listed (the 55h gate's W2)", async () => {
+    const { atStakeLines } = await import("../src/ui/screens/Settings");
+    const waiting = (n: number): AtStake => ({ network: "preprod", sessions: [], chainSending: false, withdrawalsWaiting: n });
+    expect(atStakeLines([waiting(1)])).toEqual(["Preprod: a Seedelf of yours is still being taken off Messages' list. Removing the wallet leaves it listed."]);
+    expect(atStakeLines([waiting(3)])).toEqual(["Preprod: 3 of your Seedelfs are still being taken off Messages' list. Removing the wallet leaves them listed."]);
+    // None queued, their mark standing (the merged review's G4).
+    expect(atStakeLines([{ network: "preprod", sessions: [], chainSending: false, withdrawalsChecking: true }])).toEqual([
+      "Preprod: still making sure your Seedelfs are off Messages' list. Removing the wallet now may leave some listed.",
     ]);
   });
 

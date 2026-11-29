@@ -786,9 +786,14 @@ async fn room_comes_before_the_proof_and_a_bad_proof_costs_its_address() {
 async fn the_list_pages_in_order_behind_a_cursor() {
     let Relayed { app, .. } = relayed(Relay::with_pools(None, &CHEAP_POOLS));
     let start = page(&app, "192.0.2.1", None).await;
-    // 64 KiB holds 215 certificates of 304 bytes: 220 make two pages.
-    let made: Vec<Vec<u8>> = (0..220)
-        .map(|i| Made::preprod(&[0x5e; 32], 1000 + i, 3).bytes())
+    // 64 KiB holds 215 certificates of 304 bytes: 220 make two pages, each
+    // a Seedelf of its own, a 32-byte name.
+    let made: Vec<Vec<u8>> = (0..220u32)
+        .map(|i| {
+            let mut name = [0x5e; 32];
+            name[28..].copy_from_slice(&i.to_be_bytes());
+            Made::preprod(&name, 1000 + u64::from(i), 3).bytes()
+        })
         .collect();
     for (i, certificate) in made.iter().enumerate() {
         let client = format!("10.0.{}.{}", i / 200, i % 200);
@@ -1061,10 +1066,11 @@ async fn a_restart_keeps_the_list() {
     };
     // The list file: its header, then each entry's number, kind, length and
     // bytes, then its withdrawn digests, none, then the re-check's place,
-    // none yet: its time and a 0, then Koios's day: its day and its asks.
+    // none yet: its time and a 0, then Koios's day: its day, its asks and
+    // the re-check's.
     assert_eq!(
         std::fs::read(&file).unwrap().len(),
-        21 + 3 * (11 + 273) + 4 + 9 + 12
+        21 + 3 * (11 + 273) + 4 + 9 + 16
     );
     {
         let Relayed { app, relay, .. } = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));

@@ -733,7 +733,7 @@ describe("the list's states (S4)", () => {
     act(() => root.unmount());
   });
 
-  it("says a Seedelf's switch lists it publicly, and under one the relay won't list again until it moves (chunk 55's review)", async () => {
+  it("says a Seedelf's switch lists it publicly, and under one the relay won't list for now that the wallet tries again (chunk 55's review; the merged review's G3)", async () => {
     const { container, root } = await mount(
       overviewOf([], {
         seedelfs: [
@@ -746,7 +746,7 @@ describe("the list's states (S4)", () => {
     expect(one(container, "messages-seedelfs-listed").textContent).toBe("Turning a Seedelf on lists it publicly as taking messages.");
     const rows = byTest(container, "messages-seedelf");
     expect(byTest(rows[0]!, "messages-seedelf-too-often").map((n) => n.textContent)).toEqual([
-      "Taken off the list too many times: once the Seedelf moves, it can be listed again.",
+      "Taken off the list too many times: the wallet tries again in about a week.",
     ]);
     expect(byTest(rows[1]!, "messages-seedelf-too-often")).toHaveLength(0);
     // On, the network's switch says nothing more: what it lists was said before it was turned on.
@@ -754,10 +754,40 @@ describe("the list's states (S4)", () => {
     act(() => root.unmount());
   });
 
-  it("says, while Messages are off, that turning them on lists the Seedelfs publicly (the owner's call 2)", async () => {
+  it("says, while Messages are off, that each Seedelf turned on once they're on is listed publicly (the owner's call 2; the 55h gate's W8)", async () => {
     const off = await mount(overviewOf([], { on: false }));
-    expect(one(off.container, "messages-lists").textContent).toBe("Turning Messages on lists your Seedelfs publicly as taking messages.");
+    expect(one(off.container, "messages-lists").textContent).toBe("Once Messages is on, each Seedelf you turn on is listed publicly as taking messages.");
     act(() => off.root.unmount());
+  });
+
+  it("says while withdrawals of the wallet's own still wait, the switch on or off, and nothing once they've gone (the 55h gate's W2)", async () => {
+    for (const on of [false, true]) {
+      const two = await mount(overviewOf([], { on, withdrawalsWaiting: 2 }));
+      expect(one(two.container, "messages-withdrawing").textContent).toBe("Still taking 2 of your Seedelfs off the list.");
+      two.rerender(overviewOf([], { on, withdrawalsWaiting: 1 }));
+      expect(one(two.container, "messages-withdrawing").textContent).toBe("Still taking a Seedelf of yours off the list.");
+      // None queued, the mark standing (the merged review's G4): no count, since none may be listed.
+      two.rerender(overviewOf([], { on, withdrawalsChecking: true }));
+      expect(one(two.container, "messages-withdrawing").textContent).toBe("Still making sure your Seedelfs are off the list.");
+      two.rerender(overviewOf([], { on }));
+      expect(byTest(two.container, "messages-withdrawing")).toHaveLength(0);
+      act(() => two.root.unmount());
+    }
+  });
+
+  it("says under a Seedelf off here whose own certificate is listed all the same that it's listed (the 55h gate's W3)", async () => {
+    const { container, root } = await mount(
+      overviewOf([], {
+        seedelfs: [
+          { name: MINE, register: REGISTER, made: true, on: false, listed: true },
+          { name: LOOKALIKE, register: REGISTER, made: false, on: false },
+        ],
+      }),
+    );
+    const rows = byTest(container, "messages-seedelf");
+    expect(byTest(rows[0]!, "messages-seedelf-listed").map((n) => n.textContent)).toEqual(["Listed: turn it on to read what's written to it."]);
+    expect(byTest(rows[1]!, "messages-seedelf-listed")).toHaveLength(0);
+    act(() => root.unmount());
   });
 
   it("shows no Seedelfs' switches while Messages are off, and says nothing of them when all were made here", async () => {
@@ -928,8 +958,9 @@ describe("the Seedelfs' row at the foot of the list (the owner, 2026-11-24)", ()
     } finally {
       await i18n.changeLanguage("en");
     }
+    // And that a Seedelf takes messages once turned on there (the 55h gate's W8: none does by itself).
     expect(JSON.parse(readFileSync(new URL("../src/i18n/translations/en.json", import.meta.url), "utf8"))["messages.seedelfsNone"]).toBe(
-      "Until a Seedelf takes messages, no one can write to you first.",
+      "A Seedelf takes messages once you turn it on below: until then, no one can write to you first.",
     );
     // With one on, it isn't said: the row opened by a press, or still open from when none was.
     const some = await mount(overviewOf([], { seedelfs: [seedelf("one", true), seedelf("two", false)] }));
@@ -1016,6 +1047,8 @@ describe("what can't be read (S4, screens#7, cross-feature#8)", () => {
     click(one(container, "messages-clear"));
     expect(container.textContent).toContain("Start Messages again on Preprod?");
     expect(container.textContent).toContain("Every conversation and request on Preprod is deleted from this browser, and doesn't come back.");
+    // And what it takes down with them (the 55h gate's W7).
+    expect(container.textContent).toContain("The Seedelfs you turned on are turned off, and taken off the list.");
     expect(asked("messaging-clear")).toHaveLength(0);
     click(one(container, "messages-clear-confirm"));
     const fresh = overviewOf([]);
@@ -1172,13 +1205,48 @@ describe("Settings and the wallet's removal (S5, S6)", () => {
     expect(plain(renderToStaticMarkup(createElement(RemoveWallet, { onBack: () => undefined, onRemoved: () => undefined })))).toContain(
       "Conversations in Messages are deleted too, and your recovery phrase doesn't bring them back.",
     );
-    // Its Seedelfs stay on Messages' public list (protocol.md §21.7: Remove wallet doesn't withdraw).
-    expect(plain(renderToStaticMarkup(createElement(RemoveWallet, { onBack: () => undefined, onRemoved: () => undefined })))).toContain(
-      "Your Seedelfs taking messages stay listed after this: turn Messages off first.",
-    );
+    // Its Seedelfs stay on Messages' public list (protocol.md §21.7: Remove wallet doesn't withdraw): said to a wallet
+    // with Messages on, with how to take them off first (the 55h gate's W2), and to no other.
+    const listed =
+      "Your Seedelfs taking messages stay listed after this: turn Messages off first, and wait until its page no longer says it's taking them off the list.";
+    const removing = (messaging: { preprod: boolean; mainnet: boolean }) =>
+      plain(
+        renderToStaticMarkup(
+          createElement(
+            PreferencesContext.Provider,
+            { value: { prefs: { ...DEFAULT_PREFERENCES, messaging }, loaded: true, set: async () => undefined } },
+            createElement(RemoveWallet, { onBack: () => undefined, onRemoved: () => undefined }),
+          ),
+        ),
+      );
+    expect(removing({ preprod: true, mainnet: false })).toContain(listed);
+    expect(removing({ preprod: false, mainnet: false })).not.toContain("stay listed");
     expect(plain(renderToStaticMarkup(createElement(Reset, { onCancel: () => undefined, onReset: () => undefined })))).toContain(
       "Conversations in Messages are deleted too, and your phrase doesn't bring them back.",
     );
+  });
+
+  it("says it too where Messages are off but a withdrawal is still on its way, beside the review's line for it (the 55h gate's W2)", async () => {
+    const container = fakeDocument.body.appendChild(fakeDocument.createElement("div"));
+    const root = createRoot(container);
+    act(() => root.render(createElement(RemoveWallet, { onBack: () => undefined, onRemoved: () => undefined })));
+    expect(container.textContent).not.toContain("stay listed");
+    await answer("reset-check", [{ network: "preprod", sessions: [], chainSending: false, withdrawalsWaiting: 1 }]);
+    expect(container.textContent).toContain("Your Seedelfs taking messages stay listed after this: turn Messages off first");
+    expect(one(container, "remove-at-stake").textContent).toContain("Preprod: a Seedelf of yours is still being taken off Messages' list.");
+    act(() => root.unmount());
+  });
+
+  it("says it too where the wallet is still making sure its Seedelfs are off the list, never as a count (the merged review's G4)", async () => {
+    const container = fakeDocument.body.appendChild(fakeDocument.createElement("div"));
+    const root = createRoot(container);
+    act(() => root.render(createElement(RemoveWallet, { onBack: () => undefined, onRemoved: () => undefined })));
+    await answer("reset-check", [{ network: "preprod", sessions: [], chainSending: false, withdrawalsChecking: true }]);
+    expect(container.textContent).toContain("Your Seedelfs taking messages stay listed after this: turn Messages off first");
+    expect(one(container, "remove-at-stake").textContent).toContain(
+      "Preprod: still making sure your Seedelfs are off Messages' list. Removing the wallet now may leave some listed.",
+    );
+    act(() => root.unmount());
   });
 });
 

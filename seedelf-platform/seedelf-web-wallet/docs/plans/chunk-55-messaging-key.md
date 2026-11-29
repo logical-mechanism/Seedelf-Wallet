@@ -1,6 +1,6 @@
 # Chunk 55 · The messaging key
 
-**Status: ✅ 55a merged** (#419): protocol.md §21 specifies the key, the hashed base and the certificate, and joint-security.md argues the two keys, reviewed and attacked (2026-11-26). **✅ 55b to 55e merged** (#420, 2026-11-28): the crate, the relay, the bindings and the worker, through four rounds of review. **✅ 55f merged** (#421, 2026-11-28): the screens. **✅ 55g merged** (#422, 2026-11-28): the models on two keys, with the whole run done (2026-11-29). **Next: 55h**, the gate. The plan was written 2026-11-26 on `web-wallet/messaging-key` from `main` (828cf7db) and merged as #418. **1.10.0 waits on it:** chunk 54's gate (54g) resumes for the release once this chunk's own gate (55h) is done. Each step gets its own branch, `web-wallet/messaging-key-<step>`, and its own PR from `main`, as chunk 54's steps do.
+**Status: ✅ 55a merged** (#419): protocol.md §21 specifies the key, the hashed base and the certificate, and joint-security.md argues the two keys, reviewed and attacked (2026-11-26). **✅ 55b to 55e merged** (#420, 2026-11-28): the crate, the relay, the bindings and the worker, through four rounds of review. **✅ 55f merged** (#421, 2026-11-28): the screens. **✅ 55g merged** (#422, 2026-11-28): the models on two keys, with the whole run done (2026-11-29). **✅ 55h, the gate** (2026-11-29, `web-wallet/messaging-key-gate`): five independent reviews, two fix rounds and a review of the merged fixes, the certificate's four checks, every suite, e2e on both builds, and the live two-wallet run with the relay's off-switch drill; it closes chunk 54's 54g for the preprod-only 1.10.0. **Next: 1.10.0's release steps,** then [chunk 56](chunk-56-messaging-mainnet.md). The plan was written 2026-11-26 on `web-wallet/messaging-key` from `main` (828cf7db) and merged as #418. **1.10.0 waits on it:** chunk 54's gate (54g) resumes for the release once this chunk's own gate (55h) is done. Each step gets its own branch, `web-wallet/messaging-key-<step>`, and its own PR from `main`, as chunk 54's steps do.
 
 **The idea** came from a suggestion the owner pasted from ChatGPT (2026-11-26): "Maintain a single Seedelf identity while deriving independent spending and messaging secrets from the same recovery phrase using domain-separated HKDF. The spending secret authorizes the messaging public register through a domain-separated Schnorr proof that binds the messaging register to the Seedelf identity, network, and protocol version." It's chunk 54's call 21, the messaging-only key, with the binding made by a signature instead of a second Seedelf, so the handle stays one name.
 
@@ -288,11 +288,54 @@ The design, for the session that builds it (2026-11-26; protocol.md §21.7 and �
 
 **The whole run** (2026-11-29, main at deae035d, the defaults, 3 hours and 2 minutes): every lemma and pair read as it must, nothing warning, but for the eight that had no result on 2026-11-24, again with none. The model's README names them.
 
-### 55h ⬜ The gate
+### 55h ✅ The gate (2026-11-29, `web-wallet/messaging-key-gate`)
 
 - **This chunk's review** across the crate, the relay, the worker and the screens, then a review of the merged fixes, cross-area.
 - **The live run** between two preprod wallets, and the relay's off-switch drill.
-- **Then chunk 54's 54g resumes** for 1.10.0's release steps.
+- **Then chunk 54's 54g resumes** for 1.10.0's release steps. The owner, 2026-11-29: closing 55 closes 54's gate for the preprod-only release too; 1.10.0 ships once 55 is done, and [chunk 56](chunk-56-messaging-mainnet.md) takes Messages to mainnet.
+
+**The review (2026-11-29):** five independent Opus reviewers, each with the code and the spec and none of the earlier rounds' findings, by lens: the keys, the worker and the screens, the relay, the privacy claims, and the seams between layers with the regressions outside Messages. Their briefs and reports are in the reviews folder, `1.10.0/gate55h/`, for later passes.
+- **No path to x or x_m,** no static Diffie–Hellman oracle on either, no nonce under two challenges, and no transcript one verifier takes that another does. The byte and HTTP contracts between the spec, the crate, the bindings, the worker, both test relays and the relay agree word for word.
+- **Highs:**
+  - one party could keep a pool's list full of removals (each list-then-withdraw cycle left 32 bytes for a week, against the cap, and a move restarted the 128): about 90 addresses on preprod, free;
+  - the list keeps arrival order, so on a quiet list one wallet's certificates sat side by side whatever their spacing, where the docs said spacing hid them.
+- **Mediums:**
+  - an earlier certificate the list dropped another way could be posted again by anyone after its owner turned off;
+  - in a worker that lived through a lock, the wallet never posted its own dropped certificate again, and Show my Seedelf went out unlisted;
+  - Messages off withdrew only this browser's Seedelfs, so a restored or second browser left the old listings up while it dropped their messages unread;
+  - Remove wallet straight after Messages off left every withdrawal still waiting listed for good (found by two lenses apart);
+  - the docs understated what a thief of x_m gets.
+- **Lows:** a 409 `withdrawn` remade with no bound; a clock set back held the queue; preprod's re-check could be starved by posts; one-key sentences left in the docs; joint-security.md's pointers into the worker stale; `SameKey` compared the keys with a short-circuit `==`; a few screen and words points.
+
+**The owner's calls (2026-11-29):**
+- **Listing is by the user's press only,** one Seedelf at a time: "seems like it should just be a button, create cert then the user chooses when to do it so there is no sending of all the certs at once." Nothing is listed at Messages' turn-on or at a mint, no Seedelf takes first messages by default (chunk 54's made-here default goes), and a Seedelf's switch posts its certificate, or its withdrawal, at once.
+- **Messages off withdraws every listing of yours,** whichever browser posted it.
+- **The fill bound left to the lead** ("I am just going to let you decide what is best"): 16 entries per Seedelf name, whatever its register.
+- **The release:** "the preprod only 1.10.0 release is OK and we just try our best to fix everything we can in the patch releases that follow it so we can get to mainnet the safest way possible." Expiring, self-renewing certificates (the owner's idea, like a stake pool's KES keys) are chunk 56's call 3.
+
+**The fixes,** each with a test that fails on the code as committed, by one fixer an area (Opus), then a fresh reviewer on the merged fixes, then a second round for what it found:
+- **The relay:** a name's certificates, removals still listed and withdrawn registers bounded at 16 (`MOST_FOR_A_NAME`), so a fill needs about 3,800 real Seedelfs on preprod and 40,000 on mainnet, however long it runs; a certificate the chain check drops has its digest retired like a withdrawn one; preprod's Koios day keeps 1,000 asks for the re-check; the list's file at version 2, version 1 still read and never set aside. 364 tests.
+- **The worker:** listing at the press (W8); Messages off withdraws every own certificate on the copy, and with no kept view of the contract yet the pass isn't done until one lands (W3, G1); `confirmed` forgotten on a removal, a whole read without it, and a new unlock (W1); waiting withdrawals at stake in Remove wallet, and said on the Messages page (W2, G4); remakes after a `withdrawn` bounded (W4); a clock set back holds nothing (W5, G2); a too-often Seedelf tried again after 8 days (W9, G3); the test relays count as the relay does. 4,815 tests.
+- **The crate:** `SameKey` in constant time; the maker checks each certificate before it returns it.
+- **The docs:** every sentence the fixes changed, the thief's full reach, the certificate named as where Messages still meets x, the list's order said plainly, and a dated policy entry.
+
+**The certificate can't cost funds** (the owner asked what more would show it, 2026-11-29, and took all four):
+- the maker refuses a certificate that doesn't check (`a_faulty_certificate_never_leaves_the_maker`);
+- on the deployed contract itself, a certificate's transcript, as it is and mauled to the chain's challenge under four signers, fails all 80 spends, while x's own proof passes in the same transaction (wasm's `certificate_never_spends.rs`, tied to seedelf-verification's `Seedelf.Every.wallet_accepts_iff`);
+- broken random sources (stuck, cycling, hostile) over 2,688 certificates put no nonce under two statements or beside x's other proofs, and the nonces show no bias (`certificate_nonces.rs`);
+- a dudect timing run on the module that ships (sha256 `e590420e…`): no dependence on x (with the public register random in both classes, 300,000 samples) or on x_m, down to shifts of about 0.4 µs in a 4.5 ms call; an earlier near-miss came from the public register, which is on the chain.
+
+**The suites:** Vitest 4,815 (4,801 with mainnet off), the Rust workspace 1,422, the relay 364, the bindings' JavaScript 94, fmt and clippy clean in both workspaces; e2e 112 on the dev build and on the store build, and the Messages spec on two cores on each.
+
+**The live run (2026-11-29, 21:21 to 22:28 UTC)** between two preprod wallets on the gate's dev build (module `e590420e…`), against the relay as deployed, from fresh profiles restored from their phrases:
+- **Messages on listed nothing:** no certificate posted by either in the 70 s after, every Seedelf off (15 and 2), and the line that a Seedelf takes messages once turned on.
+- **A press posted at once:** each wallet's own Seedelf turned on, its certificate posted 0.2 s after the press, 200.
+- **First contact, the reply and the reveal:** A's first message read the list, solved its stamp in about 30 s and went; B's request named its Seedelf; B's reply reached A in 10 s; Show my Seedelf offered only A's Seedelf taking messages, and B's check read the contract and the list and showed it verified.
+- **A turn-off went at once,** B's withdrawal 0.5 s after the press, and A's first message to that Seedelf was then refused before any work ("That Seedelf doesn't take messages."), the only request a contract read. Turned on again, a new certificate went at once, and A wrote first to it again.
+- **The off-switch drill,** through the deploy workflow on the owner's approval: preprod's pool stopped (its page 410, mainnet's 200, `/health` `"partly"`); both wallets showed Messages paused with the hour they'd ask again, asked the relay nothing for four minutes, and kept A's message waiting; started again (`"on"`), each wallet's unlock read again, and A's waiting message went and reached B.
+- **Messages off withdrew each wallet's listing,** A's 9 s after the switch, B's a spacing after its last post (9 minutes), and A's first message to B's Seedelf was refused after. A's page said "Still making sure your Seedelfs are off the list." until Home's reading of the contract landed, since a lock clears the kept view, then cleared within a minute (G1 as built; its slowness on a page left on Messages is chunk 56's).
+
+**Also written:** an independent opinion of the feature (in the reviews folder), and [chunk 56](chunk-56-messaging-mainnet.md)'s plan, which gathers everything left before mainnet.
 
 ## Not in this chunk
 

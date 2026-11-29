@@ -14,21 +14,37 @@
 //! **Removals stay a whole week** (`compact`): one goes once 7 whole days
 //! have passed since the day it was made, so between 7 and 8 days after it
 //! came. A reader who read the list in that time has read each one; one
-//! away longer reads the list again (a gap). So removals never pile up
-//! against the cap. Each removal keeps the day it was made, Unix days, for
-//! this and nothing else.
+//! away longer reads the list again (a gap). Each removal keeps the day it
+//! was made, Unix days, for this and nothing else, and the name of the
+//! Seedelf its certificate named, for the bound below.
+//!
+//! **At most [`MOST_FOR_A_NAME`] entries name one Seedelf name** (55h's
+//! relay F1), whatever their registers: its certificates listed, its
+//! removals still in the list, a withdrawal's and the chain check's alike,
+//! and each register it has withdrawn digests at, once. At that many, a new
+//! certificate for the name is refused (`Unlisted::TooOften`) until its
+//! oldest removal goes or a record is forgotten. Removals count against the
+//! cap as every reader downloads them, and so do records; a move (one spend
+//! can move many Seedelf tokens) starts a register's count fresh but not
+//! its name's, and leaves a record behind that counts, so a loop of listing
+//! and withdrawing fills the list only with thousands of real Seedelfs.
 //!
 //! **A withdrawal lasts** (§21.7, check 3′): each withdrawn digest is kept,
 //! as its first [`WITHDRAWN_LEN`] bytes, with the Seedelf and register its
 //! certificate named, so those bytes are never listed again while that
-//! register stands. At most
-//! [`MOST_WITHDRAWN`] for one Seedelf at one register: a certificate is
-//! listed for it there only while its withdrawn and its listed together are
-//! fewer (`Unlisted::TooOften`), until it moves, so a loop of posting and
-//! withdrawing can't fill the list. They go once the relay's view of the
+//! register stands. So is the digest of each certificate the chain check
+//! drops (55h's relay F2): every reader had its bytes, and the Seedelf may
+//! be at its register still (a view that passed) or again, its wallet's
+//! fresh certificate withdrawn since. At most [`MOST_WITHDRAWN`] for one
+//! Seedelf at one register: a certificate is listed for it there only while
+//! its withdrawn and its listed together are fewer (`Unlisted::TooOften`),
+//! until it moves. They go once the relay's view of the
 //! chain has found the Seedelf elsewhere [`ABSENT_TO_FORGET`] times in a
 //! row, each on a view that's changed since the last (a new tip, a new
 //! answer), so one passing view forgets nothing however often it's read.
+//! Bytes a list never saved (a listing a crash lost before the minute's
+//! save) or forgot (a file that won't read, `List::lost`) leave no digest:
+//! those can be listed again.
 //!
 //! **Cursors** are the pool's (pool.rs): each entry gets the next number,
 //! starting from the Unix time in microseconds when the list was loaded, so
@@ -55,6 +71,7 @@
 //! an envelope's.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use axum::body::Bytes;
 use sha2::{Digest, Sha256};
@@ -132,8 +149,22 @@ pub const REMOVALS_KEPT_DAYS: u32 = 7;
 /// [choice]: a certificate is listed for it there only while its withdrawn
 /// and its listed together are fewer, so two listed at 127 withdrawn never
 /// make 129; past them, none is listed for it there until it moves. A
-/// wallet withdraws at a switch off, so 128 are 128 turns off.
+/// wallet withdraws at a switch off, so 128 are 128 turns off; with at most
+/// [`MOST_FOR_A_NAME`] for its name at once, its record among them, they
+/// take 9 weeks.
 pub const MOST_WITHDRAWN: usize = 128;
+
+/// At most this many entries name one Seedelf name, whatever their
+/// registers [choice] (55h's relay F1): its certificates listed, its
+/// removals still in the list, and the registers it has a withdrawn record
+/// at, each once whatever its digests. A certificate is listed for the name
+/// only while they're fewer, so at 15 one more is listed and a second
+/// isn't; each it lists can go for a removal, which stays its week, and a
+/// record at its register if it has none there, so a name's records never
+/// pass this many, however it moves. A wallet withdraws at a switch off, so
+/// a Seedelf that stays where it is takes 15 turns off in a week, its
+/// register's record the 16th.
+pub const MOST_FOR_A_NAME: usize = 16;
 
 /// A Seedelf found elsewhere this many checks in a row, each on a view of
 /// the chain that's changed since the last, has its withdrawn digests
@@ -141,12 +172,16 @@ pub const MOST_WITHDRAWN: usize = 128;
 /// behind) forgets nothing, however often it's read.
 pub const ABSENT_TO_FORGET: u8 = 3;
 
-/// The snapshot's format version. Still 1 though round 3 changed the
-/// format (withdrawn digests of 8 bytes, Koios's day after the re-check's
-/// place): the list isn't deployed yet (chunk 55's branch), so no file of
-/// the earlier format exists to read, and there's nothing to migrate. Once
-/// a list file is on the VPS, a change of format is a new version.
-const SNAPSHOT_VERSION: u8 = 1;
+/// The snapshot's format version: 2 since 55h's fixes, a removal's entry
+/// naming its Seedelf ([`MOST_FOR_A_NAME`]'s count, across a restore) and
+/// Koios's day the re-check's own asks (`KoiosDay::rechecked`).
+const SNAPSHOT_VERSION: u8 = 2;
+
+/// The version before, which a relay ran on (1.10.0's preprod): still read,
+/// never set aside, since setting one aside forgets its withdrawals. Its
+/// removals name no Seedelf, so they count for no name, and go within the
+/// week; its re-check's asks are taken as none.
+const SNAPSHOT_V1: u8 = 1;
 
 /// More numbers than a list gives out between two saves, many times over:
 /// mainnet's cap holds about 2^21 entries at most, and a save comes every
@@ -191,9 +226,26 @@ impl Item {
 struct Entry {
     number: u64,
     item: Item,
-    /// A removal's day, Unix days: when it goes (`compact`). 0 for a
-    /// certificate, which keeps none.
+    /// A removal's day and name; none for a certificate, which keeps
+    /// neither, so its entry is no longer for them.
+    removed: Option<Box<Removed>>,
+}
+
+/// What a removal keeps beside its digest.
+struct Removed {
+    /// Its day, Unix days: when it goes (`compact`).
     day: u32,
+    /// Its Seedelf's name, shared with `List::named`'s key, for its count
+    /// to drop when it goes. None for a removal a version 1 file held,
+    /// which counts for none.
+    name: Option<Arc<[u8]>>,
+}
+
+impl Entry {
+    /// A removal's day, or 0 for a certificate.
+    fn day(&self) -> u32 {
+        self.removed.as_ref().map_or(0, |removed| removed.day)
+    }
 }
 
 /// What the list knows a certificate by (see the module).
@@ -288,11 +340,13 @@ pub struct Recheck {
 }
 
 /// The relay's day of asks to Koios as the list saves it (`view::Koios`'s
-/// budget): its Unix day and how many asks went that day. No address.
+/// budget): its Unix day, how many asks went that day, and how many of them
+/// were the re-check's. No address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct KoiosDay {
     pub day: i64,
     pub asked: u32,
+    pub rechecked: u32,
 }
 
 /// A round's place: it walks the Seedelfs the list knows by key, smallest
@@ -323,9 +377,11 @@ pub enum Unlisted {
     Two,
     /// The list holds its most.
     Full,
-    /// A withdrawal took these bytes down (§21.7's check 3′).
+    /// A withdrawal took these bytes down, or the chain check did (§21.7's
+    /// check 3′).
     Withdrawn,
-    /// Its Seedelf, at its register, has [`MOST_WITHDRAWN`] withdrawn.
+    /// Its Seedelf, at its register, has [`MOST_WITHDRAWN`] withdrawn, or
+    /// its name [`MOST_FOR_A_NAME`] entries and records (check 3″).
     TooOften,
 }
 
@@ -345,9 +401,15 @@ pub struct List {
     /// Each certificate held, by its listing digest: its number, so a
     /// removal finds it.
     by_digest: HashMap<[u8; DIGEST_LEN], u64>,
-    /// Each Seedelf at a register whose certificates were withdrawn, by its
-    /// key, with its withdrawn digests: check 3′'s.
+    /// Each Seedelf at a register whose certificates were withdrawn, or
+    /// dropped by the chain check, by its key, with their digests: check
+    /// 3′'s.
     withdrawn: HashMap<[u8; 32], Withdrawn>,
+    /// How many entries name each Seedelf name, certificates and removals,
+    /// and its withdrawn records (`MOST_FOR_A_NAME`): one shared copy of the
+    /// name, which its removals hold too. In memory alone; a restore counts
+    /// them again.
+    named: HashMap<Arc<[u8]>, usize>,
     /// How many withdrawn digests they hold.
     withdrawals: usize,
     /// The withdrawals taken that no save holds yet, each with the
@@ -383,6 +445,7 @@ impl List {
             seedelfs: HashMap::new(),
             by_digest: HashMap::new(),
             withdrawn: HashMap::new(),
+            named: HashMap::new(),
             withdrawals: 0,
             unsaved: HashMap::new(),
             bytes: 0,
@@ -408,7 +471,7 @@ impl List {
     /// is a gap, and stays one after a restart, clean or not.
     pub fn lost(saved: Option<&[u8]>, now_micros: u64) -> Self {
         let next = saved
-            .filter(|bytes| bytes.first() == Some(&SNAPSHOT_VERSION))
+            .filter(|bytes| matches!(bytes.first(), Some(&(SNAPSHOT_V1 | SNAPSHOT_VERSION))))
             .and_then(|bytes| bytes.get(1..9))
             .map(|next| u64::from_be_bytes(next.try_into().expect("8 bytes")))
             .filter(|next| *next < 1 << 62);
@@ -452,6 +515,32 @@ impl List {
         withdrawn + listed >= MOST_WITHDRAWN
     }
 
+    /// Whether the Seedelf name `name` has [`MOST_FOR_A_NAME`] entries in
+    /// the list, certificates and removals, and withdrawn records, whatever
+    /// their registers: no more is listed for it until its oldest removal
+    /// goes or a record is forgotten (55h's relay F1).
+    pub fn name_too_often(&self, name: &[u8]) -> bool {
+        self.named(name) >= MOST_FOR_A_NAME
+    }
+
+    /// How many entries and withdrawn records name the Seedelf name
+    /// `name`.
+    pub fn named(&self, name: &[u8]) -> usize {
+        self.named.get(name).copied().unwrap_or(0)
+    }
+
+    /// One more entry names `name`: its shared copy, for a removal to hold.
+    fn name_one_more(&mut self, name: &[u8]) -> Arc<[u8]> {
+        if let Some(count) = self.named.get_mut(name) {
+            *count += 1;
+            let (held, _) = self.named.get_key_value(name).expect("just found");
+            return held.clone();
+        }
+        let held: Arc<[u8]> = Arc::from(name);
+        self.named.insert(held.clone(), 1);
+        held
+    }
+
     /// The withdrawn digests it keeps.
     pub fn withdrawals(&self) -> usize {
         self.withdrawals
@@ -472,7 +561,8 @@ impl List {
     }
 
     /// Its entries' bytes, certificates' and removals', framing aside, and
-    /// 32 for each withdrawn digest: what the cap counts.
+    /// each withdrawn Seedelf's record and [`WITHDRAWN_LEN`] a digest: what
+    /// the cap counts.
     pub fn bytes(&self) -> usize {
         self.bytes
     }
@@ -500,7 +590,8 @@ impl List {
 
     /// Lists a certificate whose checks have passed, unless one for the
     /// same key is held, its bytes were withdrawn, its Seedelf was withdrawn
-    /// too often at its register, or it has no room. Never pushes one out.
+    /// too often at its register or its name has its most entries, or it
+    /// has no room. Never pushes one out.
     ///
     /// What's kept is a copy with an allocation of its own, as the pool's
     /// is (`Held::insert`), never a view of the request's buffer.
@@ -517,28 +608,30 @@ impl List {
         if self.withdrawn(&key.seedelf, &digest) {
             return Err(Unlisted::Withdrawn);
         }
-        if self.too_often(&key.seedelf) {
+        let name = listed_shape(bytes).name();
+        if self.too_often(&key.seedelf) || self.name_too_often(name) {
             return Err(Unlisted::TooOften);
         }
         self.room(&key, bytes.len(), cap)?;
         let number = self.next;
         self.next += 1;
-        self.index(number, digest, key, bytes.len());
+        self.index(number, digest, key, name, bytes.len());
         self.entries.push_back(Entry {
             number,
             item: Item::Certificate(Bytes::copy_from_slice(bytes)),
-            day: 0,
+            removed: None,
         });
         self.changed = true;
         Ok(Listed::New)
     }
 
-    fn index(&mut self, number: u64, digest: [u8; DIGEST_LEN], key: Key, size: usize) {
+    fn index(&mut self, number: u64, digest: [u8; DIGEST_LEN], key: Key, name: &[u8], size: usize) {
         self.seedelfs
             .entry(key.seedelf)
             .or_default()
             .add(key.listing, number);
         self.by_digest.insert(digest, number);
+        self.name_one_more(name);
         self.bytes += size;
     }
 
@@ -588,10 +681,25 @@ impl List {
             return false;
         };
         let number = self.by_digest[digest];
-        let shape = listed_shape(&bytes);
-        let seedelf = Key::of(&shape).seedelf;
+        self.retire(&listed_shape(&bytes), digest);
+        self.take_out(vec![(number, *digest)], today);
+        self.unsaved.insert(*digest, bytes);
+        true
+    }
+
+    /// Keeps `digest`, a certificate of `shape`'s Seedelf that's leaving the
+    /// list, withdrawn or dropped by the chain check, among that Seedelf's
+    /// at its register: [`WITHDRAWN_LEN`] bytes in the cap's count, and its
+    /// record's once, so those bytes are never listed again while that
+    /// register stands (check 3′). The certificate was listed, so its
+    /// Seedelf's withdrawn and listed together never pass [`MOST_WITHDRAWN`].
+    /// A new record counts once for its name, as an entry does, until it's
+    /// forgotten or put back (`MOST_FOR_A_NAME`).
+    fn retire(&mut self, shape: &Shape<'_>, digest: &[u8; DIGEST_LEN]) {
+        let seedelf = Key::of(shape).seedelf;
         if !self.withdrawn.contains_key(&seedelf) {
             self.bytes += record_len(shape.name());
+            self.name_one_more(shape.name());
             self.withdrawn.insert(
                 seedelf,
                 Withdrawn {
@@ -609,9 +717,6 @@ impl List {
             self.withdrawals += 1;
             self.bytes += WITHDRAWN_LEN;
         }
-        self.take_out(vec![(number, *digest)], today);
-        self.unsaved.insert(*digest, bytes);
-        true
     }
 
     /// The withdrawals taken that no save holds yet.
@@ -650,7 +755,8 @@ impl List {
     /// end. Whether it's back: not if its listing is held again (a fresh
     /// posting), or its Seedelf has two again, which only its owner's x can
     /// have done meanwhile; the withdrawal then stands, saved with the next
-    /// save.
+    /// save. Back, it counts for its name beside its removal, whatever the
+    /// name's count: one more for each save of the relay's own that failed.
     fn unwithdraw(&mut self, pool: &str, certificate: &Bytes) -> bool {
         let shape = listed_shape(certificate);
         let key = Key::of(&shape);
@@ -667,16 +773,17 @@ impl List {
             self.bytes -= WITHDRAWN_LEN;
             if withdrawn.digests.is_empty() {
                 self.bytes -= record_len(&withdrawn.name);
+                name_one_less(&mut self.named, &withdrawn.name);
                 self.withdrawn.remove(&key.seedelf);
             }
         }
         let number = self.next;
         self.next += 1;
-        self.index(number, digest, key, certificate.len());
+        self.index(number, digest, key, shape.name(), certificate.len());
         self.entries.push_back(Entry {
             number,
             item: Item::Certificate(certificate.clone()),
-            day: 0,
+            removed: None,
         });
         self.changed = true;
         true
@@ -738,10 +845,12 @@ impl List {
     /// What the relay's view of the chain, `view`, found of the Seedelf
     /// `key`: `present` if it's at the register still. Not, its listed
     /// certificates go for removal entries (each named under `pool`, on
-    /// `today`), and its withdrawn digests once it's been found elsewhere
-    /// [`ABSENT_TO_FORGET`] times in a row, each counted only on a view
-    /// other than the last one counted; present, that count starts again.
-    /// How many certificates went.
+    /// `today`), their digests kept with its withdrawn ones (55h's relay
+    /// F2), and those go once it's been found elsewhere
+    /// [`ABSENT_TO_FORGET`] times in a row, this view the first for digests
+    /// it just kept, each counted only on a view other than the last one
+    /// counted; present, that count starts again. How many certificates
+    /// went.
     pub fn judge(
         &mut self,
         pool: &str,
@@ -774,6 +883,28 @@ impl List {
             }
             return Vec::new();
         }
+        let numbers: Vec<u64> = self
+            .seedelfs
+            .get(key)
+            .map(|held| held.numbers().collect())
+            .unwrap_or_default();
+        let held: Vec<(u64, Bytes)> = numbers
+            .into_iter()
+            .filter_map(|number| match &self.entry(number)?.item {
+                Item::Certificate(bytes) => Some((number, bytes.clone())),
+                Item::Removal(_) => None,
+            })
+            .collect();
+        // Every reader had these bytes, and a view that passes, or the
+        // Seedelf back at its register, would list them again after its
+        // owner withdrew the fresh certificate its wallet makes in their
+        // place: kept as a withdrawal's are.
+        let mut gone = Vec::with_capacity(held.len());
+        for (number, bytes) in &held {
+            let digest = certificate::listing_digest(pool, bytes);
+            self.retire(&listed_shape(bytes), &digest);
+            gone.push((*number, digest));
+        }
         if let Some(withdrawn) = self.withdrawn.get_mut(key)
             && withdrawn.counted != view
         {
@@ -783,23 +914,11 @@ impl List {
                 let withdrawn = self.withdrawn.remove(key).expect("just found");
                 self.withdrawals -= withdrawn.digests.len();
                 self.bytes -= record_len(&withdrawn.name) + withdrawn.digests.len() * WITHDRAWN_LEN;
+                name_one_less(&mut self.named, &withdrawn.name);
                 self.changed = true;
             }
         }
-        let numbers: Vec<u64> = self
-            .seedelfs
-            .get(key)
-            .map(|held| held.numbers().collect())
-            .unwrap_or_default();
-        numbers
-            .into_iter()
-            .filter_map(|number| match &self.entry(number)?.item {
-                Item::Certificate(bytes) => {
-                    Some((number, certificate::listing_digest(pool, bytes)))
-                }
-                Item::Removal(_) => None,
-            })
-            .collect()
+        gone
     }
 
     /// Every Seedelf the list knows judged at once on the view `view`,
@@ -829,14 +948,22 @@ impl List {
     }
 
     /// Drops every removal made more than [`REMOVALS_KEPT_DAYS`] Unix days
-    /// before `today`, so each has stayed at least that many whole days,
-    /// and numbers what's left again (`renumber`): a cursor from before is
-    /// a gap, and its reader reads the list again, once. How many went.
+    /// before `today`, so each has stayed at least that many whole days, and
+    /// its name's count with it, and numbers what's left again
+    /// (`renumber`): a cursor from before is a gap, and its reader reads the
+    /// list again, once. How many went.
     pub fn compact(&mut self, today: u32) -> usize {
         let before = self.entries.len();
+        let named = &mut self.named;
         self.entries.retain(|entry| {
-            !(matches!(entry.item, Item::Removal(_))
-                && today.saturating_sub(entry.day) > REMOVALS_KEPT_DAYS)
+            let Some(removed) = &entry.removed else {
+                return true;
+            };
+            let goes = today.saturating_sub(removed.day) > REMOVALS_KEPT_DAYS;
+            if goes && let Some(name) = &removed.name {
+                name_one_less(named, name);
+            }
+            !goes
         });
         let gone = before - self.entries.len();
         if gone > 0 {
@@ -876,7 +1003,8 @@ impl List {
 
     /// Takes these certificates' entries out, by number, their indexes and
     /// bytes with them, and puts a removal entry for each at the end, in
-    /// order, made on `today`. A removal is a removal's bytes in the cap's
+    /// order, made on `today`, naming its Seedelf as the certificate did, so
+    /// its name's count stays. A removal is a removal's bytes in the cap's
     /// count, as every reader downloads it, until it goes (`compact`).
     fn take_out(&mut self, gone: Vec<(u64, [u8; DIGEST_LEN])>, today: u32) {
         #[cfg(test)]
@@ -884,6 +1012,7 @@ impl List {
             self.passes += 1;
         }
         let numbers: HashSet<u64> = gone.iter().map(|(n, _)| *n).collect();
+        let mut names: HashMap<u64, Arc<[u8]>> = HashMap::with_capacity(gone.len());
         let mut kept = VecDeque::with_capacity(self.entries.len());
         for entry in self.entries.drain(..) {
             if !numbers.contains(&entry.number) {
@@ -894,23 +1023,30 @@ impl List {
                 continue;
             };
             self.bytes -= bytes.len();
-            let key = Key::of(&listed_shape(bytes));
+            let shape = listed_shape(bytes);
+            let key = Key::of(&shape);
             if let Some(held) = self.seedelfs.get_mut(&key.seedelf)
                 && !held.remove(&key.listing)
             {
                 self.seedelfs.remove(&key.seedelf);
             }
+            if let Some((name, _)) = self.named.get_key_value(shape.name()) {
+                names.insert(entry.number, name.clone());
+            }
         }
         self.entries = kept;
-        for (_, digest) in gone {
+        for (number, digest) in gone {
             self.by_digest.remove(&digest);
-            let number = self.next;
+            let at = self.next;
             self.next += 1;
             self.bytes += DIGEST_LEN;
             self.entries.push_back(Entry {
-                number,
+                number: at,
                 item: Item::Removal(digest),
-                day: today,
+                removed: Some(Box::new(Removed {
+                    day: today,
+                    name: names.remove(&number),
+                })),
             });
         }
         self.changed = true;
@@ -967,18 +1103,21 @@ impl List {
         }
     }
 
-    /// The snapshot: `version (1) | next (8) | forgotten (8) | count (4) |
-    /// count × (number (8) | kind (1) | length (2) | entry) | withdrawn (4)
-    /// | withdrawn × (len(N) (1) | N | register (96) | digests (1) |
-    /// digests × digest (8)) | began (8) | at (1) | key (32, when at is 2)
-    /// | Koios's day (8) | its asks (4)`, big-endian, a removal's entry its
-    /// digest and its day (4), a withdrawn digest its first 8 bytes
+    /// The snapshot, version 2: `version (1) | next (8) | forgotten (8) |
+    /// count (4) | count × (number (8) | kind (1) | length (2) | entry) |
+    /// withdrawn (4) | withdrawn × (len(N) (1) | N | register (96) | digests
+    /// (1) | digests × digest (8)) | began (8) | at (1) | key (32, when at is
+    /// 2) | Koios's day (8) | its asks (4) | the re-check's (4)`,
+    /// big-endian, a removal's entry its digest, its day (4) and its
+    /// Seedelf's name, `len(N) (1) | N`, a length of 0 for none (one a
+    /// version 1 file held), a withdrawn digest its first 8 bytes
     /// ([`WITHDRAWN_LEN`]), `began` to `key` the re-check's place (`Recheck`:
-    /// at 0 done, 1 begun, 2 after the key), and the last two the relay's
-    /// day of asks to Koios (`KoiosDay`). Its parts are copied out under the
-    /// lock (the certificates are shared, not copied); the bytes are made
-    /// after. It names the unsaved withdrawals it holds, for its save to
-    /// settle (`saved`, `not_saved`).
+    /// at 0 done, 1 begun, 2 after the key), and the last three the relay's
+    /// day of asks to Koios (`KoiosDay`). Version 1 was the same but for a
+    /// removal's name and the re-check's asks. Its parts are copied out under
+    /// the lock (the certificates and names are shared, not copied); the
+    /// bytes are made after. It names the unsaved withdrawals it holds, for
+    /// its save to settle (`saved`, `not_saved`).
     pub fn snapshot(&mut self) -> Snapshot {
         self.changed = false;
         let mut withdrawn: Vec<SavedWithdrawn> = self
@@ -993,7 +1132,10 @@ impl List {
             entries: self
                 .entries
                 .iter()
-                .map(|e| (e.number, e.item.clone(), e.day))
+                .map(|e| {
+                    let name = e.removed.as_ref().and_then(|r| r.name.clone());
+                    (e.number, e.item.clone(), e.day(), name)
+                })
                 .collect(),
             withdrawn,
             recheck: self.recheck,
@@ -1027,11 +1169,13 @@ impl List {
     /// Each certificate's shape is read again, to index it, but not its
     /// proof: the file is the relay's own, written from certificates it
     /// checked, and some 200,000 proofs would hold a start for minutes.
-    /// Nothing, if the snapshot isn't one this list could have written: a
-    /// certificate whose shape isn't this pool's, one held twice, a third
-    /// for one Seedelf, or a withdrawn digest twice for one Seedelf. Never
-    /// cut to the cap:
-    /// one lowered since refuses new certificates, and pushes out none.
+    /// Each name's entries are counted again, a removal's by the name it
+    /// holds (none from a version 1 file). Nothing, if the snapshot isn't
+    /// one this list could have written: a certificate whose shape isn't
+    /// this pool's, one held twice, a third for one Seedelf, or a withdrawn
+    /// digest twice for one Seedelf. Never cut to the cap, nor to a name's
+    /// most: a cap lowered since refuses new certificates, and pushes out
+    /// none.
     pub fn restore(
         snapshot: Snapshot,
         clean: bool,
@@ -1050,6 +1194,7 @@ impl List {
             seedelfs: HashMap::new(),
             by_digest: HashMap::new(),
             withdrawn: HashMap::with_capacity(snapshot.withdrawn.len()),
+            named: HashMap::new(),
             withdrawals: 0,
             unsaved: HashMap::new(),
             bytes: 0,
@@ -1072,6 +1217,7 @@ impl List {
             }
             list.withdrawals += digests.len();
             list.bytes += record_len(&name) + digests.len() * WITHDRAWN_LEN;
+            list.name_one_more(&name);
             list.withdrawn.insert(
                 seedelf,
                 Withdrawn {
@@ -1083,8 +1229,8 @@ impl List {
                 },
             );
         }
-        for (number, item, day) in snapshot.entries {
-            match &item {
+        for (number, item, day, name) in snapshot.entries {
+            let removed = match &item {
                 Item::Certificate(bytes) => {
                     let shape =
                         certificate::check_shape(bytes, network, &certificate::POLICY).ok()?;
@@ -1093,11 +1239,20 @@ impl List {
                         return None;
                     }
                     let digest = certificate::listing_digest(pool, bytes);
-                    list.index(number, digest, key, bytes.len());
+                    list.index(number, digest, key, shape.name(), bytes.len());
+                    None
                 }
-                Item::Removal(_) => list.bytes += DIGEST_LEN,
-            }
-            list.entries.push_back(Entry { number, item, day });
+                Item::Removal(_) => {
+                    list.bytes += DIGEST_LEN;
+                    let name = name.map(|name| list.name_one_more(&name));
+                    Some(Box::new(Removed { day, name }))
+                }
+            };
+            list.entries.push_back(Entry {
+                number,
+                item,
+                removed,
+            });
         }
         if !clean {
             list.renumber();
@@ -1111,6 +1266,16 @@ impl List {
 fn listed_shape(bytes: &[u8]) -> Shape<'_> {
     certificate::check_shape(bytes, bytes[1], &certificate::POLICY)
         .expect("a listed certificate's shape")
+}
+
+/// One entry fewer names `name`: none, and it's forgotten.
+fn name_one_less(named: &mut HashMap<Arc<[u8]>, usize>, name: &[u8]) {
+    if let Some(count) = named.get_mut(name) {
+        *count -= 1;
+        if *count == 0 {
+            named.remove(name);
+        }
+    }
 }
 
 /// A page's bytes, big-endian (§21.7):
@@ -1149,12 +1314,16 @@ pub fn encode(page: &Page, price: u8) -> Vec<u8> {
 /// its withdrawn digests.
 type SavedWithdrawn = (Vec<u8>, [u8; REGISTER_LEN], Vec<Short>);
 
+/// An entry as a snapshot holds it: its number, what it holds, and a
+/// removal's day and Seedelf name.
+type SavedEntry = (u64, Item, u32, Option<Arc<[u8]>>);
+
 /// What a snapshot holds.
 pub struct Snapshot {
     next: u64,
     forgotten: u64,
-    /// Each entry, and a removal's day.
-    entries: Vec<(u64, Item, u32)>,
+    /// Each entry, and a removal's day and name.
+    entries: Vec<SavedEntry>,
     /// Each withdrawn Seedelf's name, register and digests.
     withdrawn: Vec<SavedWithdrawn>,
     recheck: Recheck,
@@ -1163,7 +1332,8 @@ pub struct Snapshot {
     unsaved: Vec<[u8; DIGEST_LEN]>,
 }
 
-/// A removal's entry in a snapshot: its digest, then its day.
+/// A removal's entry in a snapshot: its digest, then its day; in version 2,
+/// then its name's length and its name.
 const SAVED_REMOVAL_LEN: usize = DIGEST_LEN + 4;
 
 impl Snapshot {
@@ -1176,14 +1346,22 @@ impl Snapshot {
         let size: usize = self
             .entries
             .iter()
-            .map(|(_, item, _)| 8 + FRAME_LEN + item.bytes().len() + 4)
+            .map(|(_, item, _, name)| {
+                8 + FRAME_LEN
+                    + match item {
+                        Item::Certificate(bytes) => bytes.len(),
+                        Item::Removal(_) => {
+                            SAVED_REMOVAL_LEN + 1 + name.as_ref().map_or(0, |n| n.len())
+                        }
+                    }
+            })
             .sum();
         let mut out = Vec::with_capacity(25 + size);
         out.push(SNAPSHOT_VERSION);
         out.extend_from_slice(&self.next.to_be_bytes());
         out.extend_from_slice(&self.forgotten.to_be_bytes());
         out.extend_from_slice(&(self.entries.len() as u32).to_be_bytes());
-        for (number, item, day) in &self.entries {
+        for (number, item, day, name) in &self.entries {
             out.extend_from_slice(&number.to_be_bytes());
             out.push(item.kind());
             match item {
@@ -1192,9 +1370,14 @@ impl Snapshot {
                     out.extend_from_slice(bytes);
                 }
                 Item::Removal(digest) => {
-                    out.extend_from_slice(&(SAVED_REMOVAL_LEN as u16).to_be_bytes());
+                    let name = name.as_deref().unwrap_or_default();
+                    let len = SAVED_REMOVAL_LEN + 1 + name.len();
+                    out.extend_from_slice(&(len as u16).to_be_bytes());
                     out.extend_from_slice(digest);
                     out.extend_from_slice(&day.to_be_bytes());
+                    // At most 32 bytes.
+                    out.push(name.len() as u8);
+                    out.extend_from_slice(name);
                 }
             }
         }
@@ -1219,16 +1402,17 @@ impl Snapshot {
         }
         out.extend_from_slice(&self.koios.day.to_be_bytes());
         out.extend_from_slice(&self.koios.asked.to_be_bytes());
+        out.extend_from_slice(&self.koios.rechecked.to_be_bytes());
         out
     }
 
-    /// A snapshot from its bytes, or nothing if they aren't one: numbers in
-    /// order and below `next`, every entry a certificate of 273 to 304
-    /// bytes or a removal of a digest and a day, each withdrawn Seedelf a
+    /// A snapshot from its bytes, version 2's or version 1's, or nothing if
+    /// they aren't one: numbers in order and below `next`, every entry a
+    /// certificate of 273 to 304 bytes or a removal of a digest and a day
+    /// (and in version 2 a name of 0 to 32 bytes), each withdrawn Seedelf a
     /// name of 1 to 32 bytes, a register and at least one digest, the
     /// re-check's place one of its three, then Koios's day, and no byte left
-    /// over. The
-    /// certificates' shapes are `List::restore`'s to read.
+    /// over. The certificates' shapes are `List::restore`'s to read.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut at = bytes;
         let mut take = |n: usize| -> Option<&[u8]> {
@@ -1237,9 +1421,16 @@ impl Snapshot {
             Some(head)
         };
         let u64_ = |b: &[u8]| u64::from_be_bytes(b.try_into().expect("8 bytes"));
-        if take(1)? != [SNAPSHOT_VERSION] {
+        let version = take(1)?[0];
+        if version != SNAPSHOT_V1 && version != SNAPSHOT_VERSION {
             return None;
         }
+        // A removal's length: its digest and day, and in version 2 its name.
+        let removal = |len: usize| match version {
+            SNAPSHOT_V1 => len == SAVED_REMOVAL_LEN,
+            _ => (SAVED_REMOVAL_LEN + 1..=SAVED_REMOVAL_LEN + 1 + certificate::MAX_NAME_LEN)
+                .contains(&len),
+        };
         let next = u64_(take(8)?);
         let forgotten = u64_(take(8)?);
         let count = u32::from_be_bytes(take(4)?.try_into().ok()?) as usize;
@@ -1254,17 +1445,30 @@ impl Snapshot {
             }
             last = Some(number);
             let entry = match kind {
-                CERTIFICATE if (certificate::MIN_LEN..=certificate::MAX_LEN).contains(&len) => {
-                    (Item::Certificate(Bytes::copy_from_slice(take(len)?)), 0)
-                }
-                REMOVAL if len == SAVED_REMOVAL_LEN => {
+                CERTIFICATE if (certificate::MIN_LEN..=certificate::MAX_LEN).contains(&len) => (
+                    Item::Certificate(Bytes::copy_from_slice(take(len)?)),
+                    0,
+                    None,
+                ),
+                REMOVAL if removal(len) => {
                     let digest = take(DIGEST_LEN)?.try_into().ok()?;
                     let day = u32::from_be_bytes(take(4)?.try_into().ok()?);
-                    (Item::Removal(digest), day)
+                    let name = match version {
+                        SNAPSHOT_V1 => None,
+                        _ => {
+                            let name_len = usize::from(take(1)?[0]);
+                            if name_len != len - SAVED_REMOVAL_LEN - 1 {
+                                return None;
+                            }
+                            let name = take(name_len)?;
+                            (!name.is_empty()).then(|| Arc::from(name))
+                        }
+                    };
+                    (Item::Removal(digest), day, name)
                 }
                 _ => return None,
             };
-            entries.push((number, entry.0, entry.1));
+            entries.push((number, entry.0, entry.1, entry.2));
         }
         let count = u32::from_be_bytes(take(4)?.try_into().ok()?) as usize;
         let mut withdrawn = Vec::with_capacity(count.min(1 << 16));
@@ -1288,9 +1492,16 @@ impl Snapshot {
             2 => RoundAt::After(take(32)?.try_into().ok()?),
             _ => return None,
         };
+        let day = i64::from_be_bytes(take(8)?.try_into().ok()?);
+        let asked = u32::from_be_bytes(take(4)?.try_into().ok()?);
+        let rechecked = match version {
+            SNAPSHOT_V1 => 0,
+            _ => u32::from_be_bytes(take(4)?.try_into().ok()?),
+        };
         let koios = KoiosDay {
-            day: i64::from_be_bytes(take(8)?.try_into().ok()?),
-            asked: u32::from_be_bytes(take(4)?.try_into().ok()?),
+            day,
+            asked,
+            rechecked,
         };
         if !at.is_empty() || forgotten >= next {
             return None;
@@ -1320,17 +1531,23 @@ pub(crate) mod tests {
     /// A certificate's shape, for preprod, with a 1-byte name: what the list
     /// reads of one. Its points and proof are garbage, which the list never
     /// looks at: the route checks them before it lists one. `seedelf` picks
-    /// the name and register, `value` m_S, and `proof` the rest.
+    /// the name, its low byte, and the register, `value` m_S, and `proof`
+    /// the rest.
     pub(crate) fn shaped(seedelf: u32, value: u32, proof: u32) -> Vec<u8> {
+        shaped_at(seedelf as u8, seedelf, value, proof)
+    }
+
+    /// The same, for the Seedelf named `name` at the register `register`.
+    pub(crate) fn shaped_at(name: u8, register: u32, value: u32, proof: u32) -> Vec<u8> {
         let mut bytes = vec![0u8; MIN_LEN];
         bytes[0] = certificate::VERSION;
         bytes[1] = NETWORK_PREPROD;
         bytes[2] = certificate::GENERATION;
         bytes[3..31].copy_from_slice(&POLICY);
         bytes[31] = 1;
-        bytes[32] = 0x5e;
+        bytes[32] = name;
         // g_S at 33, u_S at 81, m_S at 129, c at 177.
-        bytes[33..37].copy_from_slice(&seedelf.to_be_bytes());
+        bytes[33..37].copy_from_slice(&register.to_be_bytes());
         bytes[129..133].copy_from_slice(&value.to_be_bytes());
         bytes[177..181].copy_from_slice(&proof.to_be_bytes());
         bytes
@@ -1638,22 +1855,42 @@ pub(crate) mod tests {
         let mut longer = good.clone();
         longer.push(0);
         assert!(Snapshot::decode(&longer).is_none());
-        let mut version = good.clone();
-        version[0] = 2;
-        assert!(Snapshot::decode(&version).is_none());
-        // The certificate at 21, the removal after it.
+        for other in [0, 3, 255] {
+            let mut version = good.clone();
+            version[0] = other;
+            assert!(Snapshot::decode(&version).is_none(), "{other}");
+        }
+        // The certificate at 21, the removal after it: its digest, its day,
+        // and its name, 1 byte long.
         let first = 21;
         let second = first + 11 + 273;
-        // A removal's day cut, or a byte more: not one.
+        assert_eq!(
+            &good[second + 9..second + 11],
+            &(32u16 + 4 + 1 + 1).to_be_bytes()
+        );
+        assert_eq!(&good[second + 11 + 36..second + 11 + 38], &[1, 1]);
+        // A removal's day cut, a name's length that isn't its own, or a
+        // version 1 removal in a version 2 file: not one.
         let mut short_removal = good.clone();
         short_removal[second + 9..second + 11].copy_from_slice(&32u16.to_be_bytes());
         assert!(Snapshot::decode(&short_removal).is_none());
+        let mut name_len = good.clone();
+        name_len[second + 11 + 36] = 2;
+        assert!(Snapshot::decode(&name_len).is_none());
+        let v1_removal = [
+            &good[..second + 9],
+            &36u16.to_be_bytes(),
+            &good[second + 11..second + 11 + 36],
+            &good[second + 11 + 38..],
+        ]
+        .concat();
+        assert!(Snapshot::decode(&v1_removal).is_none());
         // The re-check's place, then Koios's day, last: none yet, a 0 time
-        // and a 0, then a 0 day and 0 asks. Any other place than its three
-        // isn't one, nor a key cut short.
-        let koios = good.len() - 12;
+        // and a 0, then a 0 day, 0 asks and 0 of them the re-check's. Any
+        // other place than its three isn't one, nor a key cut short.
+        let koios = good.len() - 16;
         let place = koios - 1;
-        assert_eq!(&good[place - 8..], &[0; 21]);
+        assert_eq!(&good[place - 8..], &[0; 25]);
         let mut round = good.clone();
         round[place] = 3;
         assert!(Snapshot::decode(&round).is_none());
@@ -1666,6 +1903,7 @@ pub(crate) mod tests {
         list.set_koios_day(KoiosDay {
             day: 20_000,
             asked: 7,
+            rechecked: 3,
         });
         let back = Snapshot::decode(&list.snapshot().encode()).unwrap();
         let back = List::restore(back, false, "preprod", NETWORK_PREPROD, MICROS).unwrap();
@@ -1673,7 +1911,8 @@ pub(crate) mod tests {
             back.koios_day(),
             KoiosDay {
                 day: 20_000,
-                asked: 7
+                asked: 7,
+                rechecked: 3,
             }
         );
         // A withdrawn Seedelf with no name, or none of its digests.
@@ -1711,8 +1950,13 @@ pub(crate) mod tests {
             next: MICROS + 2,
             forgotten: MICROS - 1,
             entries: vec![
-                (MICROS, Item::Certificate(shaped(1, 0, 0).into()), 0),
-                (MICROS + 1, Item::Certificate(shaped(1, 0, 1).into()), 0),
+                (MICROS, Item::Certificate(shaped(1, 0, 0).into()), 0, None),
+                (
+                    MICROS + 1,
+                    Item::Certificate(shaped(1, 0, 1).into()),
+                    0,
+                    None,
+                ),
             ],
             withdrawn: vec![],
             recheck: Recheck::default(),
@@ -1729,6 +1973,7 @@ pub(crate) mod tests {
                         MICROS + i,
                         Item::Certificate(shaped(1, i as u32, 0).into()),
                         0,
+                        None,
                     )
                 })
                 .collect(),
@@ -1802,7 +2047,7 @@ pub(crate) mod tests {
         let here = seedelf_of(&a);
         assert!(back.seedelfs().contains(&here));
         let (name, register) = back.seedelf(&here).unwrap();
-        assert_eq!((name, &register[..]), (vec![0x5e], &a[33..129]));
+        assert_eq!((name, &register[..]), (vec![1], &a[33..129]));
         // Found elsewhere twice, then there: kept, the count starts again.
         for (view, present) in [false, false, true, false, false].into_iter().enumerate() {
             assert_eq!(
@@ -1818,24 +2063,56 @@ pub(crate) mod tests {
         assert_eq!(back.bytes(), 273 + 32);
         assert!(!back.seedelfs().contains(&here));
         // A listed certificate found elsewhere goes at once, for a removal,
-        // and keeps no withdrawn digest: those bytes are the chain check's.
+        // and its digest is kept as a withdrawal's is (55h's relay F2): its
+        // bytes are never listed again while the Seedelf is there, though a
+        // fresh posting is, and they go after three absences as the rest.
         assert_eq!(back.judge("preprod", &seedelf_of(&b), false, DAY, 7), 1);
-        assert_eq!((back.withdrawals(), back.certificates()), (0, 0));
-        assert_eq!(listed(&mut back, &b, CAP), Ok(Listed::New));
+        assert_eq!((back.withdrawals(), back.certificates()), (1, 0));
+        // Two removals, and b's record and digest.
+        assert_eq!(back.bytes(), 32 + 32 + RECORD + 8);
+        assert_eq!(listed(&mut back, &b, CAP), Err(Unlisted::Withdrawn));
+        let fresh = shaped(2, 1, 9);
+        assert_eq!(listed(&mut back, &fresh, CAP), Ok(Listed::New));
+        // Elsewhere again: the fresh one goes and is kept too; a third time,
+        // both are forgotten.
+        let there = seedelf_of(&b);
+        assert_eq!(back.judge("preprod", &there, false, DAY, 8), 1);
+        assert!(was_withdrawn(&back, &b) && was_withdrawn(&back, &fresh));
+        assert_eq!(back.judge("preprod", &there, false, DAY, 9), 0);
+        assert!(!was_withdrawn(&back, &b) && !was_withdrawn(&back, &fresh));
+        assert_eq!(back.withdrawals(), 0);
     }
 
-    /// At most 128 withdrawn for one Seedelf at one register: then no
-    /// certificate is listed for it there, whatever its m_S or bytes, and
-    /// every withdrawn one stays refused; another Seedelf, or the same at
-    /// another register, is listed as ever.
+    /// Lists and withdraws `count` certificates of the Seedelf `seedelf` at
+    /// its register, a fresh m_S each from `first`, 15 a week, as its name's
+    /// most allows beside its register's record, each week's removals gone at
+    /// the next (`compact`). The last week's day.
+    fn withdrawn_weekly(list: &mut List, seedelf: u32, first: u32, count: u32) -> u32 {
+        let mut day = DAY;
+        for i in 0..count {
+            if i > 0 && i % (MOST_FOR_A_NAME as u32 - 1) == 0 {
+                day += REMOVALS_KEPT_DAYS + 1;
+                list.compact(day);
+            }
+            let bytes = shaped(seedelf, first + i, 0);
+            assert_eq!(listed(list, &bytes, CAP), Ok(Listed::New), "{i}");
+            assert!(list.withdraw(&digest(&bytes), day));
+        }
+        day
+    }
+
+    /// At most 128 withdrawn for one Seedelf at one register, 15 a week for
+    /// nine weeks: then no certificate is listed for it there, whatever its
+    /// m_S or bytes, its name's removals gone, and every withdrawn one stays
+    /// refused; another Seedelf, or the same at another register, is listed
+    /// as ever.
     #[test]
     fn a_seedelf_withdrawn_too_often_at_its_register_takes_no_more() {
         let mut list = List::new(MICROS);
-        for i in 0..MOST_WITHDRAWN as u32 {
-            let bytes = shaped(1, i, 0);
-            assert_eq!(listed(&mut list, &bytes, CAP), Ok(Listed::New), "{i}");
-            assert!(list.withdraw(&digest(&bytes), DAY));
-        }
+        let day = withdrawn_weekly(&mut list, 1, 0, MOST_WITHDRAWN as u32);
+        list.compact(day + REMOVALS_KEPT_DAYS + 1);
+        // Its removals gone, its name has its register's record alone.
+        assert_eq!(list.named(&[1]), 1);
         assert!(list.too_often(&seedelf_of(&shaped(1, 0, 0))));
         assert_eq!(list.withdrawals(), MOST_WITHDRAWN);
         for bytes in [shaped(1, 999, 0), shaped(1, 0, 0), shaped(1, 0, 7)] {
@@ -1847,20 +2124,108 @@ pub(crate) mod tests {
             Err(Unlisted::TooOften)
         );
         assert_eq!(listed(&mut list, &shaped(2, 0, 0), CAP), Ok(Listed::New));
-        // Each loop leaves a removal and a digest: 128 of each, then no more,
-        // and the Seedelf's record once.
-        assert_eq!(
-            list.bytes(),
-            273 + MOST_WITHDRAWN * (32 + WITHDRAWN_LEN) + RECORD
-        );
+        // Each loop left a digest, 128 then no more, and the Seedelf's record
+        // once; their removals have gone.
+        assert_eq!(list.bytes(), 273 + MOST_WITHDRAWN * WITHDRAWN_LEN + RECORD);
         // Forgotten after three absences: the Seedelf at that register is
         // new again, as when it's moved.
         let key = seedelf_of(&shaped(1, 0, 0));
         for view in 0..ABSENT_TO_FORGET {
             list.judge("preprod", &key, false, DAY, u64::from(view) + 1);
         }
-        assert!(!list.too_often(&key));
+        assert!(!list.too_often(&key) && list.named(&[1]) == 0);
         assert_eq!(listed(&mut list, &shaped(1, 999, 0), CAP), Ok(Listed::New));
+    }
+
+    /// At most 16 entries name one Seedelf name, whatever their registers
+    /// (55h's relay F1): its certificates listed, its removals, a
+    /// withdrawal's and the chain check's, and each register it has a
+    /// withdrawn record at, once. At 15 one more is listed and a second
+    /// isn't, at its register or another, whatever its m_S; another name is
+    /// listed as ever. The count goes down as its removals go, a week and a
+    /// day on, and as its records are forgotten, never as its Seedelf moves;
+    /// and it lasts through a restore, clean or not.
+    #[test]
+    fn a_name_has_at_most_16_entries_and_registers_until_they_go() {
+        let mut list = List::new(MICROS);
+        let name = 7u8;
+        // Withdrawn 9 times over 3 registers, moved each third time: 9
+        // removals and 3 records.
+        for i in 0..9u32 {
+            let bytes = shaped_at(name, 100 + i / 3, i, 0);
+            assert_eq!(listed(&mut list, &bytes, CAP), Ok(Listed::New), "{i}");
+            assert!(list.withdraw(&digest(&bytes), DAY));
+        }
+        assert_eq!(list.named(&[name]), 12);
+        // Dropped by the chain check at a register of its own: a removal and
+        // a record more.
+        let dropped = shaped_at(name, 200, 0, 0);
+        listed(&mut list, &dropped, CAP).unwrap();
+        assert_eq!(
+            list.judge("preprod", &seedelf_of(&dropped), false, DAY, 1),
+            1
+        );
+        assert_eq!(list.named(&[name]), 14);
+        // One listed: 15. One more, at another register: 16.
+        listed(&mut list, &shaped_at(name, 300, 0, 0), CAP).unwrap();
+        assert!(!list.name_too_often(&[name]));
+        assert_eq!(
+            listed(&mut list, &shaped_at(name, 301, 0, 0), CAP),
+            Ok(Listed::New)
+        );
+        assert_eq!(list.named(&[name]), MOST_FOR_A_NAME);
+        assert!(list.name_too_often(&[name]));
+        // A second m_S at its register now, a fresh register, a fresh aux
+        // after a withdrawal: each refused; held, it's "already" still.
+        for bytes in [shaped_at(name, 301, 1, 0), shaped_at(name, 302, 0, 0)] {
+            assert_eq!(listed(&mut list, &bytes, CAP), Err(Unlisted::TooOften));
+        }
+        assert_eq!(
+            listed(&mut list, &shaped_at(name, 301, 0, 9), CAP),
+            Ok(Listed::Already)
+        );
+        // Withdrawn, at a register of its own: its removal, and its record
+        // one more.
+        assert!(list.withdraw(&digest(&shaped_at(name, 301, 0, 0)), DAY + 1));
+        assert_eq!(list.named(&[name]), MOST_FOR_A_NAME + 1);
+        assert_eq!(
+            listed(&mut list, &shaped_at(name, 301, 0, 9), CAP),
+            Err(Unlisted::TooOften)
+        );
+        // Another name: listed as ever.
+        assert_eq!(
+            listed(&mut list, &shaped_at(8, 100, 0, 0), CAP),
+            Ok(Listed::New)
+        );
+        // Its count lasts through a restore, clean or not: a removal's name
+        // and a record's with them.
+        for clean in [true, false] {
+            let snapshot = Snapshot::decode(&list.snapshot().encode()).unwrap();
+            let mut back =
+                List::restore(snapshot, clean, "preprod", NETWORK_PREPROD, MICROS).unwrap();
+            assert_eq!(back.named(&[name]), MOST_FOR_A_NAME + 1, "{clean}");
+            assert_eq!(
+                listed(&mut back, &shaped_at(name, 400, 0, 0), CAP),
+                Err(Unlisted::TooOften)
+            );
+            // A week on, the removals of DAY go and the name has room: its 5
+            // records, the removal of DAY + 1 and the one listed stay.
+            assert_eq!(back.compact(DAY + REMOVALS_KEPT_DAYS + 1), 10);
+            assert_eq!(back.named(&[name]), 7);
+            assert_eq!(
+                listed(&mut back, &shaped_at(name, 400, 0, 0), CAP),
+                Ok(Listed::New)
+            );
+            assert_eq!(back.compact(DAY + REMOVALS_KEPT_DAYS + 2), 1);
+            assert_eq!(back.named(&[name]), 7);
+            // A record forgotten, its Seedelf found elsewhere three times,
+            // counts no more.
+            let left = seedelf_of(&shaped_at(name, 100, 0, 0));
+            for view in 10..13 {
+                assert_eq!(back.judge("preprod", &left, false, DAY + 9, view), 0);
+            }
+            assert_eq!(back.named(&[name]), 6);
+        }
     }
 
     /// Removals stay a whole week: one made on a day goes on the eighth
@@ -2014,18 +2379,16 @@ pub(crate) mod tests {
         assert_eq!(listed(&mut back, &shaped(6, 2, 0), CAP), Err(Unlisted::Two));
     }
 
-    /// 127 withdrawn: one more is listed, a second isn't, since it too
-    /// could be withdrawn; so its withdrawn never pass 128.
+    /// 127 withdrawn, over nine weeks: one more is listed, a second isn't,
+    /// since it too could be withdrawn; so its withdrawn never pass 128.
     #[test]
     fn two_listed_at_127_withdrawn_never_make_129() {
         let mut list = List::new(MICROS);
-        for i in 0..MOST_WITHDRAWN as u32 - 1 {
-            let bytes = shaped(1, i, 0);
-            assert_eq!(listed(&mut list, &bytes, CAP), Ok(Listed::New), "{i}");
-            assert!(list.withdraw(&digest(&bytes), DAY));
-        }
+        let day = withdrawn_weekly(&mut list, 1, 0, MOST_WITHDRAWN as u32 - 1);
+        let day = day + REMOVALS_KEPT_DAYS + 1;
+        list.compact(day);
         let key = seedelf_of(&shaped(1, 0, 0));
-        assert!(!list.too_often(&key));
+        assert!(!list.too_often(&key) && !list.name_too_often(&[1]));
         assert_eq!(listed(&mut list, &shaped(1, 500, 0), CAP), Ok(Listed::New));
         assert!(list.too_often(&key));
         assert_eq!(
@@ -2034,7 +2397,7 @@ pub(crate) mod tests {
         );
         // Held, it's "already" still.
         assert_eq!(keep(&mut list, 1, 500), Listed::Already);
-        assert!(list.withdraw(&digest(&shaped(1, 500, 0)), DAY));
+        assert!(list.withdraw(&digest(&shaped(1, 500, 0)), day));
         assert_eq!(list.withdrawals(), MOST_WITHDRAWN);
         assert_eq!(
             listed(&mut list, &shaped(1, 501, 0), CAP),

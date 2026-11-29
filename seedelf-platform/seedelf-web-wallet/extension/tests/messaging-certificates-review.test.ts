@@ -22,6 +22,7 @@ import {
   NotListedYet,
   PAUSED_ASK_MS,
   SESSION_READ_AFTER,
+  TOO_OFTEN_HOLD_MS,
 } from "../src/background/messaging";
 import { rememberRegister } from "../src/background/minted-by";
 import { LIST_PAGE_BODY_MAX_BYTES, readCertificatePage } from "../src/background/relay";
@@ -153,8 +154,11 @@ function holdNext(relay: ReturnType<typeof checkedRelay>, holds: (url: string, i
   return release;
 }
 
-describe("H1: a Seedelf minted while Messages are on (protocol.md §21.8)", { timeout: 120_000 }, () => {
-  /** Bob, Messages on, then a Seedelf minted here whose mint the relay's view of the chain doesn't show yet. */
+describe("H1: a Seedelf turned on just after its mint (protocol.md §21.8)", { timeout: 120_000 }, () => {
+  /**
+   * Bob, Messages on, then a Seedelf minted here, on the chain his wallet's view reads, not yet on the one the relay
+   * reads; he turns it on at once, its own switch (the 55h gate's W8: no mint lists one by itself).
+   */
   async function minting() {
     const relay = checkedRelay();
     const directory: Directory = new Map();
@@ -165,11 +169,10 @@ describe("H1: a Seedelf minted while Messages are on (protocol.md §21.8)", { ti
     directory.set(SECOND, register);
     const chain = { landed: false };
     relay.chain = (_pool, name) => name !== SECOND || chain.landed;
-    // Minted here: its pair kept, the kept view not showing it yet (a mint on its way).
     await rememberRegister(bob.store, "preprod", SECOND, register);
-    // The take's look at the Seedelfs after a sync asks for the list; the next sync reads it and posts the certificate.
-    await synced(bob);
-    await synced(bob);
+    bob.own.push({ name: SECOND, register });
+    await bob.messaging.answerAt("preprod", SECOND, register, true);
+    await bob.messaging.whenIdle();
     expect(posted(bob)).toBe(1);
     expect(onList(relay, SECOND)).toEqual([]);
     return { relay, bob, SECOND, register, chain };
@@ -193,25 +196,21 @@ describe("H1: a Seedelf minted while Messages are on (protocol.md §21.8)", { ti
     expect((await listOf(bob)).queue).toEqual([]);
   });
 
-  it("stops after its waits for a pair that never appears, and goes again only in a later unlock whose view holds it", async () => {
-    const { relay, bob, SECOND, register, chain } = await minting();
+  it("stops after its waits for a mint the relay never sees, and goes again only in a later unlock whose view holds it", async () => {
+    const { relay, bob, SECOND, chain } = await minting();
     for (const wait of MOVED_BACKOFF_MS) {
       await busyFor(wait + 1000, bob);
       await alarm(bob);
     }
     expect(posted(bob)).toBe(1 + MOVED_BACKOFF_MS.length);
     expect((await listOf(bob)).queue).toMatchObject([{ parked: expect.any(Number) }]);
-    // Hours of the alarm, then a lock and an unlock whose view still doesn't hold it: nothing.
+    // Hours of the alarm in the same unlock: nothing.
     for (let i = 0; i < 4; i++) {
       await busyFor(60 * 60_000, bob);
       await alarm(bob);
     }
-    await bob.wallet.lock();
-    await bob.wallet.unlock(PASSWORD);
-    await alarm(bob);
     expect(posted(bob)).toBe(1 + MOVED_BACKOFF_MS.length);
-    // A later unlock whose view holds it, its mint on the chain: posted, and listed.
-    bob.own.push({ name: SECOND, register });
+    // A later unlock whose view holds it, its mint on the relay's chain now: posted, and listed.
     chain.landed = true;
     await bob.wallet.lock();
     await bob.wallet.unlock(PASSWORD);
@@ -441,24 +440,87 @@ describe("M3: the copy's room, the relay's `already` and reading to the end (pro
   });
 });
 
-describe("check 3″: a Seedelf withdrawn too often at its register", { timeout: 60_000 }, () => {
-  it("is marked, not posted again, and the overview says so", async () => {
+describe("check 3″: a Seedelf withdrawn too often", { timeout: 60_000 }, () => {
+  /** Bob's Seedelf turned off, then on again by its own switch, on a relay that lists it only once: refused, too often. */
+  async function refused() {
     const relay = checkedRelay();
     relay.withdrawnMost = 1;
     const bob = await party(24, relay, new Map(), BOB_SEEDELF);
     await turnOn(bob);
-    await bob.messaging.switch("preprod", false);
+    const register = bob.own[0]!.register;
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
     await bob.messaging.whenIdle();
-    await bob.messaging.switch("preprod", true);
+    bob.trace.length = 0;
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     await bob.messaging.whenIdle();
     expect(posted(bob)).toBe(1);
     expect(relay.certificatesIn("preprod")).toEqual([]);
     expect((await bob.messaging.overview("preprod")).seedelfs).toMatchObject([{ name: BOB_SEEDELF, on: true, tooOften: true }]);
+    return { relay, bob };
+  }
+
+  it("is marked, not posted again, and the overview says so", async () => {
+    const { bob } = await refused();
     // Not again: another unlock's list read and its pass post nothing.
     await bob.wallet.lock();
     await bob.wallet.unlock(PASSWORD);
     await alarm(bob);
     expect(posted(bob)).toBe(1);
+  });
+
+  it("is held 8 days, the relay's bound by name lifting as its oldest removal goes, then posted again at the next pass (the 55h gate's W9)", async () => {
+    const { relay, bob } = await refused();
+    // The relay's bound lifts (its removals for the name age out within 8 days): the wallet tries again only past its hold.
+    relay.withdrawnMost = 128;
+    await bob.wallet.lock();
+    clock.now += 7 * 24 * 3600_000;
+    await bob.wallet.unlock(PASSWORD);
+    await alarm(bob);
+    expect(posted(bob)).toBe(1);
+    await bob.wallet.lock();
+    clock.now += 24 * 3600_000 + 60_000;
+    await bob.wallet.unlock(PASSWORD);
+    await alarm(bob);
+    expect(posted(bob)).toBe(2);
+    expect(onList(relay, BOB_SEEDELF)).toHaveLength(1);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register: bob.own[0]!.register, made: true, on: true }]);
+  });
+
+  it("is held the same where the relay's bound is the name's (R1): no unlock posts it within 8 days, the next pass past them does", async () => {
+    const relay = checkedRelay();
+    // The relay's bound by name, at one: listed once, its removal then takes the name's one.
+    relay.nameMost = 1;
+    const bob = await party(24, relay, new Map(), BOB_SEEDELF);
+    const register = bob.own[0]!.register;
+    await bob.messaging.switch("preprod", true);
+    await bob.messaging.whenIdle();
+    // On, listed; off, withdrawn; on again: refused, too often.
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
+    await bob.messaging.whenIdle();
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
+    await bob.messaging.whenIdle();
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
+    await bob.messaging.whenIdle();
+    const row = async () => (await bob.messaging.overview("preprod")).seedelfs?.[0];
+    expect(await row()).toMatchObject({ on: true, tooOften: true });
+    const before = posted(bob);
+    // A week on, the user busy: a lock, an unlock and its sync post nothing.
+    await busyFor(7 * 24 * 3600_000, bob);
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    await bob.messaging.syncAll(["preprod"]);
+    await bob.messaging.whenIdle();
+    expect(posted(bob)).toBe(before);
+    // Past the hold, the name's removal gone from the relay's count: the next unlock's pass posts it, and it's listed.
+    relay.nameMost = 16;
+    await busyFor(TOO_OFTEN_HOLD_MS - 7 * 24 * 3600_000 + 60_000, bob);
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    await bob.messaging.syncAll(["preprod"]);
+    await bob.messaging.whenIdle();
+    expect(posted(bob)).toBe(before + 1);
+    expect(onList(relay, BOB_SEEDELF)).toHaveLength(1);
+    expect((await row())?.tooOften).toBeUndefined();
   });
 });
 
@@ -569,8 +631,17 @@ describe("L4: what waits to be posted for a pair that takes no first messages no
     bob.own.push({ name: SECOND, register: second });
     directory.set(SECOND, second);
     await rememberRegister(bob.store, "preprod", SECOND, second);
+    // Each posted at its own switch's press (the 55h gate's W8).
     await turnOn(bob);
-    // Bob's posted, the second's waiting its turn.
+    expect(relay.certificatesIn("preprod")).toHaveLength(2);
+    // The relay drops the second's (its chain check, say): the next unlock's pass makes it again, a spacing after the
+    // last post, the wallet's own post again, not a press.
+    relay.removeCertificate("preprod", onList(relay, SECOND)[0]!);
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    await bob.messaging.syncAll(["preprod"]);
+    await bob.messaging.whenIdle();
+    // Bob's listed, the second's waiting its turn.
     expect(relay.certificatesIn("preprod")).toHaveLength(1);
     expect((await listOf(bob)).queue).toHaveLength(1);
     // Seen by the view, then moved away: its pair is gone.
@@ -676,9 +747,10 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     await turnOn(bob);
     const [listedNow] = relay.certificatesIn("preprod");
     const register = bob.own[0]!.register;
+    // The relay out of reach from the turn-off on, so its withdrawal, the press's own, at once (the 55h gate's W8), waits.
+    relay.up = false;
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
     await bob.messaging.whenIdle();
-    relay.up = false;
     // Every read of the inbox after the press's own fails, so the pass that follows its step does nothing: the step's
     // own write is what holds.
     const get = bob.local.get.bind(bob.local) as (key: string) => Promise<unknown>;
@@ -695,6 +767,7 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     relay.up = true;
     // A new worker, which holds no inbox in memory: what the turn-on's own step wrote is all there is.
     bob.restart();
+    bob.trace.length = 0;
     for (let i = 0; i < 3; i++) {
       await busyFor(6 * 60_000, bob);
       await alarm(bob);
@@ -710,8 +783,11 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     await turnOn(bob);
     const [listedNow] = relay.certificatesIn("preprod");
     const register = bob.own[0]!.register;
+    // Its withdrawal can't go now: it waits (a press's goes at once otherwise, the 55h gate's W8).
+    relay.up = false;
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
     await bob.messaging.whenIdle();
+    relay.up = true;
     const queued = (await bob.store.get<{ queue?: unknown[] }>("messagingList.preprod"))!.queue!;
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     await bob.messaging.whenIdle();
@@ -720,6 +796,7 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     const stored = (await bob.store.get<Record<string, unknown>>("messagingList.preprod"))!;
     await bob.store.set("messagingList.preprod", { ...stored, queue: queued });
     bob.restart();
+    bob.trace.length = 0;
     await bob.messaging.overview("preprod");
     await busyFor(6 * 60_000, bob);
     await alarm(bob);
@@ -818,7 +895,7 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     expect((await alice.messaging.overview("preprod")).conversations).toEqual([]);
   });
 
-  it("5: Start Messages again withdraws what only a deleted choice listed, and keeps the made one listed", async () => {
+  it("5: Start Messages again withdraws what a deleted choice listed, the made one too since a choice lists it (the 55h gate's W8)", async () => {
     const relay = checkedRelay();
     const directory: Directory = new Map();
     const bob = await party(24, relay, directory, BOB_SEEDELF);
@@ -833,10 +910,14 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     bob.trace.length = 0;
     await bob.messaging.clear("preprod");
     await bob.messaging.whenIdle();
-    await alarm(bob);
-    expect(withdrawn(bob)).toBe(1);
+    // Apart, as the wallet sends several by itself.
+    for (let i = 0; i < 3; i++) {
+      await busyFor(10 * 60_000, bob);
+      await alarm(bob);
+    }
+    expect(withdrawn(bob)).toBe(2);
     expect(onList(relay, TURNED)).toEqual([]);
-    expect(onList(relay, BOB_SEEDELF)).toHaveLength(1);
+    expect(onList(relay, BOB_SEEDELF)).toEqual([]);
     expect(marked(bob)).toBe(false);
   });
 
@@ -925,8 +1006,10 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     directory.set(SECOND, register);
     relay.chain = (_pool, name) => name !== SECOND;
     await rememberRegister(bob.store, "preprod", SECOND, register);
-    await synced(bob);
-    await synced(bob);
+    // Turned on at once, its own switch (the 55h gate's W8), the relay's chain not showing its mint.
+    bob.own.push({ name: SECOND, register });
+    await bob.messaging.answerAt("preprod", SECOND, register, true);
+    await bob.messaging.whenIdle();
     for (const wait of MOVED_BACKOFF_MS) {
       await busyFor(wait + 1000, bob, alice);
       await alarm(bob);

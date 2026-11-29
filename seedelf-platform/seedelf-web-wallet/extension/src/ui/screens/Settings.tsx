@@ -1606,6 +1606,13 @@ export function atStakeLines(stake: AtStake[]): string[] {
     if (s.mixMaybeSent) {
       lines.push(t("settings.remove.warn.mixMaybeSent", { network: on }));
     }
+    // Withdrawals still on their way off Messages' list (the 55h gate's W2): removing the wallet leaves those listed.
+    if (s.withdrawalsWaiting) {
+      lines.push(t("settings.remove.warn.withdrawing", { network: on, count: s.withdrawalsWaiting }));
+    } else if (s.withdrawalsChecking) {
+      // None queued, the mark standing (G4): some may still have to go.
+      lines.push(t("settings.remove.warn.withdrawalsChecking", { network: on }));
+    }
     return lines;
   });
 }
@@ -1628,6 +1635,10 @@ export function RemoveWallet({
   const [anyway, setAnyway] = useState(false);
   const confirmed = confirmsDelete(typed);
   const held = stake === null || !!stake?.length;
+  // What stays listed in Messages (the 55h gate's W2): said only to a wallet with Messages on, or a withdrawal still on
+  // its way, on some network.
+  const { prefs } = usePreferences();
+  const listing = Object.values(prefs.messaging).some(Boolean) || !!stake?.some((s) => s.withdrawalsWaiting || s.withdrawalsChecking);
 
   const check = () => {
     setStake(undefined);
@@ -1672,7 +1683,7 @@ export function RemoveWallet({
       }
     >
       <p className="note" data-testid="remove-wallet-note">
-        {joinSentences([t("settings.remove.note"), t("settings.remove.warn.conversations"), t("settings.remove.warn.listed")])}
+        {joinSentences([t("settings.remove.note"), t("settings.remove.warn.conversations"), listing && t("settings.remove.warn.listed")])}
       </p>
       {held && (
         <Callout tone="warn" testId="remove-at-stake">

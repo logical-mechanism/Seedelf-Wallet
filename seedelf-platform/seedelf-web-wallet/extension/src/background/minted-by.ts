@@ -106,13 +106,14 @@ export async function rememberMint(
 }
 
 // Where each Seedelf minted here was put: the register its mint's output holds
-// (`mintedAt.<network>`, sealed). Seedelf Messaging takes first messages by
-// itself only at these, each at that register (messaging.ts, the 1.10.0
-// gate's W8): the policy is open, so a Seedelf anyone mints under a register
-// that is the sum of two of this wallet's own is owned by its scan exactly
-// when both are, and answering at it, or showing it, would tell the minter
-// that the two are one wallet's. A name, by itself, is no proof either: the
-// pair is.
+// (`mintedAt.<network>`, sealed). Seedelf Messaging shows a Seedelf as one
+// this browser made, its own to show, only at these, each at that register
+// (messaging.ts, the 1.10.0 gate's W8); none takes first messages until its
+// own switch is turned on (the 55h gate's W8): the policy is open, so a
+// Seedelf anyone mints under a register that is the sum of two of this
+// wallet's own is owned by its scan exactly when both are, and answering at
+// it, or showing it, would tell the minter that the two are one wallet's. A
+// name, by itself, is no proof either: the pair is.
 
 /** The registers each Seedelf minted here was put under, by its full token name (hex). */
 export type MintedAt = Record<string, RegisterHex[]>;
@@ -133,7 +134,7 @@ export async function mintedAt(store: PrivateStore, network: NetworkName): Promi
  * Keeps the register the mint of `tokenName` put it under, beside any it was put under before. Unlike who paid
  * (`rememberMint`), its refusal surfaces (the 1.10.0 gate's W12, quota-outside#11): a record that won't open is left as
  * it is and UnreadableRecordError thrown, as is a write the browser refuses, or a lock. The caller says what then:
- * that Seedelf's switch shows off in Messages (it isn't a pair this browser made), and the mint goes on either way.
+ * that Seedelf shows in Messages as one this browser didn't make, and the mint goes on either way.
  */
 export async function rememberRegister(store: PrivateStore, network: NetworkName, tokenName: string, register: RegisterHex): Promise<void> {
   const kept = (await store.get<MintedAt>(atRecord(network))) ?? {};

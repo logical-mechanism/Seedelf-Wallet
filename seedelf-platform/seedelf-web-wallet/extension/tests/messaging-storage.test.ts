@@ -240,7 +240,8 @@ describe("what Messages keeps on the device (W7)", { timeout: 30_000 }, () => {
     await synced(bob);
     await texts(bob, cid);
     // Bob's budget, a little over what he holds now; then forty Seedelfs this browser minted, which the next take's
-    // note of the Seedelfs that take first messages writes into the inbox.
+    // note of the Seedelfs writes into the inbox: each as seen at its pair (none takes first messages until its own
+    // switch is turned on, the 55h gate's W8).
     const budget = storedTotal(bob) + 2048;
     bob.restart(undefined, { budgetBytes: budget });
     for (let i = 0; i < 40; i++) {
@@ -258,7 +259,7 @@ describe("what Messages keeps on the device (W7)", { timeout: 30_000 }, () => {
     await alice.messaging.send("preprod", cid, "one more");
     await alice.messaging.whenIdle();
     await synced(bob);
-    expect(Object.keys((await bob.store.get<Inbox>("messaging.preprod"))!.handles)).toHaveLength(41);
+    expect((await bob.store.get<Inbox>("messaging.preprod"))!.seen).toHaveLength(41);
     expect(most).toBeLessThanOrEqual(budget);
     expect((await texts(bob, cid)).at(-1)).toBe("in:one more");
   });

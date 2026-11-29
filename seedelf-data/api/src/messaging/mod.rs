@@ -539,7 +539,8 @@ impl Relay {
     /// The mainnet sweep (§21.7, "A certificate stays while it's good"):
     /// for each pool whose view knows every Seedelf's register at once, the
     /// index's, drops each listed certificate whose Seedelf isn't at its
-    /// register now, a removal entry taking its place, and forgets each
+    /// register now, a removal entry taking its place and its digest kept
+    /// as a withdrawn one is (55h's relay F2), and forgets each
     /// withdrawn digest whose Seedelf isn't either, found elsewhere on three
     /// views in a row, since the chain check refuses those bytes now. A
     /// view that can't be read drops nothing, and neither does one that
@@ -572,9 +573,9 @@ impl Relay {
     /// for each pool whose view is Koios's and that the off switch doesn't
     /// stop: one Seedelf the list knows, listed or withdrawn, asked of
     /// Koios through the view's own client, places, minute's answers and
-    /// day's budget, of which it takes only what posts leave
-    /// (`Asker::Recheck`). Whether it asked: false once nothing is due, or
-    /// while every request to Koios waits.
+    /// day's budget, of which it takes its own share, which posts can't
+    /// take, and never posts' (`Asker::Recheck`). Whether it asked: false
+    /// once nothing is due, or while every request to Koios waits.
     ///
     /// - **A round** walks every Seedelf the list knows by key, smallest
     ///   first, its place saved with the list (`list::Recheck`), so a
@@ -584,9 +585,9 @@ impl Relay {
     /// - **Found there**, it's judged present (`List::judge`). **Found
     ///   elsewhere**, it's asked again at least [`RECHECK_CONFIRM`] later,
     ///   before the round's next, and only an answer then that finds it
-    ///   elsewhere too drops its certificates, and counts toward forgetting
-    ///   its withdrawn digests: one answer from a Koios that's behind drops
-    ///   nothing.
+    ///   elsewhere too drops its certificates, their digests kept as
+    ///   withdrawn ones are, and counts toward forgetting its withdrawn
+    ///   digests: one answer from a Koios that's behind drops nothing.
     /// - **No answer**, its place holds, and it's asked again at the next
     ///   step; a second failure in a row passes it, for the next round. A
     ///   day's budget spent, or Koios's requests stopped, asks nothing.
@@ -1349,9 +1350,13 @@ fn more_work(bits: u32) -> Response {
 ///    200 `already`, whatever the stamp, so a wallet that posts its own
 ///    again after a restart, or with a fresh aux, isn't asked to pay.
 ///    - 3′. Not withdrawn: its listing digest isn't one a withdrawal took
-///      down, else 409 `withdrawn`, so whoever kept a certificate's bytes
-///      can't list it again after its owner withdrew it ("A withdrawal
-///      lasts").
+///      down, or the chain check dropped, else 409 `withdrawn`, so whoever
+///      kept a certificate's bytes can't list it again after its owner
+///      withdrew it ("A withdrawal lasts").
+///    - 3″. Not too often: fewer than 128 withdrawn and listed for its
+///      Seedelf at its register, and fewer than 16 entries in the list and
+///      withdrawn registers for its name, at any register (55h's relay F1),
+///      else 409 with the words for both.
 /// 4. The price and the window, a short envelope's from the same address:
 ///    429, as an envelope's.
 /// 5. The stamp, over the listing digest: 402 with the price.
@@ -1414,7 +1419,7 @@ async fn post_certificate(
         if list.withdrawn(&key.seedelf, &digest) {
             return unlisted(Unlisted::Withdrawn);
         }
-        if list.too_often(&key.seedelf) {
+        if list.too_often(&key.seedelf) || list.name_too_often(shape.name()) {
             return unlisted(Unlisted::TooOften);
         }
     }
@@ -1712,11 +1717,13 @@ fn stopped() -> Response {
     (StatusCode::GONE, axum::Json(body)).into_response()
 }
 
-/// §21.7's rows 3′ and 6: a 409 `withdrawn` for bytes a withdrawal took
-/// down; a 409 when the certificate's Seedelf, at its register, has two
-/// already, which only a removal frees; a 503 when the list is full, whose
-/// `Retry-After` is an hour, since nothing frees room before a removal does
-/// [choice].
+/// §21.7's rows 3′, 3″ and 6: a 409 `withdrawn` for bytes a withdrawal
+/// took down or the chain check dropped; a 409 for a Seedelf withdrawn too
+/// often at its register, or a name with its 16 entries and records, whose
+/// words the wallet already reads for the first; a 409 when the certificate's
+/// Seedelf, at its register, has two already, which only a removal frees; a
+/// 503 when the list is full, whose `Retry-After` is an hour, since nothing
+/// frees room before a removal does [choice].
 fn unlisted(unlisted: Unlisted) -> Response {
     let conflict = |error: &str| {
         let body = json!({ "error": error });

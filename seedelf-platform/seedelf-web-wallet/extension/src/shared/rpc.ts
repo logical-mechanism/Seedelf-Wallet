@@ -319,11 +319,21 @@ export interface MessagingOverview {
    */
   alsoOn?: NetworkName[];
   /**
-   * Every Seedelf the wallet's last contract reading found under its key, with whether it takes first messages: on by
-   * itself for one this browser minted, at the register it put it under; off for any other, until the user turns it on
-   * (`messaging-answer-at`). None before a reading has been kept.
+   * Every Seedelf the wallet's last contract reading found under its key, with whether it takes first messages: off for
+   * each, one this browser minted too, until the user turns it on by its own switch (`messaging-answer-at`; the owner,
+   * 2026-11-29). None before a reading has been kept.
    */
   seedelfs?: MessagingSeedelf[];
+  /**
+   * How many withdrawals of the wallet's own still wait to take its Seedelfs off the relay's list here, the switch on or
+   * off (the 55h gate's W2): removing the wallet meanwhile would leave them listed. None once they've gone.
+   */
+  withdrawalsWaiting?: number;
+  /**
+   * Their mark stands with none queued (the merged review's G4): the list not read to its end yet, or no view of the
+   * contract kept, so some may still have to go. The wallet is still making sure; never with `withdrawalsWaiting`.
+   */
+  withdrawalsChecking?: true;
   /**
    * The wallet's storage has no room left for Messages' own bookkeeping (the browser's area within its reserve, kept
    * for payments): nothing more is taken until room is made, by deleting a conversation or a request. Reads go on.
@@ -385,9 +395,16 @@ export interface MessagingSeedelf {
   elsewhere?: true;
   /**
    * The relay won't list it again at its register (protocol.md §21.7's check 3″): its certificates were withdrawn too
-   * often there. Moving the Seedelf lists it afresh.
+   * often there, or by its name whatever its register. The wallet tries again after 8 days (the 55h gate's W9), as the
+   * relay's oldest removals go.
    */
   tooOften?: true;
+  /**
+   * Off here, its own certificate is on the relay's list all the same (the 55h gate's W3): another browser of the phrase
+   * listed it, or this one did before a Seedelf was listed only by its own switch. Writers can write to it; turned on,
+   * the wallet reads what they wrote.
+   */
+  listed?: true;
 }
 
 /** One message of a thread or a request. */
@@ -1281,6 +1298,13 @@ export interface AtStake {
    * rest, which then stay in the private balance (1.6.0's release review). A session's funding is its session's, above.
    */
   partsWaiting?: Array<{ sent: number; total: number }>;
+  /**
+   * Withdrawals of the wallet's own still waiting to take its Seedelfs off Messages' list (the 55h gate's W2), how many:
+   * removing the wallet deletes their queue, and those Seedelfs stay listed until they move.
+   */
+  withdrawalsWaiting?: number;
+  /** None queued, but their mark stands (G4): the wallet is still making sure its Seedelfs are off the list. */
+  withdrawalsChecking?: true;
   /** What the wallet keeps for this network couldn't be read: what's open there isn't known. */
   unreadable?: boolean;
 }

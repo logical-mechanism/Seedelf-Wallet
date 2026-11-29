@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { SESSION_EXPIRED_AT } from "../src/background/messaging";
 import { rememberRegister } from "../src/background/minted-by";
 import { PRIVATE_PREFIX } from "../src/background/private-store";
-import { BOB_SEEDELF, pair, type Party, synced, talking, turns } from "./messaging-harness";
+import { BOB_SEEDELF, pair, type Party, synced, talking, turnOnMade, turns } from "./messaging-harness";
 
 /** `p`'s runner and lanes done, or not within `ms` of real time: a runner that turns for ever never is. */
 const idleWithin = (p: Party, ms: number) =>
@@ -42,8 +42,10 @@ describe("the runner, and an inbox that won't open (1.10.0's second review)", { 
       expect(await idleWithin(bob, 3000)).toBe(true);
       expect(bob.trace.slice(before).filter((s) => s.startsWith("GET") || s === "get messaging.preprod")).toEqual([]);
 
-      // Start Messages again: what was held goes, with the read's cursor, so the pool is read from its oldest.
+      // Start Messages again: what was held goes, with the read's cursor, so the pool is read from its oldest. It turned
+      // Bob's Seedelf off with its choice (the 55h gate's W8), so he turns it on again by its own switch.
       await bob.messaging.clear("preprod");
+      await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, true);
       await bob.messaging.sync("preprod");
       expect(await idleWithin(bob, 3000)).toBe(true);
       expect((await bob.messaging.overview("preprod")).requests.map((r) => r.cid)).toEqual([cid]);
@@ -62,6 +64,8 @@ describe("the runner, and an inbox that won't open (1.10.0's second review)", { 
     await bob.messaging.switch("mainnet", true);
     await alice.messaging.whenIdle();
     await bob.messaging.whenIdle();
+    // Turned on there by its own switch (the 55h gate's W8).
+    await turnOnMade(bob, "mainnet");
     await alice.messaging.start("preprod", BOB_SEEDELF, "on preprod");
     const there = await alice.messaging.start("mainnet", BOB_SEEDELF, "on mainnet");
     await alice.messaging.whenIdle();

@@ -472,6 +472,19 @@ function ListPane({
             {t("messages.privacy.listsSeedelfs")}
           </p>
         )}
+        {/* Withdrawals of the wallet's own still on their way, the switch on or off (the 55h gate's W2): while they wait,
+            removing the wallet would leave those Seedelfs listed, as Remove wallet's warning says. Nothing once gone. */}
+        {!!overview?.withdrawalsWaiting && (
+          <p className="note" data-testid="messages-withdrawing">
+            {t("messages.warn.withdrawing", { count: overview.withdrawalsWaiting })}
+          </p>
+        )}
+        {/* None queued, their mark standing (the merged review's G4): not a count, since none may be listed. */}
+        {!overview?.withdrawalsWaiting && overview?.withdrawalsChecking && (
+          <p className="note" data-testid="messages-withdrawing">
+            {t("messages.warn.withdrawalsChecking")}
+          </p>
+        )}
         {press.waits("switch") && (
           <p className="note messages__waiting" role="status" data-testid="press-waits">
             {t("messages.pressWaiting")}
@@ -752,9 +765,10 @@ function SeedelfsRow({ seedelfs, onSwitched }: { seedelfs: MessagingSeedelf[]; o
 }
 
 /**
- * The Seedelfs under the wallet's key and whether each takes first messages (W8): on for one this browser made, at the
- * register it put it under; off for any other until the user turns it on, since one someone else made under the key can
- * tie the user's Seedelfs to each other once it's answered at. Turning one on or off asks no server.
+ * The Seedelfs under the wallet's key and whether each takes first messages (W8): off for each, one this browser made
+ * too, until the user turns it on by its own switch (the owner, 2026-11-29), which lists it at the press; one someone
+ * else made under the key can tie the user's Seedelfs to each other once it's answered at. One off here whose own
+ * certificate is listed all the same (another browser's, or from before) says so (the 55h gate's W3).
  */
 function SeedelfSwitches({
   boxId,
@@ -803,10 +817,16 @@ function SeedelfSwitches({
                 {t("messages.warn.otherKey")}
               </span>
             )}
-            {/* The relay won't list it again at its register (§21.7's check 3″): moving it lists it afresh. */}
+            {/* The relay won't list it again for now (§21.7's check 3″): the wallet tries again after 8 days (55h's W9). */}
             {s.tooOften && (
               <span className="note" data-testid="messages-seedelf-too-often">
                 {t("messages.tooOften")}
+              </span>
+            )}
+            {/* Off here, its own certificate listed all the same (W3): writers write to it, and nothing here reads it. */}
+            {s.listed && (
+              <span className="note" data-testid="messages-seedelf-listed">
+                {t("messages.warn.listedOff")}
               </span>
             )}
             {/* Its switch pressed and waiting (O8): said under it, the switch's own label unchanged. */}
@@ -2267,7 +2287,8 @@ function ClearMessages({
         </>
       }
     >
-      <p>{t("messages.warn.clearNote", { network: NETWORKS[network].label })}</p>
+      {/* What it takes down too (the 55h gate's W7): every Seedelf turned on here goes off, and its listing with it. */}
+      <p>{joinSentences([t("messages.warn.clearNote", { network: NETWORKS[network].label }), t("messages.warn.clearSeedelfs")])}</p>
       {error && (
         <p className="error" role="alert">
           {error}

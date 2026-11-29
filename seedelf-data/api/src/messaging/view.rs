@@ -24,17 +24,20 @@
 //!   learns nothing it didn't at the post.
 //!
 //!   **Within a day's budget** ([`KOIOS_BUDGET`]): at most 4,000 requests a
-//!   day, below the public tier's 5,000 for one address, of which the
-//!   re-check never takes the last 1,000, kept for posts, so a round takes
-//!   as many days as the budget needs, and no one address's posts take more
-//!   than 100 (round 3's R-A). A post's ask is charged to its address's
-//!   window as it goes, whatever comes of it, as a kept short envelope is.
-//!   So neither the re-check nor one address keeps another's post from its
-//!   check; many addresses together can still spend the day, and a post
-//!   then waits for the next. The day's count is saved with preprod's list
-//!   (`list::KoiosDay`), so a restart doesn't give it again; the addresses'
-//!   shares are in memory alone. A 429 stops every request for its
-//!   `Retry-After`, or an hour, and so does a run of 5 failures.
+//!   day, below the public tier's 5,000 for one address. Posts always
+//!   leave room for the re-check's 1,000, what of them it hasn't asked yet
+//!   (55h's relay R3), and the re-check, past them, never takes the last
+//!   1,000, kept for posts, so a round takes as many days as the budget
+//!   needs; and no one address's posts take more than 100 (round 3's R-A).
+//!   A post's ask is charged to its address's window as it goes, whatever
+//!   comes of it, as a kept short envelope is. So neither the re-check nor
+//!   one address keeps another's post from its check, and posts never keep
+//!   the re-check from its share; many addresses together can still spend
+//!   what's posts', and a post then waits for the next day.
+//!   The day's counts are saved with preprod's list (`list::KoiosDay`), so a
+//!   restart doesn't give them again; the addresses' shares are in memory
+//!   alone. A 429 stops every request for its `Retry-After`, or an hour, and
+//!   so does a run of 5 failures.
 //!
 //! A view that can't be read now is [`Unreadable`]: the post is a 503, and
 //! no certificate is ever listed unchecked.
@@ -311,9 +314,14 @@ const KOIOS_ANSWER_MOST: usize = 256 * 1024;
 pub struct Budget {
     /// Requests, at most.
     pub a_day: u32,
-    /// Of them, the last this many are posts' alone: the re-check stops
-    /// short of them, so it never keeps a post from its check.
+    /// Of them, the last this many are posts': the re-check stops short of
+    /// them once it's asked its own share, so it never keeps a post from its
+    /// check.
     pub for_posts: u32,
+    /// And this many are the re-check's: posts always leave room for what
+    /// of them it hasn't asked yet, so they never keep it from its round
+    /// (55h's relay R3). With none, posts may take the whole day.
+    pub for_recheck: u32,
     /// The most one address's posts ask (`super::address_key`): no address
     /// spends the day for the rest (round 3's R-A).
     pub per_address: u32,
@@ -321,14 +329,18 @@ pub struct Budget {
 
 /// The relay's budget [choice]: Koios's public tier allows one address
 /// 5,000 requests a day, and the relay keeps under it, leaving the rest to
-/// whatever else shares the droplet's address. The re-check takes at most
-/// 3,000, so a round of more Seedelfs than that takes days. One address
+/// whatever else shares the droplet's address. The re-check has 1,000
+/// whatever posts ask, so posts from many addresses never stop a round, and
+/// past them it never takes the last 1,000, so it takes at most 3,000 and
+/// a round of more Seedelfs than that takes days. Posts have at least
+/// 1,000, and at most 3,000 while the re-check hasn't asked. One address
 /// asks at most 100, a fortieth of the day: a wallet asks once for each
 /// Seedelf it turns on, and again only while its mint isn't on Koios yet,
 /// so many wallets behind one address fit in it.
 pub const KOIOS_BUDGET: Budget = Budget {
     a_day: 4_000,
     for_posts: 1_000,
+    for_recheck: 1_000,
     per_address: 100,
 };
 
@@ -360,8 +372,8 @@ pub struct Post<'a> {
     pub charge: &'a (dyn Fn() -> Result<(), u64> + Sync),
 }
 
-/// Who asks Koios: a post's check 8, or the re-check, which takes only
-/// what the budget leaves posts.
+/// Who asks Koios: a post's check 8, or the re-check. Each takes only
+/// what the budget leaves the other ([`Budget`]).
 #[derive(Clone, Copy)]
 pub enum Asker<'a> {
     Post(Post<'a>),
@@ -411,6 +423,8 @@ struct Spent {
     /// Its Unix day.
     day: i64,
     asked: u32,
+    /// Of them, the re-check's: the rest are posts'.
+    rechecked: u32,
     /// What each address's posts asked of it, in memory alone and gone with
     /// the day: at most `asked` addresses.
     by_address: HashMap<IpAddr, u32>,
@@ -505,19 +519,24 @@ impl Koios {
         KoiosDay {
             day: spent.day,
             asked: spent.asked,
+            rechecked: spent.rechecked,
         }
     }
 
     /// The day's asks as a list saved them, at start: a restart within the
     /// day doesn't give it again. Never the addresses' shares, which aren't
-    /// saved.
+    /// saved. A list saved before the re-check's were counted apart says
+    /// none were (a version 1 file), so that day the re-check has its whole
+    /// share again.
     pub fn resume(&self, saved: KoiosDay) {
         let mut spent = self.spent.lock().expect("spent lock");
         if saved.day > spent.day {
             spent.day = saved.day;
             spent.asked = saved.asked;
+            spent.rechecked = saved.rechecked.min(saved.asked);
         } else if saved.day == spent.day {
             spent.asked = spent.asked.max(saved.asked);
+            spent.rechecked = spent.rechecked.max(saved.rechecked).min(spent.asked);
         }
     }
 
@@ -537,9 +556,10 @@ impl Koios {
     }
 
     /// Takes one request of the day's budget for `asker` at `now`, Unix
-    /// seconds, or says how long to wait: every request stopped, or the
-    /// day's share spent until the day ends, the post's address's share
-    /// too. A post's is charged to its window as it's taken, or refused.
+    /// seconds, or says how long to wait: every request stopped, or what the
+    /// day leaves the asker spent ([`Budget`]), until the day ends, the
+    /// post's address's share too. A post's is charged to its window as it's
+    /// taken, or refused.
     fn take(&self, asker: Asker<'_>, now: i64) -> Result<(), Failure> {
         let mut spent = self.spent.lock().expect("spent lock");
         if now < spent.until {
@@ -550,14 +570,25 @@ impl Koios {
         if day > spent.day {
             spent.day = day;
             spent.asked = 0;
+            spent.rechecked = 0;
             spent.by_address.clear();
         }
         let tomorrow = ((day + 1) * 86_400 - now) as u64;
-        let most = match asker {
-            Asker::Post(_) => self.budget.a_day,
-            Asker::Recheck => self.budget.a_day.saturating_sub(self.budget.for_posts),
+        let budget = self.budget;
+        let may = match asker {
+            // Room left for what the re-check hasn't asked of its share.
+            Asker::Post(_) => {
+                let unasked = budget.for_recheck.saturating_sub(spent.rechecked);
+                spent.asked.saturating_add(unasked) < budget.a_day
+            }
+            // Short of posts' last, or within its own share.
+            Asker::Recheck => {
+                spent.asked < budget.a_day
+                    && (spent.asked.saturating_add(budget.for_posts) < budget.a_day
+                        || spent.rechecked < budget.for_recheck)
+            }
         };
-        if spent.asked >= most {
+        if !may {
             return Err(Failure::Waiting(tomorrow));
         }
         if let Asker::Post(post) = asker {
@@ -569,6 +600,9 @@ impl Koios {
             spent.by_address.insert(post.address, mine + 1);
         }
         spent.asked += 1;
+        if let Asker::Recheck = asker {
+            spent.rechecked += 1;
+        }
         Ok(())
     }
 
@@ -891,6 +925,70 @@ mod tests {
             Koios::with("http://127.0.0.1:1/api/v1", KOIOS_DEADLINE, Duration::ZERO).unwrap();
         none.keep(b"dave", (None, 10));
         assert_eq!(none.kept_answers(), 0);
+    }
+
+    /// The day's budget between posts and the re-check (55h's relay R3), a
+    /// day of 10 with 3 each's: posts first leave the re-check its 3, and it
+    /// takes them; the re-check first stops short of posts' last 3, and they
+    /// take them; posts part way, the re-check takes its 3 past where it
+    /// would have stopped, and posts the rest. Its asks are saved with the
+    /// day, and a version 1 list's none give it its share again.
+    #[test]
+    fn posts_and_the_recheck_each_keep_their_share_of_the_day() {
+        let koios = Koios::with("http://127.0.0.1:1/api/v1", KOIOS_DEADLINE, KOIOS_KEPT)
+            .unwrap()
+            .with_budget(Budget {
+                a_day: 10,
+                for_posts: 3,
+                for_recheck: 3,
+                per_address: 100,
+            });
+        let now = 1_800_000_000;
+        let charge = || -> Result<(), u64> { Ok(()) };
+        let post = Asker::Post(Post {
+            address: "203.0.113.7".parse().unwrap(),
+            charge: &charge,
+        });
+        // How many `asker` takes at `now` before it's refused.
+        let takes = |asker: Asker<'_>, now: i64| {
+            (0..20)
+                .take_while(|_| koios.take(asker, now).is_ok())
+                .count()
+        };
+        let day = |n: i64| now + n * 86_400;
+        assert_eq!((takes(post, day(0)), takes(Asker::Recheck, day(0))), (7, 3));
+        assert_eq!(
+            koios.day(),
+            KoiosDay {
+                day: day(0).div_euclid(86_400),
+                asked: 10,
+                rechecked: 3
+            }
+        );
+        assert_eq!((takes(Asker::Recheck, day(1)), takes(post, day(1))), (7, 3));
+        for _ in 0..5 {
+            assert!(koios.take(post, day(2)).is_ok());
+        }
+        assert_eq!((takes(Asker::Recheck, day(2)), takes(post, day(2))), (3, 2));
+        // A restart within the day: the re-check's asks come back with it;
+        // a version 1 list says none, and the re-check has its 3 again.
+        let saved = koios.day();
+        for (rechecked, more) in [(saved.rechecked, 0), (0, 3)] {
+            let again = Koios::with("http://127.0.0.1:1/api/v1", KOIOS_DEADLINE, KOIOS_KEPT)
+                .unwrap()
+                .with_budget(koios.budget);
+            again.resume(KoiosDay {
+                asked: 7,
+                rechecked,
+                ..saved
+            });
+            let takes = |asker: Asker<'_>| {
+                (0..20)
+                    .take_while(|_| again.take(asker, day(2)).is_ok())
+                    .count()
+            };
+            assert_eq!(takes(Asker::Recheck), more, "{rechecked}");
+        }
     }
 
     /// The names answer's rows: every Seedelf token in a row has its row's

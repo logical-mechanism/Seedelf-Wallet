@@ -3226,5 +3226,11 @@
   "worker.messaging.listOffline": "machine",
   "worker.messaging.listPaused": "machine",
   "worker.messaging.listDayRead": "machine",
-  "worker.messaging.listUnviewed": "machine"
+  "worker.messaging.listUnviewed": "machine",
+  "messages.warn.withdrawing_other": "machine",
+  "messages.warn.listedOff": "machine",
+  "messages.warn.clearSeedelfs": "machine",
+  "settings.remove.warn.withdrawing_other": "machine",
+  "messages.warn.withdrawalsChecking": "machine",
+  "settings.remove.warn.withdrawalsChecking": "machine"
 }

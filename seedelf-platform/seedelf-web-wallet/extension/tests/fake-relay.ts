@@ -17,7 +17,12 @@
 // certificate the list holds (F10): an `already`'s may be another posting's
 // bytes. Check 3″ refuses a Seedelf at its register once its withdrawn
 // digests and its listed certificates are 128 together, as the relay counts
-// them (list.rs `too_often`). A path spelled with a percent-encoding is a 400,
+// them (list.rs `too_often`), and a Seedelf's name, whatever its register,
+// once its certificates listed, its removals still on the list and the
+// registers it has a withdrawn record at (each once) are 16 together
+// (`name_too_often`, the 55h gate's R1), in the same words. A
+// certificate it drops for the chain (`removeCertificate`) is retired as a
+// withdrawn one is (R2): its bytes are never listed again. A path spelled with a percent-encoding is a 400,
 // and a body past its route's longest a 413, as the edge's. The list's cap
 // counts its removals and withdrawn digests too, each withdrawn digest as its
 // first 8 bytes and each withdrawn Seedelf's record once, and check 3′ looks
@@ -55,11 +60,15 @@ const NETWORK_BYTE: Record<string, number> = { preprod: 0x00, mainnet: 0x01 };
 /** The most a list page holds (§21.7): 64 KiB of entries. */
 const LIST_PAGE_BYTES = 64 * 1024;
 
-/** One entry of a pool's certificate list, in its sequence: a certificate (kind 1), or a removal (kind 2). */
+/**
+ * One entry of a pool's certificate list, in its sequence: a certificate (kind 1), or a removal (kind 2), with the name
+ * (hex) of the Seedelf whose certificate it took down, as the relay keeps it for check 3″'s count by name (R1).
+ */
 interface ListEntry {
   number: bigint;
   kind: 1 | 2;
   bytes: Uint8Array;
+  name?: string;
 }
 
 interface Held {
@@ -120,6 +129,13 @@ export interface FakeRelay {
    */
   withdrawnMost: number;
   /**
+   * Check 3″'s bound by name (the 55h gate's R1): the most a Seedelf name, whatever its registers, has of certificates
+   * listed, removals still on the list and registers with a withdrawn record (each once), together, 16 as the relay's
+   * (list.rs `MOST_FOR_A_NAME`). Nothing ages out here: the relay's removals go within 7 to 8 days, and a record with
+   * its Seedelf's last withdrawn digest.
+   */
+  nameMost: number;
+  /**
    * Renumbers every entry of `pool`'s list above a new `forgotten`, as the relay's compaction and an unclean restore do:
    * a reader with an older cursor gets one gap, starts again from the oldest and reads forward.
    */
@@ -159,7 +175,10 @@ export interface FakeRelay {
   listGapOnce: boolean;
   /** Puts `certificate` (hex) in `pool`'s list as if posted, whatever its checks. */
   putCertificate(pool: NetworkName, certificate: string): void;
-  /** Takes `certificate` (hex) off `pool`'s list, a removal in its place, as for a Seedelf no longer at its register. */
+  /**
+   * Takes `certificate` (hex) off `pool`'s list, a removal in its place, as the relay's chain check does for a Seedelf
+   * no longer at its register: its digest retired as a withdrawn one's (the 55h gate's R2), never listed again.
+   */
   removeCertificate(pool: NetworkName, certificate: string): void;
   /** The certificates `pool`'s list holds now (hex), in its order. */
   certificatesIn(pool: NetworkName): string[];
@@ -251,6 +270,7 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
     lists: new Map(),
     listCap: 8 * 1024 * 1024,
     withdrawnMost: 128,
+    nameMost: 16,
     listPageCount: 1000,
     listGapOnce: false,
     now: () => clock.now,
@@ -284,7 +304,7 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
       list(pool).push(bytesOf(certificate));
     },
     removeCertificate(pool, certificate) {
-      list(pool).remove(bytesOf(certificate));
+      list(pool).remove(bytesOf(certificate), true);
     },
     renumberList(pool) {
       const { at } = list(pool);
@@ -406,7 +426,11 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
     return json(200, { kept: "new", expires: Math.floor((kept.came + HOLD_MS) / 1000) });
   }
 
-  /** `name`'s certificate list: what it holds, a certificate taken, one taken off with a removal in its place. */
+  /**
+   * `name`'s certificate list: what it holds, a certificate taken, one taken off with a removal in its place, which
+   * names its Seedelf; `retire`, its digest withdrawn for good (a withdrawal's, or the chain's, R2), at its Seedelf and
+   * register as list.rs keeps it, counted for check 3″.
+   */
   function list(name: string) {
     let pool = relay.lists.get(name);
     if (!pool) relay.lists.set(name, (pool = { entries: [], next: 5_000_000n, forgotten: 4_999_999n, withdrawn: new Set(), withdrawnAt: new Map() }));
@@ -416,12 +440,16 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
       push(certificate: Uint8Array) {
         at.entries.push({ number: at.next++, kind: 1, bytes: certificate });
       },
-      remove(certificate: Uint8Array) {
+      remove(certificate: Uint8Array, retire: boolean) {
         const digest = hexOf(listingDigest(name, certificate));
         const i = at.entries.findIndex((e) => e.kind === 1 && hexOf(listingDigest(name, e.bytes)) === digest);
         if (i < 0) return;
+        const shape = shapeOf(name, at.entries[i]!.bytes)!;
         at.entries.splice(i, 1);
-        at.entries.push({ number: at.next++, kind: 2, bytes: bytesOf(digest) });
+        at.entries.push({ number: at.next++, kind: 2, bytes: bytesOf(digest), name: shape.name });
+        if (!retire) return;
+        at.withdrawn.add(withdrawnKey(shape.seedelf, digest));
+        at.withdrawnAt.set(shape.seedelf, (at.withdrawnAt.get(shape.seedelf) ?? 0) + 1);
       },
       at,
     };
@@ -485,8 +513,12 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
     // 3′. Not withdrawn: bytes a withdrawal took down are never listed again, looked for at their Seedelf and register.
     if (pool.at.withdrawn.has(withdrawnKey(shape.seedelf, hexOf(listingDigest(name, certificate))))) return json(409, { error: "withdrawn" });
     // 3″. Not withdrawn too often: fewer than 128 withdrawn digests and listed certificates together for its Seedelf
-    // and register, so every one listed can be withdrawn.
-    if ((pool.at.withdrawnAt.get(shape.seedelf) ?? 0) + held.filter((h) => h.seedelf === shape.seedelf).length >= relay.withdrawnMost) {
+    // and register, so every one listed can be withdrawn; and fewer than 16 of its Seedelf's name, whatever their
+    // registers (R1): its certificates listed, its removals still on the list, and the registers it has a withdrawn
+    // record at, each once, so a list-then-withdraw loop can't fill the list.
+    const withdrawnAtName = [...pool.at.withdrawnAt.keys()].filter((seedelf) => seedelf.slice(2, 2 + 2 * Number.parseInt(seedelf.slice(0, 2), 16)) === shape.name).length;
+    const byName = pool.at.entries.filter((e) => (e.kind === 2 ? e.name : shapeOf(name, e.bytes)?.name) === shape.name).length + withdrawnAtName;
+    if ((pool.at.withdrawnAt.get(shape.seedelf) ?? 0) + held.filter((h) => h.seedelf === shape.seedelf).length >= relay.withdrawnMost || byName >= relay.nameMost) {
       return json(409, { error: "this Seedelf was withdrawn too often at this register: move it to list it again" });
     }
     // 4. The price and the address's window, as a 512-byte envelope's.
@@ -553,14 +585,11 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
     // A save that fails: the certificate went for a removal, and is put back after it, at the next number.
     if (relay.saveFails) {
       relay.saveFails--;
-      pool.remove(held.bytes);
+      pool.remove(held.bytes, false);
       pool.push(held.bytes);
       return json(503, { error: "can't save now" }, { "retry-after": "60" });
     }
-    pool.remove(held.bytes);
-    const seedelf = shapeOf(name, held.bytes)!.seedelf;
-    pool.at.withdrawn.add(withdrawnKey(seedelf, digest));
-    pool.at.withdrawnAt.set(seedelf, (pool.at.withdrawnAt.get(seedelf) ?? 0) + 1);
+    pool.remove(held.bytes, true);
     return json(200, { withdrawn: true });
   }
 

@@ -101,7 +101,8 @@ function service(p: Omit<Party, "messaging" | "restart">, relay: FakeRelay, dire
 }
 
 async function party(words: number, relay: FakeRelay, directory: Directory, seedelf?: string, budgetBytes?: number): Promise<Party> {
-  const t = testWallet({ local: memoryArea(), session: memoryArea(), clock });
+  // A messaging key for each network the preferences open, as the wallet derives one for each it's open on.
+  const t = testWallet({ local: memoryArea(), session: memoryArea(), clock, messagingNetworks: BOTH_OPEN });
   await t.wallet.create(phrase(words), PASSWORD);
   const store = new PrivateStore({ wallet: t.wallet, local: t.local });
   const preferences = new PreferencesService(t.local, BOTH_OPEN);
@@ -139,7 +140,7 @@ async function party(words: number, relay: FakeRelay, directory: Directory, seed
     });
     base.own.push({ name: seedelf, register });
     directory.set(seedelf, register);
-    // Minted in this browser, under that register: it takes first messages by itself (the 1.10.0 gate's W8).
+    // Minted in this browser, under that register: its own to show (the 1.10.0 gate's W8), and to turn on (`pair`).
     await rememberRegister(store, "preprod", seedelf, register);
   }
   // One object: what a test changes on the party (its Seedelfs, its kept view) is what its service reads.
@@ -149,7 +150,10 @@ async function party(words: number, relay: FakeRelay, directory: Directory, seed
   return p;
 }
 
-/** Two wallets, Messages on for preprod, Bob holding a Seedelf. */
+/**
+ * Two wallets, Messages on for preprod, each holding a Seedelf, turned on by its own switch as the user does (the 55h
+ * gate's W8: none takes messages by itself).
+ */
 async function pair(budgetBytes?: number) {
   const relay = fakeRelay(clock);
   const directory: Directory = new Map();
@@ -159,8 +163,15 @@ async function pair(budgetBytes?: number) {
   await bob.messaging.switch("preprod", true);
   await alice.messaging.whenIdle();
   await bob.messaging.whenIdle();
+  for (const p of [alice, bob]) await seedelfsOn(p);
   relay.calls.length = 0;
   return { relay, directory, alice, bob };
+}
+
+/** Turns on each of `p`'s Seedelfs by its own switch, Messages on (W8). */
+async function seedelfsOn(p: Party) {
+  for (const s of p.own) await p.messaging.answerAt("preprod", s.name, s.register, true);
+  await p.messaging.whenIdle();
 }
 
 /** Syncs `p` and waits for everything it started. */
@@ -690,6 +701,8 @@ describe("Seedelf Messaging in the worker", { timeout: 30_000 }, () => {
     await Promise.all([alice.messaging.switch("preprod", true), alice.messaging.switch("mainnet", true)]);
     await alice.messaging.whenIdle();
     expect((await alice.preferences.get()).messaging).toEqual({ preprod: true, mainnet: true });
+    // Her Seedelf turned on by its own switch: its certificate posted (W8).
+    await seedelfsOn(alice);
     await alice.messaging.switch("mainnet", false);
     await alice.messaging.whenIdle();
     expect(alice.alarm.on).toBe(true);

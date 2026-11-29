@@ -4,6 +4,7 @@
 mod adversarial;
 mod certificate;
 mod certificate_mutants;
+mod certificate_nonces;
 mod far;
 mod first_contact;
 mod keys_proof;

@@ -20,7 +20,8 @@ use seedelf_data_api::messaging::certificate::{
     NETWORK_PREPROD, POLICY, check_shape, listing_digest,
 };
 use seedelf_data_api::messaging::list::{
-    Item, Key, List, Listed, MOST_WITHDRAWN, REMOVALS_KEPT_DAYS, Snapshot, Unlisted, seedelf_key,
+    Item, Key, List, Listed, MOST_FOR_A_NAME, MOST_WITHDRAWN, REMOVALS_KEPT_DAYS, Snapshot,
+    Unlisted, seedelf_key,
 };
 use seedelf_data_api::messaging::pool::{GAP, MORE};
 
@@ -290,28 +291,35 @@ fn a_list_lost_after_a_crash_numbers_above_every_cursor_through_a_clean_restart(
 /// (it's present) don't. Each is 8 bytes (round 3's R-B), so a Seedelf's
 /// most, 128, is 1 KiB, and its record (name and register) once: about a
 /// quarter of what 32-byte digests made it, so filling a list for good takes
-/// four times the Seedelfs.
+/// four times the Seedelfs. Its name takes 15 a week beside its record
+/// (55h's relay F1), so 128 take nine.
 #[test]
 fn a_seedelfs_withdrawn_digests_take_8_bytes_each_and_its_record_once() {
     let seedelfs = 3u32;
     let mut list = List::new(MICROS);
     // Each Seedelf's owner posts and withdraws, a fresh m_S each time,
-    // until the relay takes no more for it there.
-    for seedelf in 0..seedelfs {
-        for value in 0..MOST_WITHDRAWN as u32 {
+    // until the relay takes no more for it there: 15 a week, its record the
+    // name's 16th, each week's removals gone by the next.
+    let mut day = DAY;
+    for value in 0..MOST_WITHDRAWN as u32 {
+        if value > 0 && value % (MOST_FOR_A_NAME as u32 - 1) == 0 {
+            day += REMOVALS_KEPT_DAYS + 1;
+            list.compact(day);
+        }
+        for seedelf in 0..seedelfs {
             let bytes = shaped(seedelf, value);
             let digest = listing_digest(POOL, &bytes);
             assert_eq!(
                 list.insert(digest, key_of(&bytes), &bytes, CAP),
                 Ok(Listed::New)
             );
-            assert!(list.withdraw(&digest, DAY));
+            assert!(list.withdraw(&digest, day));
         }
     }
     assert_eq!(list.certificates(), 0);
     assert_eq!(list.withdrawals(), seedelfs as usize * MOST_WITHDRAWN);
     // A week and a day: the removals go, the digests stay.
-    list.compact(DAY + REMOVALS_KEPT_DAYS + 1);
+    list.compact(day + REMOVALS_KEPT_DAYS + 1);
     // 8 bytes a digest (`list::WITHDRAWN_LEN`), and `shaped`'s 4-byte name:
     // a record of 1 + 4 + 96.
     let each = MOST_WITHDRAWN * 8 + 1 + 4 + 96;
@@ -348,4 +356,165 @@ fn a_seedelfs_withdrawn_digests_take_8_bytes_each_and_its_record_once() {
             Err(Unlisted::Withdrawn)
         );
     }
+}
+
+/// A version 1 list file, as the build before 55h's fixes wrote it, part by
+/// part: `shaped(3, 0)` listed, `shaped(1, 0)` withdrawn on `DAY`,
+/// `shaped(2, 0)` dropped by the chain check on the day after (which kept
+/// no digest then), the re-check after a key of 7s, and Koios's next day
+/// with 9 asks. Its SHA-256 is that of the bytes that build's
+/// `Snapshot::encode` wrote for that list.
+fn version_1_file() -> Vec<u8> {
+    let number = |n: u64| (0x0006_6517_2898_8000u64 + n).to_be_bytes();
+    let removal = |n: u64, seedelf: u32, day: u32| {
+        [
+            &number(n)[..],
+            &[2, 0, 36],
+            &listing_digest(POOL, &shaped(seedelf, 0)),
+            &day.to_be_bytes(),
+        ]
+        .concat()
+    };
+    let file = [
+        // Version 1, next, forgotten, 3 entries.
+        &[1][..],
+        &number(5),
+        &(u64::from_be_bytes(number(0)) - 1).to_be_bytes(),
+        &3u32.to_be_bytes(),
+        // The certificate, kind 1, 276 bytes.
+        &number(2),
+        &[1, 1, 20],
+        &shaped(3, 0),
+        &removal(3, 1, DAY),
+        &removal(4, 2, DAY + 1),
+        // One withdrawn Seedelf: its 4-byte name, its register, one digest.
+        &1u32.to_be_bytes(),
+        &[4, 0, 0, 0, 1],
+        &[0x11; 96],
+        &[1],
+        &listing_digest(POOL, &shaped(1, 0))[..8],
+        // The re-check began at 1,800,000,000 and is after the 7s' key.
+        &1_800_000_000i64.to_be_bytes(),
+        &[2],
+        &[7; 32],
+        // Koios's day and its asks.
+        &i64::from(DAY + 1).to_be_bytes(),
+        &9u32.to_be_bytes(),
+    ]
+    .concat();
+    use sha2::{Digest, Sha256};
+    let sum: String = Sha256::digest(&file)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        sum,
+        "eec0d27d00a0aec9d20eab934755245d6eb0160025a56d8fac7fa24202714406"
+    );
+    file
+}
+
+/// A version 1 file is read, never set aside (55h's fixes): the relay ran
+/// on one, and setting it aside forgets its withdrawals. Its certificate is
+/// listed, its withdrawn digest refused, its re-check's place and Koios's
+/// day kept, its removals there, counting for no name, and its withdrawn
+/// record counting for its own, a record holding its name in version 1
+/// too; a save writes it as version 2, which reads back the same. Read from the state directory by
+/// the relay, it's restored in place, nothing moved aside, and a restart
+/// that changed nothing reads it again.
+#[test]
+fn a_version_1_file_is_read_and_its_withdrawals_kept() {
+    use seedelf_data_api::messaging::list::{KoiosDay, Recheck, RoundAt};
+    let file = version_1_file();
+    for clean in [true, false] {
+        let snapshot = Snapshot::decode(&file).expect("a version 1 snapshot");
+        let mut list = List::restore(snapshot, clean, POOL, NETWORK_PREPROD, MICROS).unwrap();
+        assert_eq!(
+            (list.certificates(), list.len(), list.withdrawals()),
+            (1, 3, 1)
+        );
+        assert_eq!(
+            held(&list).into_values().collect::<Vec<_>>(),
+            vec![shaped(3, 0)]
+        );
+        assert_eq!(
+            list.recheck(),
+            Recheck {
+                began: 1_800_000_000,
+                at: RoundAt::After([7; 32])
+            }
+        );
+        assert_eq!(
+            list.koios_day(),
+            KoiosDay {
+                day: i64::from(DAY + 1),
+                asked: 9,
+                rechecked: 0
+            }
+        );
+        // Seedelf 1 its record, 2 nothing (its removal names none), 3 its
+        // certificate.
+        for (seedelf, named) in [(1u32, 1), (2, 0), (3, 1)] {
+            assert_eq!(list.named(&seedelf.to_be_bytes()), named, "{seedelf}");
+        }
+        let withdrawn = shaped(1, 0);
+        assert_eq!(
+            list.insert(
+                listing_digest(POOL, &withdrawn),
+                key_of(&withdrawn),
+                &withdrawn,
+                CAP
+            ),
+            Err(Unlisted::Withdrawn)
+        );
+        // Saved again, as version 2: the same list.
+        let again = list.snapshot().encode();
+        assert_eq!(again[0], 2);
+        let back = List::restore(
+            Snapshot::decode(&again).unwrap(),
+            true,
+            POOL,
+            NETWORK_PREPROD,
+            MICROS,
+        )
+        .unwrap();
+        assert_eq!(held(&back), held(&list));
+        assert_eq!((back.len(), back.withdrawals()), (3, 1));
+        assert_eq!(back.koios_day(), list.koios_day());
+        // Its removals go in their week, as ever.
+        let mut back = back;
+        assert_eq!(back.compact(DAY + 1 + REMOVALS_KEPT_DAYS + 1), 2);
+    }
+    // From the state directory: restored in place, nothing moved aside.
+    let dir = std::env::temp_dir().join(format!("seedelf-relay-list-v1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("messaging-preprod.list"), &file).unwrap();
+    std::fs::write(dir.join("messaging-preprod.list.clean"), b"").unwrap();
+    for _ in 0..2 {
+        let relay = seedelf_data_api::messaging::Relay::new(Some(&dir));
+        let health = relay.health();
+        assert_eq!(
+            (
+                &health["preprod"]["certificates"],
+                &health["preprod"]["withdrawn"]
+            ),
+            (&1.into(), &1.into())
+        );
+        relay.save(true);
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert!(
+            !names.iter().any(|name| name.contains("unreadable")),
+            "{names:?}"
+        );
+        // Nothing changed, so nothing was written over it.
+        assert_eq!(
+            std::fs::read(dir.join("messaging-preprod.list")).unwrap(),
+            file
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

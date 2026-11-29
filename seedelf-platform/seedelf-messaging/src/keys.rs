@@ -61,6 +61,18 @@ impl SecretKey {
         // Only canonical nonzero bytes are ever stored, so this can't fail.
         Option::from(Scalar::from_bytes_be(&self.bytes)).expect("a stored key is canonical")
     }
+
+    /// Whether `other` is the same key, in a time that doesn't depend on where
+    /// two keys differ: every byte is compared, never stopping at the first
+    /// that differs (the certificate's `SameKey`).
+    pub(crate) fn same_as(&self, other: &SecretKey) -> bool {
+        let differ = self
+            .bytes
+            .iter()
+            .zip(other.bytes.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b));
+        std::hint::black_box(differ) == 0
+    }
 }
 
 impl fmt::Debug for SecretKey {
