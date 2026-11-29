@@ -3601,5 +3601,6 @@
   "settings.remove.warn.listed": "machine",
   "worker.messaging.listOffline": "machine",
   "worker.messaging.listPaused": "machine",
-  "worker.messaging.listDayRead": "machine"
+  "worker.messaging.listDayRead": "machine",
+  "worker.messaging.listUnviewed": "machine"
 }

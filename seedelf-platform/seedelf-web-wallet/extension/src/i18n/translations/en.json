@@ -3413,5 +3413,6 @@
   "settings.remove.warn.listed": "Your Seedelfs taking messages stay listed after this: turn Messages off first.",
   "worker.messaging.listOffline": "Can't reach the server to see whether that Seedelf takes messages. Try again shortly.",
   "worker.messaging.listPaused": "Messages are paused, so a first message can't be written now.",
-  "worker.messaging.listDayRead": "This connection has reached its reading limit for the day. Try again later."
+  "worker.messaging.listDayRead": "This connection has reached its reading limit for the day. Try again later.",
+  "worker.messaging.listUnviewed": "Still finding your Seedelfs. Try again shortly."
 }

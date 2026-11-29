@@ -3225,5 +3225,6 @@
   "settings.remove.warn.listed": "メッセージを受け取っているあなたの Seedelf は、この後も一覧に載ったままです。先にメッセージをオフにしてください。",
   "worker.messaging.listOffline": "サーバーに接続できないため、その Seedelf がメッセージを受け取るか確認できません。少ししてからもう一度お試しください。",
   "worker.messaging.listPaused": "メッセージは一時停止中のため、今は最初のメッセージを書けません。",
-  "worker.messaging.listDayRead": "この接続は今日の読み込みの上限に達しました。後でもう一度お試しください。"
+  "worker.messaging.listDayRead": "この接続は今日の読み込みの上限に達しました。後でもう一度お試しください。",
+  "worker.messaging.listUnviewed": "まだ Seedelf を確認しています。少ししてからもう一度お試しください。"
 }

@@ -3601,5 +3601,6 @@
   "settings.remove.warn.listed": "Después de esto, tus Seedelfs que reciben mensajes seguirán en la lista: desactiva Mensajes primero.",
   "worker.messaging.listOffline": "No se puede contactar con el servidor para ver si ese Seedelf recibe mensajes. Inténtalo de nuevo en un momento.",
   "worker.messaging.listPaused": "Mensajes está en pausa, así que ahora no se puede escribir un primer mensaje.",
-  "worker.messaging.listDayRead": "Esta conexión alcanzó su límite diario de lecturas. Inténtalo de nuevo más tarde."
+  "worker.messaging.listDayRead": "Esta conexión alcanzó su límite diario de lecturas. Inténtalo de nuevo más tarde.",
+  "worker.messaging.listUnviewed": "Todavía se están buscando tus Seedelfs. Inténtalo de nuevo en un momento."
 }
