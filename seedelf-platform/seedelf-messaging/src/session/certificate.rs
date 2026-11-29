@@ -132,6 +132,11 @@ impl Certificate {
     /// One call makes the whole certificate, from one 32-byte aux: k_m over
     /// the statement and aux, then k_x over the statement, T_m and aux. So
     /// one nonce never meets two challenges, whatever the random source does.
+    ///
+    /// It's checked before it's returned, as any reader checks it, or it's
+    /// refused ([`Error::InvalidCertificate`]) and nothing of it leaves. A fault while
+    /// making it (a flipped bit, a corrupted computation) could otherwise give
+    /// a z that, beside a good certificate on the same nonce, hands out x.
     pub fn make(
         spend: &SecretKey,
         messaging: &SecretKey,
@@ -146,7 +151,20 @@ impl Certificate {
         seedelf: &Seedelf,
         draw: &mut dyn Draw,
     ) -> Result<Self, Error> {
-        if spend.register().public_value_bytes() == messaging.register().public_value_bytes() {
+        Self::make_checked(spend, messaging, seedelf, draw, &|_| {})
+    }
+
+    /// [`Certificate::make_with`], with `fault` applied to the proof before
+    /// the check: the tests' way of showing that a corrupted certificate is
+    /// never returned. Everywhere else `fault` does nothing.
+    pub(crate) fn make_checked(
+        spend: &SecretKey,
+        messaging: &SecretKey,
+        seedelf: &Seedelf,
+        draw: &mut dyn Draw,
+        fault: &dyn Fn(&mut CertificateProof),
+    ) -> Result<Self, Error> {
+        if spend.same_as(messaging) {
             return Err(Error::SameKey);
         }
         if !matches_register(spend, seedelf.register()) {
@@ -171,14 +189,20 @@ impl Certificate {
         });
         let t_x = (g * k_x).to_affine();
         let c = scalar_mod_q(&challenge(&statement, &t_x, &t_m));
-        Ok(Self {
-            handle,
-            proof: CertificateProof {
-                c,
-                z_x: k_x + c * x,
-                z_m: k_m + c * x_m,
-            },
-        })
+        let mut proof = CertificateProof {
+            c,
+            z_x: k_x + c * x,
+            z_m: k_m + c * x_m,
+        };
+        fault(&mut proof);
+        let made = Self { handle, proof };
+        // The check reads only what the certificate shows, so it says nothing
+        // of either key: a z or c changed by a fault gives other commitments
+        // than the hashed ones, and the challenge no longer matches.
+        if !made.verifies() {
+            return Err(Error::InvalidCertificate);
+        }
+        Ok(made)
     }
 
     /// The commitments the proof gives: T_x = [z_x]g_S − [c]u_S and

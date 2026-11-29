@@ -245,6 +245,49 @@ impl Draw for Stuck {
     }
 }
 
+/// A source whose every draw is what `next` returns when it's called: stuck
+/// at a value, a short cycle, or a hostile source that picks each value
+/// from what it has seen so far. Each value is logged. A scalar is the
+/// value reduced mod q (one if that's zero, as [`Draw::scalar`] is
+/// nonzero), and 16 bytes are its first 16.
+pub(crate) struct Scripted<'a> {
+    next: Box<dyn FnMut() -> [u8; 32] + 'a>,
+    log: Vec<[u8; 32]>,
+}
+
+impl<'a> Scripted<'a> {
+    pub(crate) fn new(next: impl FnMut() -> [u8; 32] + 'a) -> Self {
+        Self {
+            next: Box::new(next),
+            log: Vec::new(),
+        }
+    }
+
+    /// The values drawn since the last call, oldest first.
+    pub(crate) fn drain(&mut self) -> Vec<[u8; 32]> {
+        std::mem::take(&mut self.log)
+    }
+}
+
+impl Draw for Scripted<'_> {
+    fn scalar(&mut self) -> Scalar {
+        let scalar = crate::keys::scalar_mod_q(&self.bytes32());
+        if bool::from(ff::Field::is_zero(&scalar)) {
+            Scalar::from(1u64)
+        } else {
+            scalar
+        }
+    }
+    fn bytes16(&mut self) -> [u8; 16] {
+        self.bytes32()[..16].try_into().unwrap()
+    }
+    fn bytes32(&mut self) -> [u8; 32] {
+        let value = (self.next)();
+        self.log.push(value);
+        value
+    }
+}
+
 pub(crate) fn key(label: &str) -> SecretKey {
     SecretKey::from_scalar(test_scalar(label)).unwrap()
 }

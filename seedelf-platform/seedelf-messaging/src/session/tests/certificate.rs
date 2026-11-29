@@ -22,8 +22,8 @@ use crate::relay::{LISTING_STAMP_LABEL, UNLISTING_STAMP_LABEL, listing_digest};
 use crate::session::certificate::{
     CERTIFICATE_GENERATION, CERTIFICATE_LABEL, CERTIFICATE_MAX_LEN, CERTIFICATE_MIN_LEN,
     CERTIFICATE_NONCE_M_LABEL, CERTIFICATE_NONCE_X_LABEL, CERTIFICATE_PROOF_LEN,
-    CERTIFICATE_VERSION, Certificate, WITHDRAWAL_LABEL, WITHDRAWAL_NONCE_LABEL, challenge,
-    nonce_m_message, nonce_x_message, statement,
+    CERTIFICATE_VERSION, Certificate, CertificateProof, WITHDRAWAL_LABEL, WITHDRAWAL_NONCE_LABEL,
+    challenge, nonce_m_message, nonce_x_message, statement,
 };
 use crate::session::seedelf::{
     Chain, HANDLE_BASE_DST, NETWORK_MAINNET, NETWORK_PREPROD, POLICY_LEN, Seedelf,
@@ -797,6 +797,47 @@ fn a_repeated_draw_gives_the_identical_certificate() {
     let other_aux = Certificate::make_with(&x, &x_m, &seedelf, &mut stuck(0xa5)).unwrap();
     assert_ne!(other_aux.commitments().0, once.commitments().0);
     assert_ne!(other_aux.commitments().1, once.commitments().1);
+}
+
+/// A certificate is checked before it leaves the maker (gate 55h). A fault
+/// in any of its three scalars as it's made, a z off by one or a challenge
+/// that isn't its commitments', is refused, so nothing of it is returned: a
+/// faulty certificate beside a good one on the same nonce is two answers to
+/// one nonce, which can give x away. With no fault the checked maker gives
+/// exactly `make_with`'s certificate.
+#[test]
+fn a_faulty_certificate_never_leaves_the_maker() {
+    let (x, x_m) = (spend_key("alice"), key("alice"));
+    let stuck = || Stuck {
+        scalar: Scalar::from(5u64),
+        aux: [0x5a; 32],
+    };
+    let seedelf = seedelf_of("alice", test_chain(), &name(32));
+    let good = Certificate::make_with(&x, &x_m, &seedelf, &mut stuck()).unwrap();
+    let unfaulted = Certificate::make_checked(&x, &x_m, &seedelf, &mut stuck(), &|_| {}).unwrap();
+    assert_eq!(good, unfaulted);
+    type Fault = dyn Fn(&mut CertificateProof);
+    let faults: [(&str, &Fault); 5] = [
+        ("z_x + 1", &|p| p.z_x += Scalar::from(1u64)),
+        ("z_m + 1", &|p| p.z_m += Scalar::from(1u64)),
+        ("c + 1", &|p| p.c += Scalar::from(1u64)),
+        // A fault in the challenge before both sums: each z taken with c + 1,
+        // so both commitments are still the nonces' and only the challenge's
+        // check catches it.
+        ("both z under c + 1", &|p| {
+            p.z_x += spend_key("alice").scalar();
+            p.z_m += key("alice").scalar();
+            p.c += Scalar::from(1u64);
+        }),
+        ("z_x zero", &|p| p.z_x = Scalar::from(0u64)),
+    ];
+    for (label, fault) in faults {
+        assert_eq!(
+            Certificate::make_checked(&x, &x_m, &seedelf, &mut stuck(), fault).err(),
+            Some(Error::InvalidCertificate),
+            "{label}"
+        );
+    }
 }
 
 /// Never a spending proof (§21.4). A certificate's x half is a Schnorr
