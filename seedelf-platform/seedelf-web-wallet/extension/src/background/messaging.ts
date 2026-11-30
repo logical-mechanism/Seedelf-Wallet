@@ -3325,6 +3325,9 @@ export class MessagingService {
     try {
       const switches = (await this.deps.preferences.get()).messaging;
       const unlocked = (await this.deps.wallet.state()) === "unlocked";
+      // A lock's run (sw.ts runs one at every lock and unlock): what the screens were shown, read from sealed records,
+      // let go (`forgetShown`).
+      if (!unlocked) this.forgetShown();
       const on = networks.filter((n) => switches[n]);
       // Every network with the withdrawals' mark (chunk 55's call 9), its switch on or off: one turned off, or a
       // Seedelf turned off, whose withdrawals still wait, or whose intent a lock caught before it was queued (M2).
@@ -8262,6 +8265,18 @@ export class MessagingService {
     }
     this.keepShown(network, inbox, at);
     return inbox;
+  }
+
+  /**
+   * Lets go of what the screens were shown, read from sealed records (chunk 54's *Before Messages opens on mainnet*;
+   * chunk 56's 56c, 56e): the inbox copies the overview answers from (`shown`: each conversation's preview of its last
+   * message, the names the user gave, the requests' listing) and the list's notes of the wallet's own Seedelfs
+   * (`shownList`). Each is kept for one unlock and answers no other, but stayed in the worker's memory after a lock until
+   * the next unlock wrote over it. JavaScript can't overwrite a string in place: dropped, the garbage collector takes it.
+   */
+  private forgetShown(): void {
+    this.shown.clear();
+    this.shownList.clear();
   }
 
   /** Holds a copy of `inbox` as read or written in unlock `at`, for the overview (O8). */
