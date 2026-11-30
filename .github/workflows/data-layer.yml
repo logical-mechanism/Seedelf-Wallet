@@ -12,6 +12,8 @@ on:
       # included" step fails a pull request whose Rust here comes to include
       # one (chunk 51, l2docs#1, l3misc#1, l3still#3).
       - "!seedelf-data/**/*.md"
+      # And its deny.toml, which only advisories.yml reads (web wallet chunk 56's 56h).
+      - "!seedelf-data/deny.toml"
       - ".github/workflows/data-layer.yml"
       # Every file beside it that its build reads (include_str!). What the token pools' checks read (web wallet
       # chunk 34's 34c): the wallet's token list, built in, and the vectors, the node's box spellings (chunk 51,

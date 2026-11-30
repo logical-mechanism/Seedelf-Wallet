@@ -35,9 +35,10 @@ jobs:
   # this one included (workflows.test.ts reads them all), the Lovejoin
   # scripts' .hex files seedelf-verification proves (included by
   # lovejoin_proven_bytes_test.rs; chunk 51, v3#2), and seedelf-platform/ but
-  # its Markdown and the web wallet's media/ (images for posts), which nothing
-  # builds or tests from, except wasm/README.md (readme_test.rs reads its
-  # export table). A test that comes to read another .md file, or a file
+  # its Markdown, the web wallet's media/ (images for posts) and deny.toml
+  # (read by advisories.yml alone; chunk 56's 56h), which nothing builds or
+  # tests from, except wasm/README.md (readme_test.rs reads its export
+  # table). A test that comes to read another .md file, or a file
   # outside seedelf-platform/, names it here too: workflows.test.ts checks what
   # the Rust includes, and what its own checks read from outside, the proofs'
   # tools' test-tools.sh (chunk 51, l2docs#1). The data layer's Rust, which
@@ -75,7 +76,7 @@ jobs:
           # A line a file: its path, and a renamed file's old one after a tab.
           rows=$(gh api --paginate "$FILES" --jq '.[] | [.filename, (.previous_filename // empty)] | @tsv')
           paths=$(tr '\t' '\n' <<<"$rows")
-          covered='/^\.github\/workflows\// || /^seedelf-verification\/Lovejoin\/(Template\/)?Scripts\// || /^seedelf-verification\/test-tools\.sh$/ || /^seedelf-platform\/seedelf-web-wallet\/wasm\/README\.md$/ || (/^seedelf-platform\// && !/\.md$/ && !/^seedelf-platform\/seedelf-web-wallet\/media\//) { hit = 1 } END { exit !hit }'
+          covered='/^\.github\/workflows\// || /^seedelf-verification\/Lovejoin\/(Template\/)?Scripts\// || /^seedelf-verification\/test-tools\.sh$/ || /^seedelf-platform\/seedelf-web-wallet\/wasm\/README\.md$/ || (/^seedelf-platform\// && !/\.md$/ && !/^seedelf-platform\/seedelf-web-wallet\/media\// && !/^seedelf-platform\/deny\.toml$/) { hit = 1 } END { exit !hit }'
           if [ "$BASE" != main ] || [ "$(wc -l <<<"$rows")" -lt "$CHANGED" ] || awk "$covered" <<<"$paths"; then
             echo "platform=true" >> "$GITHUB_OUTPUT"
           else

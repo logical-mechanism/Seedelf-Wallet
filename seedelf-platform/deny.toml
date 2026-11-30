@@ -16,10 +16,11 @@ ignore = [
   # secp256k1 key, so no secret reaches it. The fix, 0.7.6, is one elliptic-curve 0.13 doesn't take.
   { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 under uplc's k256: secp256k1 checks of public data alone" },
   # h2 0.3.26: empty DATA frames queued without limit, low. It comes in under the CLI's warp 0.3 (hyper 0.14), which
-  # serves the signing page on 127.0.0.1 alone, while a transaction waits to be signed: only a process on the same
-  # machine can send it frames, and the most it does is grow that page's memory or stop it. The fix, h2 0.4.16, is
-  # one hyper 0.14 doesn't take, so the way out is warp 0.4. The h2 under reqwest is 0.4.16 already, and this ID
-  # would hide it going back: Cargo.lock only moves it forward.
+  # serves the signing page on 127.0.0.1 alone, from a signing's start until Ctrl-C: only a process on the same
+  # machine can send it frames, and the most it does is grow the CLI's memory or stop it. The fix, h2 0.4.16, is one
+  # hyper 0.14 doesn't take, so the way out is warp 0.4. The h2 under reqwest is 0.4.16 already, and this ID would
+  # hide a lockfile change that took it back below that: an ignore can't name one version of a crate. Look at h2's
+  # line in any change to Cargo.lock.
   { id = "RUSTSEC-2026-0258", reason = "h2 0.3 under the CLI's warp: its signing page listens on 127.0.0.1 alone" },
   # paste: unmaintained. A proc macro pallas-traverse 0.35 runs at build time; none of its code is in what we ship.
   { id = "RUSTSEC-2024-0436", reason = "paste, a build-time proc macro under pallas-traverse 0.35" },
