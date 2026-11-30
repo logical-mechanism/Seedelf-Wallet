@@ -531,8 +531,8 @@ export function repairCantTell(): { wasm: Wasm; cantTell: boolean } {
 }
 
 /**
- * The relay the harness's wallets share: §21.7's certificate list checks a certificate's points and proof with the
- * WebAssembly's own check, as the relay does with its copy of the crate's.
+ * The relay the harness's wallets share: §21.7's certificate list checks a certificate's points and proof, and a
+ * withdrawal's proof, with the WebAssembly's own checks, as the relay does with its copy of the crate's.
  */
 export function checkedRelay(): FakeRelay {
   const relay = fakeRelay(clock);
@@ -540,6 +540,14 @@ export function checkedRelay(): FakeRelay {
   relay.checkCertificate = (pool, certificate) => {
     try {
       return !("refused" in JSON.parse(wasm.messagingCheckCertificate(JSON.stringify({ network: pool, certificate }))));
+    } catch {
+      return false;
+    }
+  };
+  // A withdrawal's proof, against the certificate it names (chunk 55's *Left for 1.10.x*), as the relay's Rust checks it.
+  relay.checkWithdrawal = (pool, certificate, withdrawal) => {
+    try {
+      return !("refused" in JSON.parse(wasm.messagingCheckWithdrawal(JSON.stringify({ network: pool, certificate, withdrawal }))));
     } catch {
       return false;
     }

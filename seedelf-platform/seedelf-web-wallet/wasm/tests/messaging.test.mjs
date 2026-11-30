@@ -21,6 +21,7 @@ import {
   messagingAccept,
   messagingCertificate,
   messagingCheckCertificate,
+  messagingCheckWithdrawal,
   messagingCheckReveal,
   messagingConstants,
   messagingConversationInfo,
@@ -578,6 +579,17 @@ test("a withdrawal takes down the wallet's own certificate only, with its messag
     const identity = certificate.slice(0, certificate.length - 2 * (96 + 48)) + "c0" + "00".repeat(47) + certificate.slice(-2 * 96);
     assert.deepEqual(withdraw(alice.m, identity), { refused: "identity_point" });
     assert.throws(() => messagingWithdrawal(alice.m, JSON.stringify({ network, certificate: "zz" })), /hex/);
+    // As a relay checks it, with no key (messagingCheckWithdrawal): against the certificate it names, and no other.
+    const check = (withdrawal, held) => call(messagingCheckWithdrawal, { network, certificate: held, withdrawal });
+    const named = { digest: made.withdrawal.slice(4, 68) };
+    assert.deepEqual(check(made.withdrawal, certificate), named);
+    assert.deepEqual(check(again.withdrawal, certificate), named);
+    assert.deepEqual(check(made.withdrawal, bob.certificate), { refused: "invalid_withdrawal" });
+    assert.deepEqual(check(flip(made.withdrawal, 97), certificate), { refused: "invalid_withdrawal" });
+    assert.deepEqual(check(flip(made.withdrawal, 0), certificate), { refused: "unsupported_version" });
+    assert.deepEqual(check(made.withdrawal.slice(0, -2), certificate), { refused: "invalid_withdrawal" });
+    assert.deepEqual(check(made.withdrawal, flip(certificate, certificate.length / 2 - 1)), { refused: "invalid_certificate" });
+    assert.throws(() => messagingCheckWithdrawal(JSON.stringify({ network, certificate, withdrawal: "zz" })), /hex/);
     // The other network: its key throws, and its chain doesn't read this certificate.
     const other = network === "preprod" ? "mainnet" : "preprod";
     assert.throws(

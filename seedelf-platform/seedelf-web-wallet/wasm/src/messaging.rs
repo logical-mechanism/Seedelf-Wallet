@@ -1038,6 +1038,49 @@ pub fn check_certificate(request: CheckCertificateRequest) -> Result<Answer<Cert
     )))
 }
 
+/// [`check_withdrawal`]'s request.
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckWithdrawalRequest {
+    /// The network, `preprod` or `mainnet`: the pool the list is from.
+    pub network: String,
+    /// The certificate the list holds under the withdrawal's digest, hex.
+    pub certificate: String,
+    /// The withdrawal's bytes, hex: 98.
+    pub withdrawal: String,
+}
+
+/// A withdrawal that checks against the certificate it names.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WithdrawalChecked {
+    /// The listing digest of the certificate it takes off the list, hex.
+    pub digest: String,
+}
+
+/// Checks a withdrawal against the certificate the list holds under its
+/// digest (protocol.md §21.7), as the relay does before it takes that
+/// certificate off: the certificate must check under the network's chain,
+/// and the withdrawal must read under it, name the certificate's listing
+/// digest and prove x_m on its messaging register. A refusal's code for one
+/// that doesn't. It takes no key. Bytes that aren't hex throw. For relays the
+/// wallet's tests run (chunk 55's *Left for 1.10.x*): the wallet never checks
+/// a withdrawal itself.
+pub fn check_withdrawal(request: CheckWithdrawalRequest) -> Result<Answer<WithdrawalChecked>> {
+    let chain = chain(&request.network)?;
+    let certificate = decode(&request.certificate, "the certificate")?;
+    let withdrawal = decode(&request.withdrawal, "the withdrawal")?;
+    Ok(answer(
+        Certificate::from_bytes(&chain, &certificate).and_then(|certificate| {
+            let withdrawal = Withdrawal::from_bytes(&chain, &withdrawal)?;
+            withdrawal.check(&certificate)?;
+            Ok(WithdrawalChecked {
+                digest: hex::encode(withdrawal.digest()),
+            })
+        }),
+    ))
+}
+
 // ---------------------------------------------------------------------------
 // Requests, deleting and expiring
 // ---------------------------------------------------------------------------
