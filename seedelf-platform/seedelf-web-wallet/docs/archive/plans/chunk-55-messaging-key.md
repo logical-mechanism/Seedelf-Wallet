@@ -1,6 +1,6 @@
 # Chunk 55 · The messaging key
 
-**Status: ✅ 55a merged** (#419): protocol.md §21 specifies the key, the hashed base and the certificate, and joint-security.md argues the two keys, reviewed and attacked (2026-11-26). **✅ 55b to 55e merged** (#420, 2026-11-28): the crate, the relay, the bindings and the worker, through four rounds of review. **✅ 55f merged** (#421, 2026-11-28): the screens. **✅ 55g merged** (#422, 2026-11-28): the models on two keys, with the whole run done (2026-11-29). **✅ 55h, the gate** (2026-11-29, `web-wallet/messaging-key-gate`): five independent reviews, two fix rounds and a review of the merged fixes, the certificate's four checks, every suite, e2e on both builds, and the live two-wallet run with the relay's off-switch drill; it closes chunk 54's 54g for the preprod-only 1.10.0. **Next: 1.10.0's release steps,** then [chunk 56](chunk-56-messaging-mainnet.md). The plan was written 2026-11-26 on `web-wallet/messaging-key` from `main` (828cf7db) and merged as #418. **1.10.0 waits on it:** chunk 54's gate (54g) resumes for the release once this chunk's own gate (55h) is done. Each step gets its own branch, `web-wallet/messaging-key-<step>`, and its own PR from `main`, as chunk 54's steps do.
+**Status: ✅ done (2026-11-29).** **✅ 55a merged** (#419): protocol.md §21 specifies the key, the hashed base and the certificate, and joint-security.md argues the two keys, reviewed and attacked (2026-11-26). **✅ 55b to 55e merged** (#420, 2026-11-28): the crate, the relay, the bindings and the worker, through four rounds of review. **✅ 55f merged** (#421, 2026-11-28): the screens. **✅ 55g merged** (#422, 2026-11-28): the models on two keys, with the whole run done (2026-11-29). **✅ 55h, the gate** (#424, 2026-11-29, `web-wallet/messaging-key-gate`): five independent reviews, two fix rounds and a review of the merged fixes, the certificate's four checks, every suite, e2e on both builds, and the live two-wallet run with the relay's off-switch drill; it closes chunk 54's 54g for the preprod-only 1.10.0. **1.10.0's release steps followed** (#425, and the record, #426), and [chunk 56](../../plans/chunk-56-messaging-mainnet.md) takes Messages to mainnet, with this plan's *Left for 1.10.x* list. The plan was written 2026-11-26 on `web-wallet/messaging-key` from `main` (828cf7db) and merged as #418. **1.10.0 waited on it:** chunk 54's gate (54g) resumed for the release once this chunk's own gate (55h) was done. Each step gets its own branch, `web-wallet/messaging-key-<step>`, and its own PR from `main`, as chunk 54's steps do.
 
 **The idea** came from a suggestion the owner pasted from ChatGPT (2026-11-26): "Maintain a single Seedelf identity while deriving independent spending and messaging secrets from the same recovery phrase using domain-separated HKDF. The spending secret authorizes the messaging public register through a domain-separated Schnorr proof that binds the messaging register to the Seedelf identity, network, and protocol version." It's chunk 54's call 21, the messaging-only key, with the binding made by a signature instead of a second Seedelf, so the handle stays one name.
 
@@ -12,7 +12,7 @@
 - On the public list and spam: "Right now that spam attack exists and having a list of seedelfs that message is just the same thing but focused."
 - On when a certificate is made: "for max safety, a seedelf user that wants messaging needs to create that cert. It could happen when a user turns messaging on, since its off my default. Then if it exists just use it else create teh cert then start messaging."
 
-**The specification stays [protocol.md](../../../seedelf-messaging/docs/protocol.md),** with [construction.md](../../../seedelf-messaging/docs/construction.md), [security.md](../../../seedelf-messaging/docs/security.md) and [joint-security.md](../../../seedelf-messaging/docs/joint-security.md). This plan says what changes, in what order, and what's the owner's to decide. joint-security.md is rewritten first (55a), as the root [CLAUDE.md](../../../../CLAUDE.md) asks of any change to the Seedelf key's uses.
+**The specification stays [protocol.md](../../../../seedelf-messaging/docs/protocol.md),** with [construction.md](../../../../seedelf-messaging/docs/construction.md), [security.md](../../../../seedelf-messaging/docs/security.md) and [joint-security.md](../../../../seedelf-messaging/docs/joint-security.md). This plan says what changes, in what order, and what's the owner's to decide. joint-security.md is rewritten first (55a), as the root [CLAUDE.md](../../../../../CLAUDE.md) asks of any change to the Seedelf key's uses.
 
 **The marks:**
 - **[code]:** read in this repository.
@@ -29,10 +29,10 @@
 
 ## What's already there
 
-- **The key** [code]. x is `seedelf_key_v1_from_entropy(entropy, account)`: HKDF-SHA-256 of the BIP39 seed, salt `seedelf-wallet-v1`, info `seedelf-key` ‖ u32_be(account), 64 bytes reduced mod q. It takes no network, and it's frozen ([derivation.rs](../../../seedelf-crypto/src/derivation.rs), `seedelf_key_v1.json`). The Cardano account is a sibling derivation from the same seed ([keys-and-accounts.md](../keys-and-accounts.md)).
+- **The key** [code]. x is `seedelf_key_v1_from_entropy(entropy, account)`: HKDF-SHA-256 of the BIP39 seed, salt `seedelf-wallet-v1`, info `seedelf-key` ‖ u32_be(account), 64 bytes reduced mod q. It takes no network, and it's frozen ([derivation.rs](../../../../seedelf-crypto/src/derivation.rs), `seedelf_key_v1.json`). The Cardano account is a sibling derivation from the same seed ([keys-and-accounts.md](../../keys-and-accounts.md)).
 - **The worker hands Messages `keys.seedelf`** [code] (`messaging.ts`, `laneKey`), and every `messaging*` export reaches it through `SecretKey::from_scalar` (joint-security.md §4).
 - **x's ten uses** (joint-security.md §4). Messaging's are use 4 (the reveal), 5 (reading), 6 and 6′ (the handshake, continuations), 7's scan tag, and 10 (the keys proof).
-- **Handles are (name, register) pairs** this browser made or the user turned on (W8, W12; [architecture.md](../architecture.md), *Seedelf Messaging*). A first message names one in `to` and proves its base re-randomizes it (protocol.md §2, §3).
+- **Handles are (name, register) pairs** this browser made or the user turned on (W8, W12; [architecture.md](../../architecture.md), *Seedelf Messaging*). A first message names one in `to` and proves its base re-randomizes it (protocol.md §2, §3).
 - **The relay** [code]: seedelf-data's `api/src/messaging/`, a pool per network, kept in memory with a snapshot, stamps priced by traffic, the off switch. It reads no chain (§17).
 - **Nothing of Messages has shipped.** v1 can change in place, as call 16 changed it, and a development build's records are refused by their version (protocol.md §0, §20; chunk 54's call 19).
 
@@ -288,11 +288,11 @@ The design, for the session that builds it (2026-11-26; protocol.md §21.7 and �
 
 **The whole run** (2026-11-29, main at deae035d, the defaults, 3 hours and 2 minutes): every lemma and pair read as it must, nothing warning, but for the eight that had no result on 2026-11-24, again with none. The model's README names them.
 
-### 55h ✅ The gate (2026-11-29, `web-wallet/messaging-key-gate`)
+### 55h ✅ The gate (#424, 2026-11-29, `web-wallet/messaging-key-gate`)
 
 - **This chunk's review** across the crate, the relay, the worker and the screens, then a review of the merged fixes, cross-area.
 - **The live run** between two preprod wallets, and the relay's off-switch drill.
-- **Then chunk 54's 54g resumes** for 1.10.0's release steps. The owner, 2026-11-29: closing 55 closes 54's gate for the preprod-only release too; 1.10.0 ships once 55 is done, and [chunk 56](chunk-56-messaging-mainnet.md) takes Messages to mainnet.
+- **Then chunk 54's 54g resumes** for 1.10.0's release steps. The owner, 2026-11-29: closing 55 closes 54's gate for the preprod-only release too; 1.10.0 ships once 55 is done, and [chunk 56](../../plans/chunk-56-messaging-mainnet.md) takes Messages to mainnet.
 
 **The review (2026-11-29):** five independent Opus reviewers, each with the code and the spec and none of the earlier rounds' findings, by lens: the keys, the worker and the screens, the relay, the privacy claims, and the seams between layers with the regressions outside Messages. Their briefs and reports are in the reviews folder, `1.10.0/gate55h/`, for later passes.
 - **No path to x or x_m,** no static Diffie–Hellman oracle on either, no nonce under two challenges, and no transcript one verifier takes that another does. The byte and HTTP contracts between the spec, the crate, the bindings, the worker, both test relays and the relay agree word for word.
@@ -335,13 +335,13 @@ The design, for the session that builds it (2026-11-26; protocol.md §21.7 and �
 - **The off-switch drill,** through the deploy workflow on the owner's approval: preprod's pool stopped (its page 410, mainnet's 200, `/health` `"partly"`); both wallets showed Messages paused with the hour they'd ask again, asked the relay nothing for four minutes, and kept A's message waiting; started again (`"on"`), each wallet's unlock read again, and A's waiting message went and reached B.
 - **Messages off withdrew each wallet's listing,** A's 9 s after the switch, B's a spacing after its last post (9 minutes), and A's first message to B's Seedelf was refused after. A's page said "Still making sure your Seedelfs are off the list." until Home's reading of the contract landed, since a lock clears the kept view, then cleared within a minute (G1 as built; its slowness on a page left on Messages is chunk 56's).
 
-**Also written:** an independent opinion of the feature (in the reviews folder), and [chunk 56](chunk-56-messaging-mainnet.md)'s plan, which gathers everything left before mainnet.
+**Also written:** an independent opinion of the feature (in the reviews folder), and [chunk 56](../../plans/chunk-56-messaging-mainnet.md)'s plan, which gathers everything left before mainnet.
 
 ## Not in this chunk
 
 - **Rotation.** The generation in the format is there for it.
 - **A key per Seedelf.**
-- **A rate limit on first messages that costs a troll Seedelfs,** a backlog line when this chunk lands. A first message would carry a zero-knowledge proof that its writer holds one of the list's messaging registers, without saying which, and a tag that's the same for one writer to one reader in one period. The reader then takes a few per tag per period, so a flood needs many Seedelfs, each a mint in ADA. It uses x_m alone, and the list is the set it proves membership of. Its cost is to measure: making and checking such a proof takes time that grows with the list, which a troll could turn on the reader. Block, on chunk 54's 1.10.x list, comes first.
+- **A rate limit on first messages that costs a troll Seedelfs,** now a line in the [backlog](../../backlog.md#messages). A first message would carry a zero-knowledge proof that its writer holds one of the list's messaging registers, without saying which, and a tag that's the same for one writer to one reader in one period. The reader then takes a few per tag per period, so a flood needs many Seedelfs, each a mint in ADA. It uses x_m alone, and the list is the set it proves membership of. Its cost is to measure: making and checking such a proof takes time that grows with the list, which a troll could turn on the reader. Block, on chunk 54's 1.10.x list, comes first.
 - **Mainnet** (call 17).
 - **The CLI:** its x is random, with no phrase, so it has no x_m. Its Seedelfs get no certificate and take no messages. Today they take them, but nothing reads them.
 
