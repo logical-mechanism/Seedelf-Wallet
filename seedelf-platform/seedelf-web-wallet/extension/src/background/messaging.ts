@@ -1279,6 +1279,16 @@ const markRecord = (network: NetworkName, step: MarkStep): RecordName =>
  */
 const trapKey = (network: NetworkName) => `${PRIVATE_PREFIX}messagingTrap.${network}`;
 
+/**
+ * The tidy-up's trap marks, `messagingTidyTrap.<network>` (`tidied`, chunk 56's 56e): not sealed, as the trap's own
+ * isn't. The conversation records whose sweep or expiry trapped the WebAssembly, by their record IDs (already their
+ * records' names), and "tombstones" for the inbox's.
+ */
+const tidyKey = (network: NetworkName) => `${PRIVATE_PREFIX}messagingTidyTrap.${network}`;
+
+/** What `tidyKey` names beside the conversations' record IDs: the inbox's tombstones. */
+const TIDY_TOMBSTONES = "tombstones";
+
 /** False for what failed, but a trap, which locks the wallet as ever: a withdrawal that couldn't be queued (`switch`). */
 const quietly = (e: unknown): false => {
   if (isTrap(e)) throw e;
@@ -3065,7 +3075,7 @@ export class MessagingService {
       // Asked of this unlock's Messages: never another's, restored while it waited here (`mine`).
       this.mine();
       const records = await this.deps.local.keys(PRIVATE_PREFIX + CONVERSATION_RECORDS + network + ".");
-      await this.deps.local.remove(...names.map((n) => PRIVATE_PREFIX + n), trapKey(network), ...(keep ? [] : [withdrawKey(network)]), ...records);
+      await this.deps.local.remove(...names.map((n) => PRIVATE_PREFIX + n), trapKey(network), tidyKey(network), ...(keep ? [] : [withdrawKey(network)]), ...records);
     });
     // And again in each record's chain, after any write of it that began before the epoch moved: none outlives this.
     const removeIn = (chain: Map<NetworkName, Promise<unknown>>, name: RecordName) =>
@@ -7637,17 +7647,22 @@ export class MessagingService {
     if (!due(this.deps.now(), await this.expiredAt(network))) return;
     const secs = Math.floor(this.deps.now() / 1000);
     const cids = Object.keys((await this.step(() => this.inbox(network))).conversations);
+    // What trapped a tidy-up once is never asked of the crate again (`tidied`, 56e).
+    const trapped = await this.tidyTrapped(network);
     for (const cid of cids) {
       await this.step(async () => {
         const inbox = await this.inbox(network);
         const meta = inbox.conversations[cid];
         if (!meta || meta.unreadable) return;
+        if (meta.id !== undefined && trapped.has(meta.id)) return;
         const file = await this.readable(network, meta);
         if (!file) return;
         let expired: { conversation: string };
         try {
           expired = this.read<{ conversation: string }>(
-            this.wasmCall(() => this.deps.wasm.messagingExpire(JSON.stringify({ now: secs, conversation: file.state }))),
+            await this.tidied(network, meta.id, (step) =>
+              this.wasmCall(() => this.watch(step, () => this.deps.wasm.messagingExpire(JSON.stringify({ now: secs, conversation: file.state })))),
+            ),
           );
         } catch (e) {
           if (e instanceof WalletLocked) throw e;
@@ -7671,8 +7686,12 @@ export class MessagingService {
         const tombstones = inbox.tombstones;
         let changed = false;
         try {
+          // Tombstones whose expiry trapped once go, as ones the crate can't read do, never asked of it again (56e).
+          if (trapped.has(TIDY_TOMBSTONES)) throw new Error("trapped");
           const kept = this.read<{ tombstones: string }>(
-            this.wasmCall(() => this.deps.wasm.messagingExpire(JSON.stringify({ now: secs, tombstones }))),
+            await this.tidied(network, TIDY_TOMBSTONES, (step) =>
+              this.wasmCall(() => this.watch(step, () => this.deps.wasm.messagingExpire(JSON.stringify({ now: secs, tombstones })))),
+            ),
           ).tombstones;
           if (kept !== tombstones) {
             inbox.tombstones = kept;
@@ -7685,6 +7704,9 @@ export class MessagingService {
         }
         if (changed) await this.writeInbox(network, inbox, { kind: "bookkeeping" });
       }
+      // The trapped tombstones gone, those the inbox holds from now on are asked about again; and a conversation's
+      // record ID goes from the mark with the conversation.
+      if (trapped.size) await this.tidyKept(network, inbox, trapped);
       await this.noteExpired(network, this.deps.now());
     });
   }
@@ -7712,11 +7734,12 @@ export class MessagingService {
       }
       return Object.keys(inbox.conversations);
     });
+    const trapped = await this.tidyTrapped(network);
     for (const cid of cids) {
       await this.step(async () => {
         const inbox = await this.inbox(network);
         const meta = inbox.conversations[cid];
-        if (meta && (await this.setEntryRight(network, inbox, cid, meta))) await this.writeInbox(network, inbox, { kind: "bookkeeping" });
+        if (meta && (await this.setEntryRight(network, inbox, cid, meta, trapped))) await this.writeInbox(network, inbox, { kind: "bookkeeping" });
         this.inboxBehind.get(network)?.delete(cid);
       });
     }
@@ -7729,7 +7752,7 @@ export class MessagingService {
    * shown. One whose record won't open is marked so, and stays listed: what it holds may still come back. One whose
    * record isn't there goes from the list. The inbox is the caller's to write. Whether anything changed.
    */
-  private async setEntryRight(network: NetworkName, inbox: Inbox, cid: string, meta: Meta): Promise<boolean> {
+  private async setEntryRight(network: NetworkName, inbox: Inbox, cid: string, meta: Meta, trapped?: ReadonlySet<string>): Promise<boolean> {
     let file: ConversationFile | undefined;
     try {
       file = await this.file(network, meta);
@@ -7744,8 +7767,13 @@ export class MessagingService {
       return true;
     }
     let repaired = false;
-    // One marked as unreadable that the crate reads now goes back to being shown.
-    if (meta.unreadable && this.reads(() => this.deps.wasm.messagingConversationInfo(file!.state))) {
+    // One marked as unreadable that the crate reads now goes back to being shown; one whose look trapped the crate once
+    // in a sweep is never looked at again by one (`tidied`, 56e).
+    if (
+      meta.unreadable &&
+      !(meta.id !== undefined && trapped?.has(meta.id)) &&
+      (await this.tidied(network, trapped && meta.id, (step) => this.reads(() => this.deps.wasm.messagingConversationInfo(file!.state), step)))
+    ) {
       delete meta.unreadable;
       repaired = true;
     }
@@ -7931,6 +7959,44 @@ export class MessagingService {
   private async noteTrap(network: NetworkName, step: MarkStep): Promise<void> {
     await this.deps.local.set(trapKey(network), step);
     this.notify(network);
+  }
+
+  /**
+   * A guard for the runner's tidy-up (chunk 54's *Before Messages opens on mainnet*; chunk 56's 56e): `call`, one of the
+   * sweep's or the expiry's WebAssembly calls on a record of the wallet's own (`id`: a conversation's record ID, or
+   * TIDY_TOMBSTONES). A trap in it locks the wallet as ever, and `id` is noted beside the network (`tidyKey`, with no
+   * key, as `noteTrap` writes), so no tidy-up asks the crate about that record again: the next unlock's sweep and the
+   * next hour's expiry step over it, where without the note they would trap and lock the wallet at every unlock. A
+   * conversation stepped over stays as it is, shown or not; its thread still opens at the user's press. No `id` (one
+   * not held for a sweep, or a record with none): the call alone.
+   */
+  private async tidied<T>(network: NetworkName, id: string | undefined, call: (step: Step) => T): Promise<T> {
+    const step: Step = { trapped: false };
+    try {
+      return call(step);
+    } catch (e) {
+      if (step.trapped && id !== undefined) {
+        const held = await this.tidyTrapped(network);
+        held.add(id);
+        await this.deps.local.set(tidyKey(network), [...held]).catch(() => undefined);
+      }
+      throw e;
+    }
+  }
+
+  /** What trapped `network`'s tidy-up once (`tidied`): none where nothing did, or the mark doesn't read. No key. */
+  private async tidyTrapped(network: NetworkName): Promise<Set<string>> {
+    const held = await this.deps.local.get<unknown>(tidyKey(network)).catch(() => undefined);
+    return new Set(Array.isArray(held) ? held.filter((s): s is string => typeof s === "string") : []);
+  }
+
+  /** Keeps of `trapped` what `inbox` still holds (a conversation's record ID; TIDY_TOMBSTONES while it has tombstones). */
+  private async tidyKept(network: NetworkName, inbox: Inbox, trapped: ReadonlySet<string>): Promise<void> {
+    const ids = new Set(Object.values(inbox.conversations).flatMap((m) => (m.id ? [m.id] : [])));
+    const kept = [...trapped].filter((id) => ids.has(id) || (id === TIDY_TOMBSTONES && !!inbox.tombstones));
+    this.mine();
+    if (!kept.length) await this.deps.local.remove(tidyKey(network));
+    else if (kept.length !== trapped.size) await this.deps.local.set(tidyKey(network), kept);
   }
 
   /** `call`, a WebAssembly call of `step`'s: a trap in it is the step's own, whatever else it meets (W9). */

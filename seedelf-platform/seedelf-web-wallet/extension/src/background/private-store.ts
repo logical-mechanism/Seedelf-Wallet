@@ -88,6 +88,11 @@ export const PRIVATE_RECORDS = [
   // key since the trap has just locked the wallet (messaging.ts `noteTrap`). Listed so Remove wallet deletes it.
   "messagingTrap.preprod",
   "messagingTrap.mainnet",
+  // Not sealed, and no record: the conversation records (by their IDs, already in their records' names) and "tombstones"
+  // whose tidy-up trapped the WebAssembly once (messaging.ts `tidied`, chunk 56's 56e), which no tidy-up asks the crate
+  // about again. Written with no key, as the trap's own mark is. Listed so Remove wallet deletes it.
+  "messagingTidyTrap.preprod",
+  "messagingTidyTrap.mainnet",
 ] as const;
 
 /**
@@ -196,6 +201,8 @@ const WHAT: Record<(typeof PRIVATE_RECORDS)[number], I18nKey> = {
   "messagingWithdraw.mainnet": "worker.record.messaging",
   "messagingTrap.preprod": "worker.record.messaging",
   "messagingTrap.mainnet": "worker.record.messaging",
+  "messagingTidyTrap.preprod": "worker.record.messaging",
+  "messagingTidyTrap.mainnet": "worker.record.messaging",
 };
 
 const what = (name: RecordName): I18nKey =>
