@@ -474,6 +474,14 @@ export interface Inbox {
    */
   requestLeft?: true;
   /**
+   * The requests' record may hold a request the list doesn't (chunk 54's *Before Messages opens on mainnet*; 56e): a
+   * write of the record found it sealed under another nonce than `requestsAs` (an inbox write refused after the record's,
+   * W11), and was about to note its own. Stored, so a worker Chrome stops loses nothing of it, as the take's mark in
+   * memory (`requestsBehind`) would; set only there (`behindIfAhead`), and unset only by the repair, once it has read the
+   * record (`repairRequests`). None in an inbox a build before it wrote.
+   */
+  requestsBehind?: true;
+  /**
    * What the list shows of each request, by cid, kept beside the record whenever a receive or an accept changes it:
    * neither an overview nor an envelope that isn't a request's has the module parse the record (W7).
    */
@@ -2802,6 +2810,8 @@ export class MessagingService {
       // Until the record is written without it, the inbox marks it, in the very write that lists the conversation, and
       // notes no nonce for the record: the repair reads it, whatever else writes the record first.
       const marked = inbox.requestLeft;
+      // The record ahead of the list before this accept (56e): noted, before the nonce is dropped below.
+      await this.behindIfAhead(network, inbox);
       inbox.requestLeft = true;
       delete inbox.requestsAs;
       await this.writeInbox(network, inbox);
@@ -6579,7 +6589,7 @@ export class MessagingService {
       return;
     }
     const nonce = await this.deps.store.sealedAs(requestsRecord(network));
-    if (nonce === inbox.requestsAs && !inbox.requestLeft) return;
+    if (nonce === inbox.requestsAs && !inbox.requestLeft && !inbox.requestsBehind) return;
     const held = await this.requestsOf(network, inbox);
     const shown: Record<string, RequestShown> = {};
     let rewritten = false;
@@ -6625,6 +6635,7 @@ export class MessagingService {
     inbox.requestsShown = shown;
     for (const cid of Object.keys(inbox.requestsUnread)) if (!shown[cid]) delete inbox.requestsUnread[cid];
     delete inbox.requestLeft;
+    delete inbox.requestsBehind;
     if (!rewritten) {
       if (nonce === undefined) delete inbox.requestsAs;
       else inbox.requestsAs = nonce;
@@ -7602,6 +7613,9 @@ export class MessagingService {
    */
   private async writeRequests(network: NetworkName, inbox: Inbox, held: Requests): Promise<void> {
     const name = requestsRecord(network);
+    // Before this write notes its own nonce over a note that's behind (56e). An accept's own write dropped the note
+    // on purpose, having looked first, and its mark has the repair read the record anyway.
+    if (!inbox.requestLeft) await this.behindIfAhead(network, inbox);
     delete inbox.legacy;
     await this.sizesNow();
     if (held.requests === undefined && !held.aside?.length) {
@@ -7619,6 +7633,20 @@ export class MessagingService {
     const nonce = this.deps.store.lastSealed(name) ?? (await this.deps.store.sealedAs(name));
     if (nonce === undefined) delete inbox.requestsAs;
     else inbox.requestsAs = nonce;
+  }
+
+  /**
+   * Marks `inbox` behind its requests' record (`requestsBehind`) where the record is sealed under another nonce than the
+   * one the inbox notes (`requestsAs`): the list may lack what the record holds (a take's inbox write refused after its
+   * record's, W11). Read with no key: the nonce this worker last sealed, or the area's. So the write about to note its
+   * own nonce leaves the repair a mark to read the record by, the worker stopped meanwhile or not (chunk 54's *Before
+   * Messages opens on mainnet*; 56e): without it, a press's write before the next first window hid a stranger's request.
+   */
+  private async behindIfAhead(network: NetworkName, inbox: Inbox): Promise<void> {
+    if (inbox.requestsBehind) return;
+    const name = requestsRecord(network);
+    const now = this.deps.store.lastSealed(name) ?? (await this.deps.store.sealedAs(name));
+    if (now !== inbox.requestsAs) inbox.requestsBehind = true;
   }
 
   /**

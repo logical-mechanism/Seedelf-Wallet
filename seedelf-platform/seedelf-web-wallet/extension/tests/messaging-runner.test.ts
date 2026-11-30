@@ -285,6 +285,41 @@ describe("the runner keeps off the lanes and the ticks (round 5, fix item 5)", {
     expect(await x.a.messaging.request("preprod", cid)).toHaveLength(1);
   });
 
+  for (const press of ["remove", "accept"] as const) {
+    it(`(d″) the same, the worker stopped, then a press (${press}) writes the record before the next first window: listed all the same (56e)`, async () => {
+      const x = await world();
+      // A first message listed as ever.
+      const first = await writing(x, () => x.w.messaging.start("preprod", ALICE_SEEDELF, "listed as ever"));
+      await synced(x.a);
+      expect((await x.a.messaging.overview("preprod")).requests.map((r) => r.cid)).toEqual([first]);
+      // Another, kept in the record, its list's write refused.
+      let previous = "";
+      let refused = 0;
+      x.a.beforeWrite = (name) => {
+        const after = previous;
+        previous = name;
+        if (name === "messaging.preprod" && after === "messagingRequests.preprod" && refused === 0) {
+          refused++;
+          throw new Error("QUOTA_BYTES quota exceeded");
+        }
+      };
+      const hidden = await writing(x, () => x.w.messaging.start("preprod", ALICE_SEEDELF, "kept in the record, not listed"));
+      await synced(x.a);
+      x.a.beforeWrite = undefined;
+      expect(refused).toBe(1);
+      expect((await x.a.messaging.overview("preprod")).requests.map((r) => r.cid)).toEqual([first]);
+      // Chrome stops the worker: what it held in memory is gone. The user deletes or accepts the first request before any
+      // sync: that write of the record notes its own nonce on the inbox.
+      x.a.restart();
+      await x.a.messaging[press]("preprod", first);
+      await synced(x.a);
+      await synced(x.a);
+      const overview = await x.a.messaging.overview("preprod");
+      expect(overview.requests.map((r) => [r.cid, r.messages])).toEqual([[hidden, 1]]);
+      expect(await x.a.messaging.request("preprod", hidden)).toHaveLength(1);
+    });
+  }
+
   it("(e) a record held above its share by the user's own waiting messages: a take's message for it is dropped and counted, the user's send kept", async () => {
     const share = storedBytes(4096);
     const x = await world({ shareBytes: share });
