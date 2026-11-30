@@ -930,6 +930,14 @@ interface StoredTakes {
 const takeRecord = (network: NetworkName): RecordName => `messagingTake.${network}`;
 
 /**
+ * The unlock a call belongs to (`admitted`): the wallet's count of its opens as the call was asked. A queued call's is
+ * its task's (`serial`); one made outside the queue gives its own.
+ */
+interface Own {
+  opened: number | undefined;
+}
+
+/**
  * The read record, `messagingRead.<network>` (sealed; the 1.10.0 gate's round 5), as this service works with it: what a
  * lane needs of the relay's pool, and nothing a match sizes. Always within its 1 KiB pad, 1,388 bytes as stored.
  * Written once at a lane's end, after the posts, only where the pages moved it, on a chain of its own: never refused
@@ -1852,7 +1860,7 @@ export class MessagingService {
    * The unlock the call running in the queue was asked under (`serial`): the wallet's count of its opens as it was
    * asked. Everything it reads and writes belongs to that unlock alone (`admitted`). None between calls.
    */
-  private task?: { opened: number | undefined };
+  private task?: Own;
   /** The sync running on each network, if one is: its read and its posts. One asked meanwhile is that one (`join`). */
   private syncs = new Map<NetworkName, Promise<void>>();
   /** The posting running on each network. */
@@ -2183,16 +2191,18 @@ export class MessagingService {
    * no lane runs and no tick is near.
    */
   async overview(network: NetworkName): Promise<MessagingOverview> {
+    // Outside the queue: the unlock as it's asked, never a task's running meanwhile (`admitted`'s `own`).
+    const own: Own = { opened: this.opened() };
     const at = await this.unlockStamp();
     if (at === undefined) throw new WalletLocked(t("worker.wallet.locked"));
     const [switches, inbox, stopped, paused, resting, takes, read] = await Promise.all([
       this.deps.preferences.get().then((p) => p.messaging),
-      this.shownInbox(network, at),
+      this.shownInbox(network, at, own),
       this.isStopped(network),
       this.stopOf(network),
       this.heldUntil(SESSION_READ_AFTER, network, DAY_READ_MAX_MS),
-      this.takesShown(network, at),
-      this.readShown(network, at),
+      this.takesShown(network, at, own),
+      this.readShown(network, at, own),
     ]);
     const on = switches[network];
     // The build's other networks whose pools the worker reads too, whichever the wallet shows (call 9, docs-claims#3).
@@ -2255,19 +2265,19 @@ export class MessagingService {
   }
 
   /** The inbox for what's shown: as last read or written in unlock `at`, or read once the gate opens. */
-  private async shownInbox(network: NetworkName, at: number): Promise<Inbox> {
+  private async shownInbox(network: NetworkName, at: number, own: Own): Promise<Inbox> {
     const held = this.shown.get(network);
     if (held && held.at === at) return held.inbox;
     await this.gate();
-    return this.inbox(network);
+    return this.inbox(network, own);
   }
 
   /** The take record's counts for what's shown: as held, or read once the gate opens, keeping nothing. */
-  private async takesShown(network: NetworkName, at: number): Promise<Takes> {
+  private async takesShown(network: NetworkName, at: number, own: Own): Promise<Takes> {
     const held = this.takes.get(network);
     if (held && held.at === at) return held;
     await this.gate();
-    const stored = await this.got<StoredTakes>(takeRecord(network)).catch((e: unknown) => {
+    const stored = await this.got<StoredTakes>(takeRecord(network), own).catch((e: unknown) => {
       if (e instanceof UnreadableRecordError) return undefined;
       throw e;
     });
@@ -2275,11 +2285,11 @@ export class MessagingService {
   }
 
   /** The read record for what's shown (a gap, the clock): as held, or read once the gate opens, keeping nothing. */
-  private async readShown(network: NetworkName, at: number): Promise<ReadState> {
+  private async readShown(network: NetworkName, at: number, own: Own): Promise<ReadState> {
     const held = this.readRecords.get(network);
     if (held && held.at === at) return held;
     await this.gate();
-    const stored = await this.got<StoredRead>(readRecord(network)).catch((e: unknown) => {
+    const stored = await this.got<StoredRead>(readRecord(network), own).catch((e: unknown) => {
       if (e instanceof UnreadableRecordError) return undefined;
       throw e;
     });
@@ -7903,6 +7913,8 @@ export class MessagingService {
    * record meanwhile (54a′).
    */
   private async stamp(network: NetworkName, cid: string): Promise<void> {
+    // Outside the queue until its last step: the unlock as it's asked, never a task's running meanwhile (`admitted`).
+    const own: Own = { opened: this.opened() };
     const key = keyOf(network, cid);
     if (this.solving.has(key)) return;
     this.solving.add(key);
@@ -7912,8 +7924,8 @@ export class MessagingService {
     try {
       // Nothing is solved while the relay is stopped (W15, fix A): the first lane after it answers solves it.
       if (await this.stopOf(network, true)) return;
-      const meta = (await this.inbox(network)).conversations[cid];
-      const file = meta && (await this.readable(network, meta));
+      const meta = (await this.inbox(network, own)).conversations[cid];
+      const file = meta && (await this.readable(network, meta, own));
       if (!file?.stampDigest) return;
       const bits = this.deps.firstContactBits ?? this.constantsOf().firstContactStampBits;
       this.work.set(key, { bits });
@@ -8106,10 +8118,10 @@ export class MessagingService {
    * development build before round 5 wrote keeps its requests as `legacy` until the sweep moves them (O6); its read
    * cursor, gap, skip list and clock go.
    */
-  private async inbox(network: NetworkName): Promise<Inbox> {
+  private async inbox(network: NetworkName, own?: Own): Promise<Inbox> {
     let kept: (StoredInbox & { lost?: unknown; expiredAt?: unknown }) | undefined;
     try {
-      kept = await this.got<StoredInbox & { lost?: unknown; expiredAt?: unknown }>(`messaging.${network}`);
+      kept = await this.got<StoredInbox & { lost?: unknown; expiredAt?: unknown }>(`messaging.${network}`, own);
       if (kept && !READS_VERSIONS.has(kept.v)) throw new UnreadableRecordError(`messaging.${network}`);
     } catch (e) {
       if (e instanceof UnreadableRecordError) this.unopenable.add(network);
@@ -8258,10 +8270,10 @@ export class MessagingService {
    * A conversation's record, or undefined when the inbox names none, or it isn't there. Throws if it won't open, and
    * for another build's version (W15): it's then set aside, never misread or written over, and can be deleted.
    */
-  private async file(network: NetworkName, meta: Meta): Promise<ConversationFile | undefined> {
+  private async file(network: NetworkName, meta: Meta, own?: Own): Promise<ConversationFile | undefined> {
     if (!meta.id) return undefined;
     const name = conversationRecord(network, meta.id);
-    const stored = await this.got<ConversationFile>(name);
+    const stored = await this.got<ConversationFile>(name, own);
     if (stored && !READS_VERSIONS.has((stored as { v?: unknown }).v)) throw new UnreadableRecordError(name);
     return stored && fileFromStored(stored);
   }
@@ -8281,7 +8293,7 @@ export class MessagingService {
    * A sealed record of Messages' (f2), once the gate opens: undefined when there's none; UnreadableRecordError for one
    * that won't open, and a lock, as they are; a read of the storage area that fails, StorageFailed.
    */
-  private async got<T>(name: RecordName): Promise<T | undefined> {
+  private async got<T>(name: RecordName, own?: Own): Promise<T | undefined> {
     try {
       // The gate first, then the area's read, then the unseal in the wallet's queue, admitted (`admitted`; 1.10.0's
       // second review, F5): a lane that starts while the area answers, or while the unseal waits its turn, comes first.
@@ -8289,6 +8301,8 @@ export class MessagingService {
       return await this.admitted(
         (admit, sealed) => this.deps.store.open<T>(name, sealed, admit),
         () => this.deps.store.sealed(name),
+        false,
+        own,
       );
     } catch (e) {
       throw failedRead(e);
@@ -8388,9 +8402,9 @@ export class MessagingService {
   }
 
   /** A conversation's record, or undefined when there's none or it won't open: for what runs by itself. */
-  private async readable(network: NetworkName, meta: Meta): Promise<ConversationFile | undefined> {
+  private async readable(network: NetworkName, meta: Meta, own?: Own): Promise<ConversationFile | undefined> {
     try {
-      return await this.file(network, meta);
+      return await this.file(network, meta, own);
     } catch (e) {
       if (e instanceof UnreadableRecordError) return undefined;
       throw e;
@@ -9093,9 +9107,19 @@ export class MessagingService {
    * (`admit`): another count, a lock and an unlock of the same phrase included, and the call is refused as a locked
    * wallet refuses, nothing read, unsealed or written for it. `now`: a question of the wallet as it is now, which
    * writes nothing (which unlock, whose keys, locked or not): never refused for an unlock that ended.
+   *
+   * `own`: the unlock of a call made outside the queue while a task may run in it (chunk 54's *Before Messages opens on
+   * mainnet*; 56e), taken as that call began. Without it such a call took the running task's unlock for its own: after a
+   * lock and an unlock, an older press still waiting at the gate had a page's overview told "The wallet is locked", and
+   * a stamp's first read gave its solve up until the next unlock. The queue's own tasks never give one.
    */
-  private async admitted<T, P = undefined>(call: (admit: Admit, prepared: P) => Promise<T>, prepare?: () => Promise<P>, now = false): Promise<T> {
-    const began = this.task ? this.task.opened : this.opened();
+  private async admitted<T, P = undefined>(
+    call: (admit: Admit, prepared: P) => Promise<T>,
+    prepare?: () => Promise<P>,
+    now = false,
+    own?: Own,
+  ): Promise<T> {
+    const began = own ? own.opened : this.task ? this.task.opened : this.opened();
     const ended = () => !now && this.opened() !== began;
     for (;;) {
       await this.gate();
