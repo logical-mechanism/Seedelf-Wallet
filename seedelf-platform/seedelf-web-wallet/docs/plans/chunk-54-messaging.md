@@ -357,12 +357,14 @@ The owner used 54f on preprod after it merged and asked for a pass of questions 
 7. **Links, images, GIFs and videos** (the owner: "we need to think about how to handle" them). Open: the owner's call, and the one item of 54f′ not done. Until it's made, a message is text, and a link in it isn't a link. Recommended: a link shown as a link that asks before it opens, naming its whole address, and never a preview (a preview tells the site the reader's IP address and that the link arrived). Media waits for a chunk of its own: an envelope holds 32 KiB, so a file means many envelopes against the relay's limits, or a host that sees the reader's IP address.
 8. **Copy the Seedelf** (the owner: "maybe the user is working out some deal, payment, or escrow"): a round Copy button beside Save, wherever the other side's Seedelf is known.
 
-### 54g 🚧 The gate
+### 54g ✅ The gate
 
 - A release's gate review of 54a to 54f.
 - A live run on preprod between two wallets, if call 4 gives preprod a pool.
 - The relay deployed on mainnet (the owner).
 - `npm run tokens`, `npm run dreps`, store images, the release.
+
+**Closed** by chunk 55's 55h (#424): Messages shipped in 1.10.0, on preprod only, and [chunk 56](chunk-56-messaging-mainnet.md) takes it to mainnet. The release's record is [release-records.md](release-records.md#1100).
 
 **Where it stands** (2026-11-23, `web-wallet/release-1.10.0`; the review's own record is kept apart):
 - **Two rounds of review,** 196 findings in the first, and call 16, the change to the protocol they led to (below, and protocol.md §0): no envelope holds a register of anyone's key; every point the reader's key meets is bound before the reader reacts; first messages deniable; a request's share; "too far ahead" only for a message that authenticates; tombstones a clock can't reopen. All four vector files were re-recorded once, deliberately, and none has been reproduced independently since (protocol.md §16.6). Since then (2026-11-23, and 2026-11-24 after §9's padding) another model's harness, written from protocol.md, construction.md and the files alone, has reproduced all four, but for what §16.6 lists.
