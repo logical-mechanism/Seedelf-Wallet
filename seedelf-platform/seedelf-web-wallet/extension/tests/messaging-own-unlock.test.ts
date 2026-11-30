@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import { MessagingService } from "../src/background/messaging";
+import type { Admit } from "../src/background/wallet";
 import type { NetworkName } from "../src/networks";
 import { fakeRelay } from "./fake-relay";
 import { loadTestWasm, testBalances } from "./fakes";
@@ -79,6 +80,48 @@ describe("a call outside Messages' queue, an older press waiting in it", () => {
     // The press was asked under the unlock that ended: it does nothing after it (round 7).
     expect(await press).toBe("The wallet is locked.");
     expect(await t.local.get("seedelf.private.messagingRead.preprod")).toBeUndefined();
+  });
+
+  it("an inbox read for one wallet is never kept for the next one's overview: a lock, Remove wallet and another phrase restored while its stamp waits (56e's review, F1)", async () => {
+    const { t, messaging, inside } = await setup();
+    const wasm = loadTestWasm();
+    // Wallet A's inbox lists one request.
+    await t.store.set("messaging.preprod", {
+      v: 2,
+      handles: {},
+      conversations: {},
+      requestsUnread: {},
+      requestsShown: { ["ab".repeat(32)]: { t: 1_700_000_000, to: "5eed0e1f00616c", messages: 3, last: 1_700_000_100 } },
+    });
+    // A lane begins right after A's inbox is unsealed for the overview: the stamp after it waits at the gate.
+    const open = t.store.open.bind(t.store);
+    let began = false;
+    t.store.open = (async (name: Parameters<typeof open>[0], sealed: unknown, admit?: Admit) => {
+      const answer = await open(name, sealed, admit);
+      if (name === "messaging.preprod" && !began) {
+        began = true;
+        inside.laneStart("preprod");
+      }
+      return answer;
+    }) as typeof t.store.open;
+    const first = messaging.overview("preprod").then(
+      () => "answered",
+      (e: Error) => e.message,
+    );
+    await turns();
+    expect(began).toBe(true);
+    // Meanwhile: locked, removed, another phrase restored, each with its run as sw.ts makes it.
+    await t.wallet.lock();
+    await messaging.syncAll(["preprod", "mainnet"]);
+    await t.wallet.reset();
+    await messaging.syncAll(["preprod", "mainnet"]);
+    t.clock.now += 60_000;
+    await t.wallet.create(wasm.generatePhrase(), PASSWORD);
+    inside.laneEnd("preprod");
+    // A's overview answers nothing, its unlock gone; B's lists none of A's requests.
+    expect(await first).toBe("The wallet is locked.");
+    for (let i = 0; i < 5; i++) await turns();
+    expect((await messaging.overview("preprod")).requests, "wallet B's overview").toEqual([]);
   });
 
   it("control: an overview asked before the lock, waiting at the gate, is refused as a locked wallet refuses", async () => {

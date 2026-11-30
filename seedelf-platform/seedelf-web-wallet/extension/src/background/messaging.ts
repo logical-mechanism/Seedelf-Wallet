@@ -394,6 +394,9 @@ export const SESSION_READ_AFTER = "seedelf.messaging.readAfter";
  */
 export const SESSION_ALONE = "seedelf.messaging.alone";
 
+/** `SESSION_ALONE`'s key for one network: a key each, so two networks' writes never undo each other's (56e's review, F3). */
+const aloneKey = (network: NetworkName) => `${SESSION_ALONE}.${network}`;
+
 /**
  * chrome.storage.session: each network whose certificate list was read in this unlock, and the wallet's own
  * certificates set right against it (chunk 55's 55e, `certify`): so a worker Chrome started again in the same unlock
@@ -2259,6 +2262,9 @@ export class MessagingService {
     // half an hour, where first messages start to go unread.
     // Not once the user has dismissed this measure (56e).
     const off = read.clock?.seen ? undefined : read.clock?.off;
+    // Asked under an unlock that ended meanwhile (a lock, Remove wallet, another phrase restored): nothing of it is
+    // answered (56e's review, F1), as a locked wallet answers nothing.
+    if (this.opened() !== own.opened) throw new WalletLocked(t("worker.wallet.locked"));
     return {
       on,
       conversations,
@@ -3788,12 +3794,8 @@ export class MessagingService {
     const session = this.deps.session;
     if (!session) return;
     try {
-      const kept = (await session.get<Partial<Record<NetworkName, PageSpan>>>(SESSION_ALONE)) ?? {};
-      if (!span && kept[network] === undefined) return;
-      const next = { ...kept };
-      if (span) next[network] = span;
-      else delete next[network];
-      await session.set(SESSION_ALONE, next);
+      if (span) await session.set(aloneKey(network), span);
+      else await session.remove(aloneKey(network));
     } catch {
       // Memory's stands.
     }
@@ -3806,8 +3808,7 @@ export class MessagingService {
   private async aloneNow(network: NetworkName): Promise<void> {
     const session = this.deps.session;
     if (!session || this.oneByOne.has(network)) return;
-    const kept = await session.get<Partial<Record<NetworkName, PageSpan>>>(SESSION_ALONE).catch(() => undefined);
-    const span = kept?.[network];
+    const span = await session.get<Partial<PageSpan>>(aloneKey(network)).catch(() => undefined);
     if (span && typeof span.to === "string" && (span.from === undefined || typeof span.from === "string")) {
       this.oneByOne.set(network, { ...(span.from !== undefined ? { from: span.from } : {}), to: span.to });
     }
@@ -8201,6 +8202,10 @@ export class MessagingService {
    * cursor, gap, skip list and clock go.
    */
   private async inbox(network: NetworkName, own?: Own): Promise<Inbox> {
+    // The unlock this read belongs to (`admitted`'s rule): its copy for the screens is kept only while that unlock
+    // stands, since the stamp below, a question of the wallet as it is now, can wait at the gate across a lock, Remove
+    // wallet and another phrase's restore, and answer the next wallet's unlock (56e's review, F1).
+    const began = own ?? this.task ?? { opened: this.opened() };
     let kept: (StoredInbox & { lost?: unknown; expiredAt?: unknown }) | undefined;
     try {
       kept = await this.got<StoredInbox & { lost?: unknown; expiredAt?: unknown }>(`messaging.${network}`, own);
@@ -8210,7 +8215,8 @@ export class MessagingService {
       throw e;
     }
     this.unopenable.delete(network);
-    const at = await this.stampNow();
+    const stamped = await this.stampNow();
+    const at = this.opened() === began.opened ? stamped : undefined;
     if (!kept) {
       const empty = emptyInbox();
       this.keepShown(network, empty, at);
@@ -8271,12 +8277,17 @@ export class MessagingService {
    * Lets go of what the screens were shown, read from sealed records (chunk 54's *Before Messages opens on mainnet*;
    * chunk 56's 56c, 56e): the inbox copies the overview answers from (`shown`: each conversation's preview of its last
    * message, the names the user gave, the requests' listing) and the list's notes of the wallet's own Seedelfs
-   * (`shownList`). Each is kept for one unlock and answers no other, but stayed in the worker's memory after a lock until
-   * the next unlock wrote over it. JavaScript can't overwrite a string in place: dropped, the garbage collector takes it.
+   * (`shownList`), and the list record's copy where it's written (`lists`). Each is kept for one unlock and answers no
+   * other, but stayed in the worker's memory after a lock until the next unlock wrote over it. JavaScript can't overwrite
+   * a string in place: dropped, the garbage collector takes it.
    */
   private forgetShown(): void {
     this.shown.clear();
     this.shownList.clear();
+    // The list record's copy names the wallet's own Seedelfs too (its pairs, intents, queue and notes; 56e's review,
+    // F2): let go where it's written. One with a write still to make stays, for the next unlock of its phrase to write
+    // (`listFor`), since its queue may hold what no other record does.
+    for (const [network, held] of this.lists) if (!held.dirty) this.lists.delete(network);
   }
 
   /** Holds a copy of `inbox` as read or written in unlock `at`, for the overview (O8). */
@@ -8293,6 +8304,8 @@ export class MessagingService {
    * write that grows storage never crosses the area's reserve, the rooms counted as taken (`put`).
    */
   private async writeInbox(network: NetworkName, inbox: Inbox, { kind = "content" }: { kind?: WriteKind } = {}): Promise<void> {
+    // Its copy for the screens kept only while the unlock it belongs to stands, as `inbox`'s (56e's review, F1).
+    const began = this.task ?? { opened: this.opened() };
     await this.sizesNow();
     const known = this.sizes.get(network);
     const was = known?.inbox ?? (await this.storedSize(`messaging.${network}`));
@@ -8315,7 +8328,8 @@ export class MessagingService {
     const largest = this.inboxLargest(inbox);
     await this.put(network, `messaging.${network}`, stored, kind, bytes - was, { network, inbox: { bytes, largest } });
     this.noteSize(network, { inbox: bytes, lean, total: lean + conversationBytes(inbox), largest });
-    this.keepShown(network, inbox, await this.stampNow());
+    const stamped = await this.stampNow();
+    this.keepShown(network, inbox, this.opened() === began.opened ? stamped : undefined);
   }
 
   /**

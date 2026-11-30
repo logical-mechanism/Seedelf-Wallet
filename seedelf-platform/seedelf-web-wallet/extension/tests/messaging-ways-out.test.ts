@@ -8,6 +8,7 @@
 // Seedelf now, as Send pays one.
 import { createHash } from "node:crypto";
 
+import type { NetworkName } from "../src/networks";
 import { describe, expect, it } from "vitest";
 
 import { registerOf } from "../src/background/chain";
@@ -239,6 +240,23 @@ describe("a step whose WebAssembly trapped (W9)", { timeout: 30_000 }, () => {
     await bob.messaging.whenIdle();
     expect(await bob.wallet.state(), "locked again: the page was scanned whole after the worker's stop").toBe("unlocked");
     expect((await texts(bob, cid)).at(-1)).toBe("in:behind it");
+  });
+
+  it("keeps each network's one-at-a-time page apart: one kept while the other's is cleared, at once (56e's review, F3)", async () => {
+    const { bob } = await pair();
+    const inside = bob.messaging as unknown as {
+      keepAlone(n: NetworkName, span: { from?: string; to: string } | undefined): Promise<void>;
+      oneByOne: Map<NetworkName, unknown>;
+      aloneNow(n: NetworkName): Promise<void>;
+    };
+    // mainnet's Try again kept a page; its read now goes past it while preprod's Try again keeps its own.
+    await inside.keepAlone("mainnet", { to: "10" });
+    await Promise.all([inside.keepAlone("preprod", { from: "3", to: "7" }), inside.keepAlone("mainnet", undefined)]);
+    // A worker started since takes preprod's from the session, and none of mainnet's.
+    inside.oneByOne.clear();
+    await inside.aloneNow("preprod");
+    await inside.aloneNow("mainnet");
+    expect([...inside.oneByOne.entries()]).toEqual([["preprod", { from: "3", to: "7" }]]);
   });
 
   it("steps over the envelope a scan trapped on while a take ran, never the take's (review C)", async () => {
