@@ -18,6 +18,7 @@ import {
   pair,
   type Party,
   party,
+  recordName,
   synced,
   talking,
   texts,
@@ -479,5 +480,41 @@ describe("what a thread says of work under way (worker-net#14)", { timeout: 30_0
     expect(seen).toEqual([true, true]);
     expect(await working()).toBe(false);
     expect((await alice.messaging.thread("preprod", cid)).messages.some((m) => m.working)).toBe(false);
+  });
+});
+
+describe("a post answered but not yet marked, the worker stopped (chunk 54's *Before Messages opens on mainnet*; 56e)", { timeout: 30_000 }, () => {
+  it("goes again, is answered `already` and marked: one envelope on the relay, one message for the other side", async () => {
+    const { relay, alice, bob } = await pair();
+    const cid = await talking(alice, bob);
+    await synced(bob);
+    // The relay takes the post; the bookkeeping that marks it posted (W11's write) is refused, so `due.posted` and
+    // `postedHere` hold it in memory alone.
+    const record = await recordName(alice, cid);
+    let refused = 0;
+    alice.beforeWrite = (name, value) => {
+      const history = (value as { history?: Array<{ text?: string; sent?: string }> }).history ?? [];
+      if (name === record && history.some((e) => e.text === "once only" && e.sent === "posted")) {
+        refused++;
+        throw new Error("QUOTA_BYTES quota exceeded");
+      }
+    };
+    const posts = () => relay.calls.filter((c) => c === "POST /messaging/v1/preprod/envelopes").length;
+    const before = posts();
+    await alice.messaging.send("preprod", cid, "once only");
+    await alice.messaging.whenIdle();
+    expect(refused).toBeGreaterThan(0);
+    expect(posts() - before).toBe(1);
+    expect((await fileOf(alice, cid))!.history.at(-1)!.sent).toBe("pending");
+    // Chrome stops the worker: those marks are gone. The next worker posts it again, the relay answers `already`, and
+    // it's marked.
+    alice.beforeWrite = undefined;
+    alice.restart();
+    await synced(alice);
+    await synced(alice);
+    expect(posts() - before).toBe(2);
+    expect((await fileOf(alice, cid))!.history.at(-1)!.sent).toBe("posted");
+    await synced(bob);
+    expect((await texts(bob, cid)).filter((m) => m === "in:once only")).toHaveLength(1);
   });
 });
