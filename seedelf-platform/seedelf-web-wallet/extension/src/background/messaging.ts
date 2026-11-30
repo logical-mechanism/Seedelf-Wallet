@@ -204,7 +204,7 @@ import {
 } from "../shared/rpc";
 import { registerOf, type RegisterHex } from "./chain";
 import type { ContractView } from "./contract-scan";
-import { clearRemoved, mintedAt, mintedBy, rememberRegister, removedHere } from "./minted-by";
+import { adoptRegister, clearRemoved, mintedAt, mintedBy, removedHere } from "./minted-by";
 import type { PreferencesService } from "./preferences";
 import {
   conversationRecord,
@@ -2086,10 +2086,11 @@ export class MessagingService {
   /** The contract's reading a viewless withdrawals' pass asked for (`readView`), by network: its unlock, when, and whether it runs. */
   private viewReads = new Map<NetworkName, { opened: number | undefined; at: number; running: boolean }>();
   /**
-   * The private store as minted-by.ts reads and writes it outside a lane: each call admitted (`admitted`), so the
-   * runner's and the presses' calls into the wallet's queue keep off the lanes and the ticks (round 5).
+   * The private store as minted-by.ts reads it outside a lane: each read admitted (`admitted`), so the runner's and the
+   * presses' calls into the wallet's queue keep off the lanes and the ticks (round 5). It writes nothing: a write of
+   * `mintedAt` is its read and write in one admitted call, on the store itself (minted-by.ts `changeMintedAt`).
    */
-  private readonly gatedStore: PrivateStore;
+  private readonly gatedStore: Pick<PrivateStore, "get">;
 
   constructor(private readonly deps: MessagingDeps) {
     const store = deps.store;
@@ -2099,8 +2100,7 @@ export class MessagingService {
           (admit, sealed) => store.open<T>(name, sealed, admit),
           () => store.sealed(name),
         ),
-      set: (name: RecordName, value: unknown) => this.admitted((admit) => store.set(name, value, admit)),
-    } as unknown as PrivateStore;
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -2943,8 +2943,9 @@ export class MessagingService {
         // Only one the kept view has under the key, at that register: a stale page's press changes nothing.
         const view = await this.keptView(network);
         if (!view?.some((s) => s.name === name && sameRegister(s.register, pair))) throw new Error(t("worker.messaging.notYourSeedelf"));
-        // The user's own press lifts a removal's mark (a Remove that never landed) and a pair a view dropped (f6).
-        await clearRemoved(this.gatedStore, network, name).catch((e: unknown) => {
+        // The user's own press lifts a removal's mark (a Remove that never landed) and a pair a view dropped (f6). Its read
+        // and write in one admitted call (`mintedAt`'s writes): a mint or a Remove sent meanwhile is never written over.
+        await this.admitted((admit) => clearRemoved(this.deps.store, network, name, admit)).catch((e: unknown) => {
           if (!(e instanceof UnreadableRecordError)) throw e;
         });
         if (inbox.gone) inbox.gone = inbox.gone.filter((k) => k !== pairKey(name, pair));
@@ -7073,9 +7074,11 @@ export class MessagingService {
     for (const name of Object.keys(paid)) {
       if (made[name] !== undefined) continue;
       const at = view.find((s) => s.name === name);
-      // One that couldn't be written now is left off, and isn't tried again: the user can turn it on.
+      // One that couldn't be written now is left off, and isn't tried again: the user can turn it on. Written only where
+      // the record still has no entry, read and written in one admitted call: a Remove's mark made since the read above
+      // stays (`mintedAt`'s writes).
       if (at) {
-        await rememberRegister(this.gatedStore, network, name, at.register).catch((e: unknown) => {
+        await this.admitted((admit) => adoptRegister(this.deps.store, network, name, at.register, admit)).catch((e: unknown) => {
           if (e instanceof WalletLocked) throw e;
         });
       }
