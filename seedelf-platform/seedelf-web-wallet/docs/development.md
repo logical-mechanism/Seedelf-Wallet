@@ -188,7 +188,7 @@ cargo test --release --locked -p seedelf-wasm --test payment_parts_shapes_test -
 cargo test --release --locked -p seedelf-core --test box_rule_reference_test -- --ignored
 cd seedelf-web-wallet/extension
 npm ci
-release_version=1.9.3
+release_version=1.10.0
 npm version "$release_version" --no-git-tag-version
 npm run tokens
 npm run dreps
@@ -207,7 +207,7 @@ if [ ! -d "$registry/.git" ]; then
 elif [ -n "$(git -C "$registry" status --porcelain --untracked-files=no)" ]; then
   echo "The fork at $registry has uncommitted changes: commit or discard them, then run this again."
 elif pending=$(gh pr list --repo StricaHQ/cardano-contracts-registry --author @me --state open \
-    --search "Lovejoin token pools in:title" --json url --jq '.[0].url // empty') && [ -n "$pending" ]; then
+    --json url,headRefName --jq '[.[] | select(.headRefName | startswith("lovejoin-pools-"))][0].url // empty') && [ -n "$pending" ]; then
   echo "The last pools PR is still open ($pending): run this again once it's merged, or close it and run this again."
 else
   git -C "$registry" fetch -q https://github.com/StricaHQ/cardano-contracts-registry.git master \
@@ -220,7 +220,7 @@ It skips, saying why, in three cases:
 
 - **No fork beside this repository,** as in any other clone: only the maintainer can send the entries, and Cardanoscan checks the PR with the official X account or email.
 - **The fork has uncommitted changes.** Switching to Strica's `master` could keep them, and they'd go out in the PR.
-- **The last pools PR is still open.** Most of Strica's merges take a day or less, but some have taken weeks: their slowest of 20 took 65 days. A new PR from their `master` would repeat the open one's entries. Closing it is fine: the next run adds its pools again, since the script adds what Strica's `master` lacks.
+- **The last pools PR is still open.** Most of Strica's merges take a day or less, but some have taken weeks: their slowest of 20 took 65 days. A new PR from their `master` would repeat the open one's entries. It's found by its branch, `lovejoin-pools-<version>`, not its title, which can change in review (Strica's #74 was retitled). Closing it is fine: the next run adds its pools again, since the script adds what Strica's `master` lacks.
 
 Otherwise the script's last line says what it did. "No new pools" means there's nothing to send, and the fork is left at Strica's `master`. Otherwise send the new entries, then message Cardanoscan the PR's link from the official X account or email, as their README asks. `npm ci` comes first, as Strica's validator has changed its dependencies before:
 
@@ -292,7 +292,7 @@ The package to upload is:
 seedelf-platform/seedelf-web-wallet/extension/release/seedelf-wallet-$release_version-mainnet.zip
 ```
 
-With `package.json` at 1.9.3, that file is `extension/release/seedelf-wallet-1.9.3-mainnet.zip`.
+With `package.json` at 1.10.0, that file is `extension/release/seedelf-wallet-1.10.0-mainnet.zip`.
 
 `npm run package` builds the store's mainnet build (`VITE_ENABLE_MAINNET=true`, `VITE_STORE_BUILD=true`) and refuses one whose manifest lacks `https://api.koios.rest/*`. The second `npm run e2e` runs the whole suite against it, with preprod chosen before the wallet starts (the fakes are preprod's). Then do checklist item 9 by hand on it.
 
