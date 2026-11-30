@@ -198,7 +198,7 @@ From chunks 54 and 55 ([archive/plans/](archive/plans/)); what's left before mai
 ## Security and dependencies
 
 - ⬜ **The password is hashed as typed**, not Unicode-normalised (crypto review, *Not fixed* #3): an unlock would have to try both forms and reseal.
-- ⬜ **RustSec advisories Dependabot doesn't raise:** `h2` and `spin` in the CLI (at its next change, `cargo update -p h2@0.4.11 -p spin`); `crypto-bigint` 0.5.5 in the WebAssembly, through `uplc`'s `k256`, which no secret goes through (it waits for a `uplc` on `k256` 0.14); the data layer's `ctutils` 0.4.3 and `tokio` 1.53.2 (at its next change, deployed through the workflow).
+- ⬜ **The RustSec advisories `seedelf-platform/deny.toml` ignores** (CI checks both lockfiles since chunk 56's 56h: [advisories.yml](../../../.github/workflows/advisories.yml)): `crypto-bigint` 0.5.5 in the WebAssembly, through `uplc`'s `k256`, which no secret goes through (it waits for a `uplc` on `k256` 0.14); `h2` 0.3 under the CLI's `warp` 0.3 (warp 0.4, on hyper 1, at the CLI's next change); and `paste`, unmaintained, under `pallas-traverse` 0.35 (a Pallas bump).
 
 ## Leios
 

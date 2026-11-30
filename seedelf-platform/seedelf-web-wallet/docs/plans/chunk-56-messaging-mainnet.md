@@ -10,7 +10,7 @@
   - seedelf-data hasn't changed since 56f's deploy (#429), so the relay that's running is `main`'s.
   - The main folder's `extension/dist/` is still 56c's half-built dev build (2026-11-29 18:47). Build in a worktree, and tell the owner to rebuild from `main` before reloading the extension.
 - **The light 56h** (its section below; the owner, 2026-11-29: only this part holds the opening). In this order, since a dependency bump changes the code the review reads:
-  1. **`cargo-deny`'s advisories in CI:** a PR of its own, branch `web-wallet/messaging-mainnet-deny` from `main`.
+  1. **`cargo-deny`'s advisories in CI:** a PR of its own, branch `web-wallet/messaging-mainnet-deny` from `main`. **✅ Built (2026-11-30):** what it fixed and what it ignores are in 56h's section. Left: the owner's merge, then the relay's deploy, since seedelf-data's lockfile changed.
      - **Both lockfiles fail today.** A first run on `main` (2026-11-30) found nine advisories in seedelf-platform and three in seedelf-data. 56h's section lists each, with the path it comes in by.
      - **Fix** what `cargo update -p <crate> --precise <version>` fixes.
      - **Where no fix exists, ignore it in `deny.toml` with its reason.** That's the three unmaintained crates, `crypto-bigint` 0.5 under `uplc`'s `k256`, and `h2` 0.3 under the CLI's `warp`. Trace each in the code first: what reaches it, and whether any secret or stranger's input does.
@@ -516,7 +516,19 @@ Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own rec
 - **Timing, dudect's way, in the built module** (the kit's timing.md; 55h measured the certificate):
   - x_m's uses: the scan, the open, a start, a receive, the reveal and the withdrawal;
   - in Node, and in Chrome's service worker.
-- **A dependency audit in CI** [choice]: `cargo-deny`'s advisories for the workspace and for seedelf-data. It's a short job, run where Rust changed, so a docs PR never waits on it.
+- **A dependency audit in CI** [choice]: `cargo-deny`'s advisories for the workspace and for seedelf-data. ✅ Built on `web-wallet/messaging-mainnet-deny` (2026-11-30):
+  - **The job:** [advisories.yml](../../../../.github/workflows/advisories.yml) runs `cargo deny --locked check advisories` on both lockfiles, with cargo-deny 0.19.4's own release, held to its hash. It runs on a PR that changes a lockfile, a `Cargo.toml`, a `deny.toml` or the workflow, every Monday on `main`, and by hand. It isn't a required check. Rust source alone never changes the graph, so its paths are narrower than "where Rust changed", and no docs PR waits on it.
+  - **`yanked = "deny"`** [choice]: a yank is often a fix's other half.
+  - **Fixed in the lockfiles,** each with `--precise`:
+    - seedelf-platform: `tokio` 1.53.3, `url` 2.5.9 (with `form_urlencoded`, `idna` and `percent-encoding`), reqwest's `h2` 0.4.16, `spin` 0.9.9, and the `futures` crates 0.3.32, which drop `pin-utils`.
+    - `chrono`, the CLI's, removed. Its one call, the time now in `util age`, is std's `SystemTime`.
+    - seedelf-data: `tokio` 1.53.3, `url` 2.5.9 and `ctutils` 0.4.4. **The relay needs a deploy** before the live runs.
+  - **Ignored, with each one's trace in [seedelf-platform/deny.toml](../../../deny.toml):**
+    - `crypto-bigint` 0.5.5: uplc's WebAssembly build alone uses `k256`, and only to check a script's secp256k1 signature, all public data.
+    - `h2` 0.3: the CLI's signing page, on 127.0.0.1 alone.
+    - `paste`: a build-time proc macro.
+    - seedelf-data's ignores none.
+  - The backlog's RustSec line now lists the three, with what ends each.
   - **Its first run** (2026-11-30, cargo-deny 0.19.4 with no config, `cargo deny check advisories` on `main`'s two lockfiles) fails both. Each line gives the crate, what the advisory says, where the crate comes in, and its fix.
   - **seedelf-platform, nine:**
     - **`crypto-bigint` 0.5.5, timing in operations meant to be constant-time** (RUSTSEC-2026-0387). It comes in under `elliptic-curve` 0.13 → `k256` → `uplc` → seedelf-core and seedelf-wasm. It's fixed from 0.7.6, which `elliptic-curve` 0.13 doesn't take.
