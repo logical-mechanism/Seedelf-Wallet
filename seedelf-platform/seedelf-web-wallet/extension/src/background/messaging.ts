@@ -204,7 +204,7 @@ import {
 } from "../shared/rpc";
 import { registerOf, type RegisterHex } from "./chain";
 import type { ContractView } from "./contract-scan";
-import { clearRemoved, mintedAt, mintedBy, rememberRegister, removedHere } from "./minted-by";
+import { adoptRegister, clearRemoved, mintedAt, mintedBy, removedHere } from "./minted-by";
 import type { PreferencesService } from "./preferences";
 import {
   conversationRecord,
@@ -388,6 +388,16 @@ export const SESSION_POSTS = "seedelf.messaging.posts";
 export const SESSION_READ_AFTER = "seedelf.messaging.readAfter";
 
 /**
+ * chrome.storage.session: the page each network's next read scans one at a time, as Try again asked (W9, `oneByOne`), so
+ * a worker Chrome started again in the same unlock scans it so too (chunk 54's *Before Messages opens on mainnet*; 56e).
+ * A lock clears it.
+ */
+export const SESSION_ALONE = "seedelf.messaging.alone";
+
+/** `SESSION_ALONE`'s key for one network: a key each, so two networks' writes never undo each other's (56e's review, F3). */
+const aloneKey = (network: NetworkName) => `${SESSION_ALONE}.${network}`;
+
+/**
  * chrome.storage.session: each network whose certificate list was read in this unlock, and the wallet's own
  * certificates set right against it (chunk 55's 55e, `certify`): so a worker Chrome started again in the same unlock
  * doesn't read the list again at its first sync. A lock clears it; the switch, a Seedelf's turn-on and a Seedelf made
@@ -473,6 +483,14 @@ export interface Inbox {
    * write of the record went through with no earlier mark standing. None in an inbox a build before it wrote.
    */
   requestLeft?: true;
+  /**
+   * The requests' record may hold a request the list doesn't (chunk 54's *Before Messages opens on mainnet*; 56e): a
+   * write of the record found it sealed under another nonce than `requestsAs` (an inbox write refused after the record's,
+   * W11), and was about to note its own. Stored, so a worker Chrome stops loses nothing of it, as the take's mark in
+   * memory (`requestsBehind`) would; set only there (`behindIfAhead`), and unset only by the repair, once it has read the
+   * record (`repairRequests`). None in an inbox a build before it wrote.
+   */
+  requestsBehind?: true;
   /**
    * What the list shows of each request, by cid, kept beside the record whenever a receive or an accept changes it:
    * neither an overview nor an envelope that isn't a request's has the module parse the record (W7).
@@ -928,6 +946,14 @@ interface StoredTakes {
 }
 
 const takeRecord = (network: NetworkName): RecordName => `messagingTake.${network}`;
+
+/**
+ * The unlock a call belongs to (`admitted`): the wallet's count of its opens as the call was asked. A queued call's is
+ * its task's (`serial`); one made outside the queue gives its own.
+ */
+interface Own {
+  opened: number | undefined;
+}
 
 /**
  * The read record, `messagingRead.<network>` (sealed; the 1.10.0 gate's round 5), as this service works with it: what a
@@ -1852,7 +1878,7 @@ export class MessagingService {
    * The unlock the call running in the queue was asked under (`serial`): the wallet's count of its opens as it was
    * asked. Everything it reads and writes belongs to that unlock alone (`admitted`). None between calls.
    */
-  private task?: { opened: number | undefined };
+  private task?: Own;
   /** The sync running on each network, if one is: its read and its posts. One asked meanwhile is that one (`join`). */
   private syncs = new Map<NetworkName, Promise<void>>();
   /** The posting running on each network. */
@@ -2018,7 +2044,11 @@ export class MessagingService {
   private markWrites = new Map<RecordName, Promise<void>>();
   /** Whether each mark record holds a step, as this service last wrote it; unknown before its first write. */
   private marked = new Map<RecordName, boolean>();
-  /** The page whose envelopes the next read scans one at a time, by network: Try again after a scan trapped (W9). */
+  /**
+   * The page whose envelopes the next read scans one at a time, by network: Try again after a scan trapped (W9). Kept
+   * in the session too (`SESSION_ALONE`, `keepAlone`), and taken from it at a lane's start where memory holds none
+   * (`aloneNow`): a worker Chrome stopped meanwhile would scan the page whole again, and trap and lock once more.
+   */
   private oneByOne = new Map<NetworkName, PageSpan>();
   /** Conversations deleted while this worker runs (`keyOf`): posting stops at one without reading anything again. */
   private removed = new Set<string>();
@@ -2086,10 +2116,11 @@ export class MessagingService {
   /** The contract's reading a viewless withdrawals' pass asked for (`readView`), by network: its unlock, when, and whether it runs. */
   private viewReads = new Map<NetworkName, { opened: number | undefined; at: number; running: boolean }>();
   /**
-   * The private store as minted-by.ts reads and writes it outside a lane: each call admitted (`admitted`), so the
-   * runner's and the presses' calls into the wallet's queue keep off the lanes and the ticks (round 5).
+   * The private store as minted-by.ts reads it outside a lane: each read admitted (`admitted`), so the runner's and the
+   * presses' calls into the wallet's queue keep off the lanes and the ticks (round 5). It writes nothing: a write of
+   * `mintedAt` is its read and write in one admitted call, on the store itself (minted-by.ts `changeMintedAt`).
    */
-  private readonly gatedStore: PrivateStore;
+  private readonly gatedStore: Pick<PrivateStore, "get">;
 
   constructor(private readonly deps: MessagingDeps) {
     const store = deps.store;
@@ -2099,8 +2130,7 @@ export class MessagingService {
           (admit, sealed) => store.open<T>(name, sealed, admit),
           () => store.sealed(name),
         ),
-      set: (name: RecordName, value: unknown) => this.admitted((admit) => store.set(name, value, admit)),
-    } as unknown as PrivateStore;
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -2183,16 +2213,18 @@ export class MessagingService {
    * no lane runs and no tick is near.
    */
   async overview(network: NetworkName): Promise<MessagingOverview> {
+    // Outside the queue: the unlock as it's asked, never a task's running meanwhile (`admitted`'s `own`).
+    const own: Own = { opened: this.opened() };
     const at = await this.unlockStamp();
     if (at === undefined) throw new WalletLocked(t("worker.wallet.locked"));
     const [switches, inbox, stopped, paused, resting, takes, read] = await Promise.all([
       this.deps.preferences.get().then((p) => p.messaging),
-      this.shownInbox(network, at),
+      this.shownInbox(network, at, own),
       this.isStopped(network),
       this.stopOf(network),
       this.heldUntil(SESSION_READ_AFTER, network, DAY_READ_MAX_MS),
-      this.takesShown(network, at),
-      this.readShown(network, at),
+      this.takesShown(network, at, own),
+      this.readShown(network, at, own),
     ]);
     const on = switches[network];
     // The build's other networks whose pools the worker reads too, whichever the wallet shows (call 9, docs-claims#3).
@@ -2230,6 +2262,9 @@ export class MessagingService {
     // half an hour, where first messages start to go unread.
     // Not once the user has dismissed this measure (56e).
     const off = read.clock?.seen ? undefined : read.clock?.off;
+    // Asked under an unlock that ended meanwhile (a lock, Remove wallet, another phrase restored): nothing of it is
+    // answered (56e's review, F1), as a locked wallet answers nothing.
+    if (this.opened() !== own.opened) throw new WalletLocked(t("worker.wallet.locked"));
     return {
       on,
       conversations,
@@ -2255,19 +2290,19 @@ export class MessagingService {
   }
 
   /** The inbox for what's shown: as last read or written in unlock `at`, or read once the gate opens. */
-  private async shownInbox(network: NetworkName, at: number): Promise<Inbox> {
+  private async shownInbox(network: NetworkName, at: number, own: Own): Promise<Inbox> {
     const held = this.shown.get(network);
     if (held && held.at === at) return held.inbox;
     await this.gate();
-    return this.inbox(network);
+    return this.inbox(network, own);
   }
 
   /** The take record's counts for what's shown: as held, or read once the gate opens, keeping nothing. */
-  private async takesShown(network: NetworkName, at: number): Promise<Takes> {
+  private async takesShown(network: NetworkName, at: number, own: Own): Promise<Takes> {
     const held = this.takes.get(network);
     if (held && held.at === at) return held;
     await this.gate();
-    const stored = await this.got<StoredTakes>(takeRecord(network)).catch((e: unknown) => {
+    const stored = await this.got<StoredTakes>(takeRecord(network), own).catch((e: unknown) => {
       if (e instanceof UnreadableRecordError) return undefined;
       throw e;
     });
@@ -2275,11 +2310,11 @@ export class MessagingService {
   }
 
   /** The read record for what's shown (a gap, the clock): as held, or read once the gate opens, keeping nothing. */
-  private async readShown(network: NetworkName, at: number): Promise<ReadState> {
+  private async readShown(network: NetworkName, at: number, own: Own): Promise<ReadState> {
     const held = this.readRecords.get(network);
     if (held && held.at === at) return held;
     await this.gate();
-    const stored = await this.got<StoredRead>(readRecord(network)).catch((e: unknown) => {
+    const stored = await this.got<StoredRead>(readRecord(network), own).catch((e: unknown) => {
       if (e instanceof UnreadableRecordError) return undefined;
       throw e;
     });
@@ -2792,6 +2827,8 @@ export class MessagingService {
       // Until the record is written without it, the inbox marks it, in the very write that lists the conversation, and
       // notes no nonce for the record: the repair reads it, whatever else writes the record first.
       const marked = inbox.requestLeft;
+      // The record ahead of the list before this accept (56e): noted, before the nonce is dropped below.
+      await this.behindIfAhead(network, inbox);
       inbox.requestLeft = true;
       delete inbox.requestsAs;
       await this.writeInbox(network, inbox);
@@ -2943,8 +2980,9 @@ export class MessagingService {
         // Only one the kept view has under the key, at that register: a stale page's press changes nothing.
         const view = await this.keptView(network);
         if (!view?.some((s) => s.name === name && sameRegister(s.register, pair))) throw new Error(t("worker.messaging.notYourSeedelf"));
-        // The user's own press lifts a removal's mark (a Remove that never landed) and a pair a view dropped (f6).
-        await clearRemoved(this.gatedStore, network, name).catch((e: unknown) => {
+        // The user's own press lifts a removal's mark (a Remove that never landed) and a pair a view dropped (f6). Its read
+        // and write in one admitted call (`mintedAt`'s writes): a mint or a Remove sent meanwhile is never written over.
+        await this.admitted((admit) => clearRemoved(this.deps.store, network, name, admit)).catch((e: unknown) => {
           if (!(e instanceof UnreadableRecordError)) throw e;
         });
         if (inbox.gone) inbox.gone = inbox.gone.filter((k) => k !== pairKey(name, pair));
@@ -2965,25 +3003,29 @@ export class MessagingService {
       // Off: the turn-off kept sealed in the list record before its choice is written (finding 2), so a pass that runs
       // between the two keeps the mark, and one a lock catches after the choice finds it.
       if (!on && open) await this.listIntent(network, (held) => (held.intents.includes(key) ? false : (held.intents = [...held.intents, key]) && true));
-      await this.writeInbox(network, inbox, { kind: "bookkeeping" });
-      // On: its turn-off undone, and, the switch on, its withdrawals still waiting dropped, beside the choice (finding
-      // 1): its certificate stays listed, and no lane posts them before the next pass.
+      // On: its turn-off undone, and, the switch on, its withdrawals still waiting dropped (finding 1): its certificate
+      // stays listed, and no lane posts them before the next pass. Before the choice, as a turn-off's intent is, and
+      // with a mark first where there's one to drop (chunk 55's *Left for 1.10.x*; 56e): a lock or a worker stop
+      // between the drop and the choice leaves the press undone whole, the mark's pass queueing the withdrawals again
+      // from the choice as it's stored. Dropped after the choice, a lock left the withdrawal waiting for a Seedelf
+      // that's on, and a worker stop in the same unlock had it posted, the Seedelf unlisted until the next unlock.
       if (on && open) {
         const switchOn = await this.isOn(network);
-        await this.listIntent(network, (held) => {
-          const intents = held.intents.filter((k) => k !== key);
-          const queue = switchOn
-            ? held.queue.filter((q) => {
-                const named = q.withdraw ? certificateNames(q.certificate) : undefined;
-                return !named || pairKey(named.name, named.register) !== key;
-              })
-            : held.queue;
-          if (intents.length === held.intents.length && queue.length === held.queue.length) return false;
-          held.intents = intents;
-          held.queue = queue;
-          return true;
-        });
+        const drops = (q: ListHeld["queue"][number]) => {
+          const named = q.withdraw ? certificateNames(q.certificate) : undefined;
+          return switchOn && !!named && pairKey(named.name, named.register) === key;
+        };
+        const held = await this.listFor(network, phrasePin(), true);
+        if (held.intents.includes(key) || held.queue.some(drops)) {
+          await this.markWithdrawals(network);
+          await this.listIntent(network, (now) => {
+            now.intents = now.intents.filter((k) => k !== key);
+            now.queue = now.queue.filter((q) => !drops(q));
+            return true;
+          });
+        }
       }
+      await this.writeInbox(network, inbox, { kind: "bookkeeping" });
     });
     if (on) {
       // A mark standing (its turn-off undone above, say): a pass looks at it again, and clears it where it's done.
@@ -3032,7 +3074,7 @@ export class MessagingService {
         held.dirty = true;
         await this.writeRead(network, held, true);
       } else if (scan?.page) {
-        this.oneByOne.set(network, scan.page);
+        await this.keepAlone(network, scan.page);
       }
       for (const step of ["scan", "take"] as const) {
         await this.admitted((admit) => this.deps.store.set(markRecord(network, step), {}, admit));
@@ -3155,7 +3197,7 @@ export class MessagingService {
     this.inboxBehind.delete(network);
     this.outboxNoted.delete(network);
     for (const step of ["scan", "take"] as const) this.marked.set(markRecord(network, step), false);
-    this.oneByOne.delete(network);
+    void this.keepAlone(network, undefined);
     this.reconciled.delete(network);
     this.shownList.delete(network);
     this.unconfirmAll(network);
@@ -3289,6 +3331,9 @@ export class MessagingService {
     try {
       const switches = (await this.deps.preferences.get()).messaging;
       const unlocked = (await this.deps.wallet.state()) === "unlocked";
+      // A lock's run (sw.ts runs one at every lock and unlock): what the screens were shown, read from sealed records,
+      // let go (`forgetShown`).
+      if (!unlocked) this.forgetShown();
       const on = networks.filter((n) => switches[n]);
       // Every network with the withdrawals' mark (chunk 55's call 9), its switch on or off: one turned off, or a
       // Seedelf turned off, whose withdrawals still wait, or whose intent a lock caught before it was queued (M2).
@@ -3359,6 +3404,7 @@ export class MessagingService {
       // after the last 410), the day's reading held or not: only an answer of the relay's own ends the stop.
       const stop = await this.stopOf(network);
       const resting = await this.heldUntil(SESSION_READ_AFTER, network, DAY_READ_MAX_MS);
+      await this.aloneNow(network);
       if (stop) {
         if (stop.probe <= this.mono()) await this.readPool(network, pin, held, out, 1);
       } else if (resting === undefined) {
@@ -3689,7 +3735,7 @@ export class MessagingService {
       if (!step.trapped) {
         // The one-at-a-time scan Try again asked for is done once a read has made it, or has gone past that page.
         const span = this.oneByOne.get(network);
-        if (span && (alone || pastSpan(cursor, span))) this.oneByOne.delete(network);
+        if (span && (alone || pastSpan(cursor, span))) await this.keepAlone(network, undefined);
       }
     }
   }
@@ -3736,6 +3782,36 @@ export class MessagingService {
       }
       return bits;
     });
+  }
+
+  /**
+   * Sets or clears `network`'s page to scan one at a time (`oneByOne`), in memory at once and in the session after. A
+   * write of the session that fails leaves memory's alone: a worker started since then scans the page whole.
+   */
+  private async keepAlone(network: NetworkName, span: PageSpan | undefined): Promise<void> {
+    if (span) this.oneByOne.set(network, span);
+    else this.oneByOne.delete(network);
+    const session = this.deps.session;
+    if (!session) return;
+    try {
+      if (span) await session.set(aloneKey(network), span);
+      else await session.remove(aloneKey(network));
+    } catch {
+      // Memory's stands.
+    }
+  }
+
+  /**
+   * `network`'s page to scan one at a time where memory holds none: the session's, in a worker Chrome started again
+   * since Try again (`keepAlone`). Asked at every lane's start, whatever it holds, beside the session's other marks.
+   */
+  private async aloneNow(network: NetworkName): Promise<void> {
+    const session = this.deps.session;
+    if (!session || this.oneByOne.has(network)) return;
+    const span = await session.get<Partial<PageSpan>>(aloneKey(network)).catch(() => undefined);
+    if (span && typeof span.to === "string" && (span.from === undefined || typeof span.from === "string")) {
+      this.oneByOne.set(network, { ...(span.from !== undefined ? { from: span.from } : {}), to: span.to });
+    }
   }
 
   /** Whether the page of envelopes after `asked` up to `to` is one Try again scans one at a time (W9). */
@@ -6551,6 +6627,12 @@ export class MessagingService {
    * The inbox's mark of one (`requestLeft`) has the record read whatever the nonces say: a write of the record that came
    * before this (a press, a stranger's first message) noted its own nonce and settled nothing. The mark is unset here,
    * the record read, and nowhere else but in the accept that set it.
+   *
+   * And one whose conversation was deleted since, its tombstone standing, goes from the record too, with nothing said
+   * (chunk 54's *Before Messages opens on mainnet*; 56e): the deletion's own repair would have taken it out first
+   * (`settled`), but its write was refused, or storage failed under it. Listed, it would show the user again the first
+   * messages of a conversation they deleted, which Accept refuses all the same (`tombstoned`). No key: the crate's
+   * deletion of it, handed the tombstones alone, says whether one holds its ID (`requestTombstoned`).
    */
   private async repairRequests(network: NetworkName): Promise<void> {
     const inbox = await this.inbox(network);
@@ -6562,7 +6644,7 @@ export class MessagingService {
       return;
     }
     const nonce = await this.deps.store.sealedAs(requestsRecord(network));
-    if (nonce === inbox.requestsAs && !inbox.requestLeft) return;
+    if (nonce === inbox.requestsAs && !inbox.requestLeft && !inbox.requestsBehind) return;
     const held = await this.requestsOf(network, inbox);
     const shown: Record<string, RequestShown> = {};
     let rewritten = false;
@@ -6583,6 +6665,11 @@ export class MessagingService {
       let record = held.requests;
       for (const info of listed) {
         if (inbox.conversations[info.cid] === undefined) {
+          const without = this.requestTombstoned(inbox, info.cid, record);
+          if (without !== undefined) {
+            record = without;
+            continue;
+          }
           shown[info.cid] = inbox.requestsShown[info.cid]?.messages === info.arrivals.length ? inbox.requestsShown[info.cid]! : shownOf(info);
           continue;
         }
@@ -6603,6 +6690,7 @@ export class MessagingService {
     inbox.requestsShown = shown;
     for (const cid of Object.keys(inbox.requestsUnread)) if (!shown[cid]) delete inbox.requestsUnread[cid];
     delete inbox.requestLeft;
+    delete inbox.requestsBehind;
     if (!rewritten) {
       if (nonce === undefined) delete inbox.requestsAs;
       else inbox.requestsAs = nonce;
@@ -7073,9 +7161,11 @@ export class MessagingService {
     for (const name of Object.keys(paid)) {
       if (made[name] !== undefined) continue;
       const at = view.find((s) => s.name === name);
-      // One that couldn't be written now is left off, and isn't tried again: the user can turn it on.
+      // One that couldn't be written now is left off, and isn't tried again: the user can turn it on. Written only where
+      // the record still has no entry, read and written in one admitted call: a Remove's mark made since the read above
+      // stays (`mintedAt`'s writes).
       if (at) {
-        await rememberRegister(this.gatedStore, network, name, at.register).catch((e: unknown) => {
+        await this.admitted((admit) => adoptRegister(this.deps.store, network, name, at.register, admit)).catch((e: unknown) => {
           if (e instanceof WalletLocked) throw e;
         });
       }
@@ -7578,6 +7668,9 @@ export class MessagingService {
    */
   private async writeRequests(network: NetworkName, inbox: Inbox, held: Requests): Promise<void> {
     const name = requestsRecord(network);
+    // Before this write notes its own nonce over a note that's behind (56e). An accept's own write dropped the note
+    // on purpose, having looked first, and its mark has the repair read the record anyway.
+    if (!inbox.requestLeft) await this.behindIfAhead(network, inbox);
     delete inbox.legacy;
     await this.sizesNow();
     if (held.requests === undefined && !held.aside?.length) {
@@ -7595,6 +7688,20 @@ export class MessagingService {
     const nonce = this.deps.store.lastSealed(name) ?? (await this.deps.store.sealedAs(name));
     if (nonce === undefined) delete inbox.requestsAs;
     else inbox.requestsAs = nonce;
+  }
+
+  /**
+   * Marks `inbox` behind its requests' record (`requestsBehind`) where the record is sealed under another nonce than the
+   * one the inbox notes (`requestsAs`): the list may lack what the record holds (a take's inbox write refused after its
+   * record's, W11). Read with no key: the nonce this worker last sealed, or the area's. So the write about to note its
+   * own nonce leaves the repair a mark to read the record by, the worker stopped meanwhile or not (chunk 54's *Before
+   * Messages opens on mainnet*; 56e): without it, a press's write before the next first window hid a stranger's request.
+   */
+  private async behindIfAhead(network: NetworkName, inbox: Inbox): Promise<void> {
+    if (inbox.requestsBehind) return;
+    const name = requestsRecord(network);
+    const now = this.deps.store.lastSealed(name) ?? (await this.deps.store.sealedAs(name));
+    if (now !== inbox.requestsAs) inbox.requestsBehind = true;
   }
 
   /**
@@ -7889,6 +7996,8 @@ export class MessagingService {
    * record meanwhile (54a′).
    */
   private async stamp(network: NetworkName, cid: string): Promise<void> {
+    // Outside the queue until its last step: the unlock as it's asked, never a task's running meanwhile (`admitted`).
+    const own: Own = { opened: this.opened() };
     const key = keyOf(network, cid);
     if (this.solving.has(key)) return;
     this.solving.add(key);
@@ -7898,8 +8007,8 @@ export class MessagingService {
     try {
       // Nothing is solved while the relay is stopped (W15, fix A): the first lane after it answers solves it.
       if (await this.stopOf(network, true)) return;
-      const meta = (await this.inbox(network)).conversations[cid];
-      const file = meta && (await this.readable(network, meta));
+      const meta = (await this.inbox(network, own)).conversations[cid];
+      const file = meta && (await this.readable(network, meta, own));
       if (!file?.stampDigest) return;
       const bits = this.deps.firstContactBits ?? this.constantsOf().firstContactStampBits;
       this.work.set(key, { bits });
@@ -8092,17 +8201,22 @@ export class MessagingService {
    * development build before round 5 wrote keeps its requests as `legacy` until the sweep moves them (O6); its read
    * cursor, gap, skip list and clock go.
    */
-  private async inbox(network: NetworkName): Promise<Inbox> {
+  private async inbox(network: NetworkName, own?: Own): Promise<Inbox> {
+    // The unlock this read belongs to (`admitted`'s rule): its copy for the screens is kept only while that unlock
+    // stands, since the stamp below, a question of the wallet as it is now, can wait at the gate across a lock, Remove
+    // wallet and another phrase's restore, and answer the next wallet's unlock (56e's review, F1).
+    const began = own ?? this.task ?? { opened: this.opened() };
     let kept: (StoredInbox & { lost?: unknown; expiredAt?: unknown }) | undefined;
     try {
-      kept = await this.got<StoredInbox & { lost?: unknown; expiredAt?: unknown }>(`messaging.${network}`);
+      kept = await this.got<StoredInbox & { lost?: unknown; expiredAt?: unknown }>(`messaging.${network}`, own);
       if (kept && !READS_VERSIONS.has(kept.v)) throw new UnreadableRecordError(`messaging.${network}`);
     } catch (e) {
       if (e instanceof UnreadableRecordError) this.unopenable.add(network);
       throw e;
     }
     this.unopenable.delete(network);
-    const at = await this.stampNow();
+    const stamped = await this.stampNow();
+    const at = this.opened() === began.opened ? stamped : undefined;
     if (!kept) {
       const empty = emptyInbox();
       this.keepShown(network, empty, at);
@@ -8159,6 +8273,23 @@ export class MessagingService {
     return inbox;
   }
 
+  /**
+   * Lets go of what the screens were shown, read from sealed records (chunk 54's *Before Messages opens on mainnet*;
+   * chunk 56's 56c, 56e): the inbox copies the overview answers from (`shown`: each conversation's preview of its last
+   * message, the names the user gave, the requests' listing) and the list's notes of the wallet's own Seedelfs
+   * (`shownList`), and the list record's copy where it's written (`lists`). Each is kept for one unlock and answers no
+   * other, but stayed in the worker's memory after a lock until the next unlock wrote over it. JavaScript can't overwrite
+   * a string in place: dropped, the garbage collector takes it.
+   */
+  private forgetShown(): void {
+    this.shown.clear();
+    this.shownList.clear();
+    // The list record's copy names the wallet's own Seedelfs too (its pairs, intents, queue and notes; 56e's review,
+    // F2): let go where it's written. One with a write still to make stays, for the next unlock of its phrase to write
+    // (`listFor`), since its queue may hold what no other record does.
+    for (const [network, held] of this.lists) if (!held.dirty) this.lists.delete(network);
+  }
+
   /** Holds a copy of `inbox` as read or written in unlock `at`, for the overview (O8). */
   private keepShown(network: NetworkName, inbox: Inbox, at: number | undefined): void {
     if (at === undefined) return;
@@ -8173,6 +8304,8 @@ export class MessagingService {
    * write that grows storage never crosses the area's reserve, the rooms counted as taken (`put`).
    */
   private async writeInbox(network: NetworkName, inbox: Inbox, { kind = "content" }: { kind?: WriteKind } = {}): Promise<void> {
+    // Its copy for the screens kept only while the unlock it belongs to stands, as `inbox`'s (56e's review, F1).
+    const began = this.task ?? { opened: this.opened() };
     await this.sizesNow();
     const known = this.sizes.get(network);
     const was = known?.inbox ?? (await this.storedSize(`messaging.${network}`));
@@ -8195,7 +8328,8 @@ export class MessagingService {
     const largest = this.inboxLargest(inbox);
     await this.put(network, `messaging.${network}`, stored, kind, bytes - was, { network, inbox: { bytes, largest } });
     this.noteSize(network, { inbox: bytes, lean, total: lean + conversationBytes(inbox), largest });
-    this.keepShown(network, inbox, await this.stampNow());
+    const stamped = await this.stampNow();
+    this.keepShown(network, inbox, this.opened() === began.opened ? stamped : undefined);
   }
 
   /**
@@ -8244,10 +8378,10 @@ export class MessagingService {
    * A conversation's record, or undefined when the inbox names none, or it isn't there. Throws if it won't open, and
    * for another build's version (W15): it's then set aside, never misread or written over, and can be deleted.
    */
-  private async file(network: NetworkName, meta: Meta): Promise<ConversationFile | undefined> {
+  private async file(network: NetworkName, meta: Meta, own?: Own): Promise<ConversationFile | undefined> {
     if (!meta.id) return undefined;
     const name = conversationRecord(network, meta.id);
-    const stored = await this.got<ConversationFile>(name);
+    const stored = await this.got<ConversationFile>(name, own);
     if (stored && !READS_VERSIONS.has((stored as { v?: unknown }).v)) throw new UnreadableRecordError(name);
     return stored && fileFromStored(stored);
   }
@@ -8267,7 +8401,7 @@ export class MessagingService {
    * A sealed record of Messages' (f2), once the gate opens: undefined when there's none; UnreadableRecordError for one
    * that won't open, and a lock, as they are; a read of the storage area that fails, StorageFailed.
    */
-  private async got<T>(name: RecordName): Promise<T | undefined> {
+  private async got<T>(name: RecordName, own?: Own): Promise<T | undefined> {
     try {
       // The gate first, then the area's read, then the unseal in the wallet's queue, admitted (`admitted`; 1.10.0's
       // second review, F5): a lane that starts while the area answers, or while the unseal waits its turn, comes first.
@@ -8275,6 +8409,8 @@ export class MessagingService {
       return await this.admitted(
         (admit, sealed) => this.deps.store.open<T>(name, sealed, admit),
         () => this.deps.store.sealed(name),
+        false,
+        own,
       );
     } catch (e) {
       throw failedRead(e);
@@ -8374,9 +8510,9 @@ export class MessagingService {
   }
 
   /** A conversation's record, or undefined when there's none or it won't open: for what runs by itself. */
-  private async readable(network: NetworkName, meta: Meta): Promise<ConversationFile | undefined> {
+  private async readable(network: NetworkName, meta: Meta, own?: Own): Promise<ConversationFile | undefined> {
     try {
-      return await this.file(network, meta);
+      return await this.file(network, meta, own);
     } catch (e) {
       if (e instanceof UnreadableRecordError) return undefined;
       throw e;
@@ -8997,6 +9133,21 @@ export class MessagingService {
     }, undefined);
     return after !== undefined && after.length === tombstones.length;
   }
+  /**
+   * The requests' record `requests` without the request `cid`, where a tombstone of the inbox holds its ID
+   * (`repairRequests`); undefined where none does, or the crate can't tell. The crate's deletion of it, handed the
+   * tombstones: one that adds none was held already. No key, nothing written.
+   */
+  private requestTombstoned(inbox: Inbox, cid: string, requests: string): string | undefined {
+    const tombstones = inbox.tombstones;
+    if (tombstones === undefined) return undefined;
+    const asked = JSON.stringify({ cid, requests, tombstones });
+    return this.tryOr(() => {
+      const answer = this.parse<{ deleted: boolean; requests: string; tombstones: string }>(this.wasmCall(() => this.deps.wasm.messagingDelete(asked)));
+      return isRefused(answer) || !answer.deleted || answer.tombstones.length !== tombstones.length ? undefined : answer.requests;
+    }, undefined);
+  }
+
 
   /**
    * `task` with `network`'s messaging key, in the wallet's queue, admitted (`admitted`, round 5): throws if locked. A
@@ -9064,9 +9215,19 @@ export class MessagingService {
    * (`admit`): another count, a lock and an unlock of the same phrase included, and the call is refused as a locked
    * wallet refuses, nothing read, unsealed or written for it. `now`: a question of the wallet as it is now, which
    * writes nothing (which unlock, whose keys, locked or not): never refused for an unlock that ended.
+   *
+   * `own`: the unlock of a call made outside the queue while a task may run in it (chunk 54's *Before Messages opens on
+   * mainnet*; 56e), taken as that call began. Without it such a call took the running task's unlock for its own: after a
+   * lock and an unlock, an older press still waiting at the gate had a page's overview told "The wallet is locked", and
+   * a stamp's first read gave its solve up until the next unlock. The queue's own tasks never give one.
    */
-  private async admitted<T, P = undefined>(call: (admit: Admit, prepared: P) => Promise<T>, prepare?: () => Promise<P>, now = false): Promise<T> {
-    const began = this.task ? this.task.opened : this.opened();
+  private async admitted<T, P = undefined>(
+    call: (admit: Admit, prepared: P) => Promise<T>,
+    prepare?: () => Promise<P>,
+    now = false,
+    own?: Own,
+  ): Promise<T> {
+    const began = own ? own.opened : this.task ? this.task.opened : this.opened();
     const ended = () => !now && this.opened() !== began;
     for (;;) {
       await this.gate();

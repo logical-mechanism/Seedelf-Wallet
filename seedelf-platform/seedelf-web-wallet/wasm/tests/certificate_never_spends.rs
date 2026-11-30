@@ -222,11 +222,8 @@ fn x_half(network: &Network, bytes: &[u8]) -> XHalf {
         scalar(&bytes[proof + 64..proof + 96]),
     );
     let t_x = g * z_x - u * c;
-    // h_S = hash_to_G1(network ‖ policy ‖ len(N) ‖ N ‖ g_S ‖ u_S): the
-    // statement's network byte, then its bytes from the policy to u_S.
     assert_eq!(bytes[1], network.byte);
-    let base = [&statement[1..2], &statement[3..at + 96]].concat();
-    let h = G1Projective::hash_to_curve(&base, HANDLE_BASE_DST, &[]);
+    let (h, _) = messaging_register(bytes);
     let t_m = h * z_m - m * c;
     let hashed = cryptoxide::hashing::sha256(
         &[
@@ -239,6 +236,19 @@ fn x_half(network: &Network, bytes: &[u8]) -> XHalf {
     );
     assert_eq!(reduce(&hashed), c, "c is the certificate's own challenge");
     XHalf { g, u, t_x, c, z_x }
+}
+
+/// The messaging register (h_S, m_S) a certificate's bytes name: m_S as it
+/// holds it, and h_S = hash_to_G1(network ‖ policy ‖ len(N) ‖ N ‖ g_S ‖ u_S)
+/// (§21.3), the statement's network byte, then its bytes from the policy to
+/// u_S.
+fn messaging_register(bytes: &[u8]) -> (G1Projective, G1Projective) {
+    let at = 32 + usize::from(bytes[31]);
+    let base = [&bytes[1..2], &bytes[3..at + 96]].concat();
+    (
+        G1Projective::hash_to_curve(&base, HANDLE_BASE_DST, &[]),
+        point(&bytes[at + 96..at + 144]),
+    )
 }
 
 /// A wallet-contract UTxO of 20 ₳ whose inline datum is the register (g, u),
@@ -465,4 +475,63 @@ fn the_deployed_wallet_contract_refuses_a_certificates_transcript() {
         }
     }
     assert_eq!((refused, accepted), (80, 16));
+}
+
+/// joint-security.md §10, rule 8 (x_m never spends): the test it lacked, a
+/// payment to a register of x_m that the funds scan doesn't find (chunk 56's
+/// 56c; 56e). A Seedelf's messaging register (h_S, m_S), m_S = [x_m]h_S, is
+/// public: its certificate on the relay's list names m_S, and anyone computes
+/// h_S from the Seedelf. So anyone can pay a wallet-contract UTxO to it, or to
+/// a re-randomization of it. The funds scan asks the Seedelf key alone whether
+/// a register is the wallet's (balances.ts `ownedUtxos`, the binding's
+/// `SeedelfKey::isOwned`, which is seedelf-crypto's `Register::is_owned` with
+/// x): for each it's no, so no such UTxO is counted, proved or spent, and x_m,
+/// which no funds method takes, never meets one. The control: the Seedelf's
+/// own register, and re-randomizations of it, are found.
+#[test]
+fn a_payment_to_a_messaging_register_is_never_found_by_the_funds_scan() {
+    let x = seedelf_key_v1(PHRASE, 0).unwrap();
+    let owned = |g: &G1Projective, u: &G1Projective| {
+        Register::new(hex_point(g), hex_point(u))
+            .is_owned(x)
+            .unwrap()
+    };
+    for network in &NETWORKS {
+        let x_m = messaging_key_v1(PHRASE, 0, network.byte, 0).unwrap();
+        let (g_s, u_s) = register_of(x, Scalar::from(0x5eed_0e1f_u64));
+        let made = messaging::certificate(
+            x,
+            x_m,
+            CertificateRequest {
+                network: network.name.to_string(),
+                name: hex::encode([0x5e, 0xed, 0x0e, 0x1f, 0x00, 0x01]),
+                register: RegisterHex {
+                    generator: hex_point(&g_s),
+                    public_value: hex_point(&u_s),
+                },
+            },
+        )
+        .unwrap();
+        let Answer::Done(made) = made else {
+            panic!("the bindings refused the certificate: {made:?}")
+        };
+        let (h_s, m_s) = messaging_register(&hex::decode(&made.certificate).unwrap());
+        assert_eq!(h_s * x_m, m_s, "the register is x_m's");
+        for d in [
+            Scalar::from(1u64),
+            Scalar::from(7u64),
+            Scalar::from(0x0dd5_eed5_u64) * Scalar::from(0xface_u64),
+        ] {
+            assert!(
+                !owned(&(h_s * d), &(m_s * d)),
+                "{}: a payment to x_m's register, re-randomized by {d:?}, found by the funds scan",
+                network.name
+            );
+            assert!(
+                owned(&(g_s * d), &(u_s * d)),
+                "{}: the control, the Seedelf's own register re-randomized by {d:?}",
+                network.name
+            );
+        }
+    }
 }

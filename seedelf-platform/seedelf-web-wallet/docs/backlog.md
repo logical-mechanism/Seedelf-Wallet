@@ -54,6 +54,10 @@ From chunks 26, 26b and 26c ([archive/plans/](archive/plans/)). None breaks anyt
 From chunks 54 and 55 ([archive/plans/](archive/plans/)); what's left before mainnet is [chunk 56](plans/chunk-56-messaging-mainnet.md)'s.
 
 - ⬜ **Block** (chunk 54's *For 1.10.x*): a writer is unlinkable across conversations by design, so a block could hold only a verified Seedelf. Only if users ask.
+- ⬜ **A withdrawal from the wallet's own messaging register and a listing digest** (chunk 55's *Left for 1.10.x*; looked at in chunk 56's 56e): without the certificate's bytes, for an `already` that names other bytes. Today the wallet reads the list on for them, which works. It would prove x_m over a digest the relay names, a new use of the key: joint-security.md first.
+- ⬜ **A moved Seedelf's retired M_S kept as a handle for 48 hours** (protocol.md §21.8; chunk 55's *Left for 1.10.x*): never built, since the wallet never moves a Seedelf. Only if it does.
+- ⬜ **The relay: two unclean restores from one snapshot** (chunk 55's *Left for 1.10.x*): with every save failing between them, both within about 72 minutes, they hand out the same numbers, so a reader can miss an entry until the next gap. A small seedelf-data fix, in a PR of its own.
+- ⬜ **Measure Chrome's 30 s on a page's body** (chunk 56's 56e): its lifecycle page lists a `fetch()` response taking more than 30 s among the reasons it stops a worker, which may come before the wallet's own two minutes (`RELAY_BODY_TIMEOUT_MS`). Nothing is lost either way; it needs Chromium with no debugger and a throttled relay.
 - ⬜ **A rate limit on first messages that costs a troll Seedelfs** (chunk 55, *Not in this chunk*): a zero-knowledge proof that the writer holds one of the list's messaging registers, and a tag the same for one writer to one reader in a period, so a flood needs many Seedelfs. Its cost grows with the list, which a troll could turn on the reader: to measure. Block comes first.
 
 ## Lovejoin

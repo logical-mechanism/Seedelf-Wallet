@@ -26,10 +26,10 @@ use seedelf_messaging::{Error, Register, SecretKey, encrypt_message};
 use seedelf_wasm::api::scalar_from_hex;
 use seedelf_wasm::messaging::{
     self, Answer, CertificateChecked, CertificateRequest, CheckCertificateRequest,
-    CheckRevealRequest, ContinueRequest, ContinuesView, DeleteRequest, ExpireRequest,
-    FindStampRequest, HandleHex, PostRequest, ReceiveRequest, ReceiveResult, ReceivedView,
-    RegisterHex, RequestOf, RequestText, RevealChecked, RevealRequest, Secret, SendRequest,
-    SetStampRequest, StartRequest,
+    CheckRevealRequest, CheckWithdrawalRequest, ContinueRequest, ContinuesView, DeleteRequest,
+    ExpireRequest, FindStampRequest, HandleHex, PostRequest, ReceiveRequest, ReceiveResult,
+    ReceivedView, RegisterHex, RequestOf, RequestText, RevealChecked, RevealRequest, Secret,
+    SendRequest, SetStampRequest, StartRequest, WithdrawalChecked,
 };
 use seedelf_wasm::{MessagingKey, SeedelfKey, messaging_certificate};
 use serde_json::{Value, json};
@@ -1637,10 +1637,27 @@ fn a_withdrawal_takes_down_only_the_wallets_own_certificate() {
     };
     let checks = |network: &str, withdrawal: &str, certificate: &str| {
         let chain = messaging::chain(network).unwrap();
-        let certificate =
-            Certificate::from_bytes(&chain, &hex::decode(certificate).unwrap()).unwrap();
-        Withdrawal::from_bytes(&chain, &hex::decode(withdrawal).unwrap())
-            .and_then(|withdrawal| withdrawal.check(&certificate))
+        let held = Certificate::from_bytes(&chain, &hex::decode(certificate).unwrap()).unwrap();
+        let checked = Withdrawal::from_bytes(&chain, &hex::decode(withdrawal).unwrap())
+            .and_then(|withdrawal| withdrawal.check(&held));
+        // The binding the test relays check it with says the same, naming the
+        // digest it takes down where it checks.
+        let bound = messaging::check_withdrawal(CheckWithdrawalRequest {
+            network: network.to_string(),
+            certificate: certificate.to_string(),
+            withdrawal: withdrawal.to_string(),
+        })
+        .unwrap();
+        match &checked {
+            Ok(()) => assert_eq!(
+                done(bound),
+                WithdrawalChecked {
+                    digest: withdrawal[4..68].to_string()
+                }
+            ),
+            Err(error) => assert_eq!(refused(bound), messaging::code(*error)),
+        }
+        checked
     };
     for (network, byte, mine) in [
         (NET, 0x00, alice.certificate.clone()),

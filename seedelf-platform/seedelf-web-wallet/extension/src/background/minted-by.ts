@@ -41,6 +41,7 @@ import type { MintSource, TxDetail } from "../shared/rpc";
 import { registerOf, type RegisterHex } from "./chain";
 import type { KoiosUtxo } from "./koios";
 import { UnreadableRecordError, type PrivateStore } from "./private-store";
+import type { Admit } from "./wallet";
 
 /**
  * What the record holds for a Seedelf: the private balance, or which public
@@ -73,7 +74,7 @@ export function readPaidBy(kept: unknown): PaidByInfo | undefined {
 const record = (network: NetworkName) => `mintedBy.${network}` as const;
 
 /** Who paid for each Seedelf this wallet minted here; empty when there's no record, or it won't open. Throws if locked. */
-export async function mintedBy(store: PrivateStore, network: NetworkName): Promise<MintedBy> {
+export async function mintedBy(store: Pick<PrivateStore, "get">, network: NetworkName): Promise<MintedBy> {
   try {
     return (await store.get<MintedBy>(record(network))) ?? {};
   } catch (e) {
@@ -121,7 +122,7 @@ export type MintedAt = Record<string, RegisterHex[]>;
 const atRecord = (network: NetworkName) => `mintedAt.${network}` as const;
 
 /** The registers each Seedelf this wallet minted here was put under; empty when there's no record, or it won't open. */
-export async function mintedAt(store: PrivateStore, network: NetworkName): Promise<MintedAt> {
+export async function mintedAt(store: Pick<PrivateStore, "get">, network: NetworkName): Promise<MintedAt> {
   try {
     return (await store.get<MintedAt>(atRecord(network))) ?? {};
   } catch (e) {
@@ -131,16 +132,66 @@ export async function mintedAt(store: PrivateStore, network: NetworkName): Promi
 }
 
 /**
+ * The writes of each store's `mintedAt.<network>`, one at a time (chunk 54's *Before Messages opens on mainnet*; 56e).
+ * A mint's submit (`rememberRegister`), a Remove's (`forgetRegisters`) and Messages' (`clearRemoved`, `adoptRegister`)
+ * each read the record, change it and write it back: one made between another's read and its write was written over,
+ * and a mint's pair or a Remove's mark was lost. Every writer runs in the service worker, so one chain a network holds
+ * them all, whichever store object each writes through.
+ */
+const atWrites = new Map<NetworkName, Promise<void>>();
+
+/**
+ * `change` made to `mintedAt.<network>` as one read and one write, after every write of it asked before this one: what it
+ * returns is written, and nothing where it returns undefined. `admit`: both turns' check in the wallet's queue
+ * (Messages' `admitted`): turned away at either, nothing is written, NotAdmitted is thrown and the next write goes on.
+ * Throws as `rememberRegister` does.
+ */
+function changeMintedAt(
+  store: PrivateStore,
+  network: NetworkName,
+  change: (kept: MintedAt) => MintedAt | undefined,
+  admit?: Admit,
+): Promise<void> {
+  const write = (atWrites.get(network) ?? Promise.resolve()).then(async () => {
+    const next = change((await store.get<MintedAt>(atRecord(network), admit)) ?? {});
+    if (next) await store.set(atRecord(network), next, admit);
+  });
+  atWrites.set(network, write.catch(() => undefined));
+  return write;
+}
+
+/**
  * Keeps the register the mint of `tokenName` put it under, beside any it was put under before. Unlike who paid
  * (`rememberMint`), its refusal surfaces (the 1.10.0 gate's W12, quota-outside#11): a record that won't open is left as
  * it is and UnreadableRecordError thrown, as is a write the browser refuses, or a lock. The caller says what then:
- * that Seedelf shows in Messages as one this browser didn't make, and the mint goes on either way.
+ * that Seedelf shows in Messages as one this browser didn't make, and the mint goes on either way. `admit` as
+ * `changeMintedAt`'s.
  */
-export async function rememberRegister(store: PrivateStore, network: NetworkName, tokenName: string, register: RegisterHex): Promise<void> {
-  const kept = (await store.get<MintedAt>(atRecord(network))) ?? {};
-  const at = kept[tokenName] ?? [];
-  if (at.some((r) => r.generator === register.generator && r.publicValue === register.publicValue)) return;
-  await store.set(atRecord(network), { ...kept, [tokenName]: [...at, register] });
+export function rememberRegister(store: PrivateStore, network: NetworkName, tokenName: string, register: RegisterHex, admit?: Admit): Promise<void> {
+  return changeMintedAt(
+    store,
+    network,
+    (kept) => {
+      const at = kept[tokenName] ?? [];
+      if (at.some((r) => r.generator === register.generator && r.publicValue === register.publicValue)) return undefined;
+      return { ...kept, [tokenName]: [...at, register] };
+    },
+    admit,
+  );
+}
+
+/**
+ * Keeps `register` for `tokenName` only where the record has no entry for it, neither a pair nor a removal's mark:
+ * Messages' one adoption of a Seedelf minted here before 1.10.0 (messaging.ts `adopt`), so a Remove's mark written since
+ * its look at the record stays. Throws as `rememberRegister` does.
+ */
+export function adoptRegister(store: PrivateStore, network: NetworkName, tokenName: string, register: RegisterHex, admit?: Admit): Promise<void> {
+  return changeMintedAt(
+    store,
+    network,
+    (kept) => (kept[tokenName] !== undefined ? undefined : { ...kept, [tokenName]: [register] }),
+    admit,
+  );
 }
 
 /**
@@ -151,10 +202,8 @@ export async function rememberRegister(store: PrivateStore, network: NetworkName
  * make too: one the user turned on, or one minted before 1.10.0 and not adopted yet. A Remove that never lands leaves it
  * a Seedelf whose switch the user can turn on (`clearRemoved`). Throws as `rememberRegister` does.
  */
-export async function forgetRegisters(store: PrivateStore, network: NetworkName, tokenName: string): Promise<void> {
-  const kept = (await store.get<MintedAt>(atRecord(network))) ?? {};
-  if (removedHere(kept, tokenName)) return;
-  await store.set(atRecord(network), { ...kept, [tokenName]: [] });
+export function forgetRegisters(store: PrivateStore, network: NetworkName, tokenName: string): Promise<void> {
+  return changeMintedAt(store, network, (kept) => (removedHere(kept, tokenName) ? undefined : { ...kept, [tokenName]: [] }));
 }
 
 /** Whether `made` marks the Seedelf `name` as removed here (`forgetRegisters`): its name, with no register. */
@@ -162,13 +211,19 @@ export const removedHere = (made: MintedAt, name: string): boolean => made[name]
 
 /**
  * Lifts `forgetRegisters`'s mark on `tokenName`, as the user turns that Seedelf on again (f6): a Remove that never
- * landed. Throws as `rememberRegister` does.
+ * landed. Throws as `rememberRegister` does; `admit` as `changeMintedAt`'s.
  */
-export async function clearRemoved(store: PrivateStore, network: NetworkName, tokenName: string): Promise<void> {
-  const kept = (await store.get<MintedAt>(atRecord(network))) ?? {};
-  if (!removedHere(kept, tokenName)) return;
-  const { [tokenName]: _gone, ...rest } = kept;
-  await store.set(atRecord(network), rest);
+export function clearRemoved(store: PrivateStore, network: NetworkName, tokenName: string, admit?: Admit): Promise<void> {
+  return changeMintedAt(
+    store,
+    network,
+    (kept) => {
+      if (!removedHere(kept, tokenName)) return undefined;
+      const { [tokenName]: _gone, ...rest } = kept;
+      return rest;
+    },
+    admit,
+  );
 }
 
 /**

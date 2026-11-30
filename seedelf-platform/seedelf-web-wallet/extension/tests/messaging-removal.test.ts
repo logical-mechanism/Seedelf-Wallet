@@ -30,6 +30,7 @@ import type { RegisterHex } from "../src/background/chain";
 import { mintedAt, mintedBy, mintedRegister, rememberMint, rememberRegister } from "../src/background/minted-by";
 import { send, type ScriptSpendDeps } from "../src/background/script-spend";
 import { SESSION_REMOVE, WithdrawService, type WithdrawDeps } from "../src/background/withdraw";
+import { PrivateStore } from "../src/background/private-store";
 import type { NetworkName } from "../src/networks";
 import { accountMintPreprod, testBalances } from "./fakes";
 import {
@@ -383,6 +384,36 @@ describe("finding 6: adoption takes only what predates 1.10.0 (W12)", { timeout:
     expect((await reader.messaging.overview("preprod")).seedelfs).toEqual([{ name: summary.tokenName, register, made: true, on: false, listed: true }]);
     expect((await mintedAt(reader.store, "preprod"))[summary.tokenName]).toEqual([register]);
     expect((await requestsOf(reader)).includes(first), "a first message taken at a Seedelf whose switch is off").toBe(false);
+  });
+
+  it("(d) one minted here before 1.10.0, its Remove's mark written between the adoption's look and its write: not adopted (56e)", async () => {
+    const relay = fakeRelay(clock);
+    const directory: Directory = new Map();
+    const bob = await party(24, relay, directory);
+    const register = await another(bob);
+    bob.own.push({ name: BOB_SEEDELF, register });
+    directory.set(BOB_SEEDELF, register);
+    await rememberMint(bob.store, "preprod", BOB_SEEDELF, "account", 0);
+    // The adoption's own read and write of `mintedAt`, an admitted one (Messages' store, with its check): a Remove of the
+    // Seedelf, sent in another window since the adoption looked at the record, has its mark written first.
+    const get = PrivateStore.prototype.get;
+    let marked = false;
+    const spy = vi.spyOn(PrivateStore.prototype, "get").mockImplementation(async function (this: PrivateStore, name, admit) {
+      if (name === "mintedAt.preprod" && admit && this !== bob.store && !marked) {
+        marked = true;
+        await bob.store.set(name, { ...((await get.call(bob.store, name)) ?? {}), [BOB_SEEDELF]: [] });
+      }
+      return get.call(this, name, admit);
+    });
+    try {
+      await bob.messaging.switch("preprod", true);
+      await bob.messaging.whenIdle();
+      await synced(bob);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(marked, "the adoption wrote").toBe(true);
+    expect((await mintedAt(bob.store, "preprod"))[BOB_SEEDELF], "the removed Seedelf's pair was made again").toEqual([]);
   });
 });
 

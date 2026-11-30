@@ -8480,6 +8480,15 @@ pub fn messaging_check_certificate(request: &str) -> Result<String, JsError> {
     to_json(&messaging::check_certificate(request).map_err(js_error)?)
 }
 
+/// Checks a withdrawal against the certificate it names, with no key, as
+/// the relay does (`messaging::CheckWithdrawalRequest` →
+/// `messaging::WithdrawalChecked`): for the relays the wallet's tests run.
+#[wasm_bindgen(js_name = messagingCheckWithdrawal)]
+pub fn messaging_check_withdrawal(request: &str) -> Result<String, JsError> {
+    let request: messaging::CheckWithdrawalRequest = from_json(request)?;
+    to_json(&messaging::check_withdrawal(request).map_err(js_error)?)
+}
+
 /// The requests' record, hex, read without their texts
 /// (`messaging::RequestInfo`, oldest first).
 #[wasm_bindgen(js_name = messagingRequestsInfo)]

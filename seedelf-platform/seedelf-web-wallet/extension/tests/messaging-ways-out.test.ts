@@ -8,6 +8,7 @@
 // Seedelf now, as Send pays one.
 import { createHash } from "node:crypto";
 
+import type { NetworkName } from "../src/networks";
 import { describe, expect, it } from "vitest";
 
 import { registerOf } from "../src/background/chain";
@@ -191,6 +192,71 @@ describe("a step whose WebAssembly trapped (W9)", { timeout: 30_000 }, () => {
     expect(await bob.wallet.state()).toBe("unlocked");
     expect((await texts(bob, cid)).at(-1)).toBe("in:behind it");
     expect((await bob.messaging.overview("preprod")).stopped).toBeUndefined();
+  });
+
+  it("keeps Try again's one-at-a-time page across a worker stop before the read: the trap is found alone, then stepped over (56e)", async () => {
+    const { relay, alice, bob } = await pair();
+    const cid = await talking(alice, bob);
+    const junk = "01" + "ee".repeat(511);
+    relay.put("preprod", junk);
+    await alice.messaging.send("preprod", cid, "behind it");
+    await alice.messaging.whenIdle();
+    const wasm = loadTestWasm();
+    const trapping: Wasm = {
+      ...wasm,
+      messagingScan: (key, envelopes) => {
+        if ((JSON.parse(envelopes) as string[]).includes(junk)) throw new WebAssembly.RuntimeError("unreachable");
+        return wasm.messagingScan(key, envelopes);
+      },
+    };
+    bob.restart(trapping);
+    await bob.messaging.sync("preprod").catch(() => undefined);
+    await bob.messaging.whenIdle();
+    expect(await bob.wallet.state()).toBe("locked");
+    await bob.wallet.unlock(PASSWORD);
+    bob.restart(trapping);
+    await bob.messaging.syncAll(["preprod"]);
+    await bob.messaging.whenIdle();
+    expect((await bob.messaging.overview("preprod")).stopped).toBe(true);
+    // Try again with the relay out of reach: the page to scan one at a time is set, and nothing is read.
+    relay.up = false;
+    await bob.messaging.retry("preprod").catch(() => undefined);
+    await bob.messaging.whenIdle();
+    expect(await bob.wallet.state()).toBe("unlocked");
+    // Chrome stops the worker before the next read; the relay answers again. The page is scanned one at a time: the
+    // envelope that traps does so alone, once more.
+    relay.up = true;
+    bob.restart(trapping);
+    await bob.messaging.sync("preprod").catch(() => undefined);
+    await bob.messaging.whenIdle();
+    expect(await bob.wallet.state()).toBe("locked");
+    await bob.wallet.unlock(PASSWORD);
+    bob.restart(trapping);
+    await bob.messaging.syncAll(["preprod"]);
+    await bob.messaging.whenIdle();
+    expect((await bob.messaging.overview("preprod")).stopped).toBe(true);
+    // So the next Try again steps over it, with no lock: what's behind it arrives.
+    await bob.messaging.retry("preprod");
+    await bob.messaging.whenIdle();
+    expect(await bob.wallet.state(), "locked again: the page was scanned whole after the worker's stop").toBe("unlocked");
+    expect((await texts(bob, cid)).at(-1)).toBe("in:behind it");
+  });
+
+  it("keeps each network's one-at-a-time page apart: one kept while the other's is cleared, at once (56e's review, F3)", async () => {
+    const { bob } = await pair();
+    const inside = bob.messaging as unknown as {
+      keepAlone(n: NetworkName, span: { from?: string; to: string } | undefined): Promise<void>;
+      oneByOne: Map<NetworkName, unknown>;
+      aloneNow(n: NetworkName): Promise<void>;
+    };
+    // mainnet's Try again kept a page; its read now goes past it while preprod's Try again keeps its own.
+    await inside.keepAlone("mainnet", { to: "10" });
+    await Promise.all([inside.keepAlone("preprod", { from: "3", to: "7" }), inside.keepAlone("mainnet", undefined)]);
+    // A worker started since takes preprod's from the session, and none of mainnet's.
+    inside.oneByOne.clear();
+    await inside.aloneNow("preprod");
+    await inside.aloneNow("mainnet");
+    expect([...inside.oneByOne.entries()]).toEqual([["preprod", { from: "3", to: "7" }]]);
   });
 
   it("steps over the envelope a scan trapped on while a take ran, never the take's (review C)", async () => {

@@ -594,7 +594,7 @@ This section's claim is new with this version. Both of 55a's attacks found it so
 9. **Rule 8,** the separation, is a property of code not written yet. Its tests (§10) are what make Part B's "attacker that holds x_m" honest.
 
 **Where the next reviewer should push:**
-- **The code against this document:** rule 8's and rule 1m's enforcement points (§5), §10's missing tests, and rule 3's table against every SHA-256 input as built.
+- **The code against this document:** rule 8's and rule 1m's enforcement points (§5), §10's tests, the last one missing added in chunk 56's 56e, and rule 3's table against every SHA-256 input as built.
 - **ε_key's term for b** (§6), which no one has reduced to the ordinary discrete log.
 - **The send's salt and the simulated draws' fix** (§9), before either is built: the fix is a new use of x_m.
 - **Part A:** write one reduction R_P, for any Messaging property, so Part A says something.
@@ -782,7 +782,7 @@ Each hit is a use in §4's tables, a caller of one, or a new use, which needs th
 - **Rule 8:**
   - **exists:** no envelope, F or ratchet path reaches x, seedelf.rs `a_first_message_to_a_certified_handle_reads_with_the_messaging_key_alone`, the wasm's `a_first_message_is_taken_with_the_messaging_key_never_the_seedelf_key`, and messaging-certificates' "is the only key any messaging call is handed…"; `MessagingKey` with no funds method, and only `messagingCertificate` taking both classes, `messagingWithdrawal` among the rest, messaging-key.test.mjs "a MessagingKey has none of the funds methods, and only messagingCertificate takes both classes"; one key for both refused, as under rule 1 above; k_x never keyed by x_m, certificate_mutants.rs `k_x_keyed_by_x_m_gives_x_to_whoever_holds_x_m`; the key freed and wiped at a lock, free_wipes_key.test.mjs and messaging-certificates' "is freed at a lock";
   - **by audit:** every `isOwned` caller takes `keys.seedelf` (§4.3), and `MessagingKey` has no such method;
-  - **missing:** a payment to a register of x_m that the funds scan doesn't find.
+  - **exists, a payment to a register of x_m** (56e): seedelf-wasm's tests/certificate_never_spends.rs `a_payment_to_a_messaging_register_is_never_found_by_the_funds_scan`, a Seedelf's messaging register (h_S, m_S) from its certificate's bytes and three re-randomizations of it on both networks, never owned by x (`Register::is_owned`, what the funds scan's `isOwned` asks), and the Seedelf's own register owned beside it.
 - **x_m's derivation:** **exists:** seedelf-crypto's tests/vectors/seedelf_messaging_key_v1.json, 22 vectors (v1's seven phrases at account 0 on both networks, generation 1 on each, and account 1 once), held by messaging_key_test.rs `messaging_key_v1_vectors`, `the_vectors_cover_every_phrase_network_and_generation`, `networks_generations_and_accounts_derive_different_keys` and `the_messaging_key_is_never_the_seedelf_key`, and through the bindings by the wasm's `the_messaging_key_is_the_vectors_on_both_networks` and messaging-key.test.mjs's first test.
 
 **Reviews of the one-key version** (2026-11-22 to 2026-11-24). Section numbers in this record are that version's (c096eab9). What they found is folded in above where it still holds.
