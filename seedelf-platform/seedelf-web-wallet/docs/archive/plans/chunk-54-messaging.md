@@ -1,8 +1,8 @@
 # Chunk 54 · Seedelf Messaging
 
-**Status: ✅ 54a merged** (#403). **✅ 54c merged** (#406) and deployed. **✅ Calls 12 and 13 merged** (54a′, #407). **✅ 54d merged** (#408, the WebAssembly bindings). **✅ 54e merged** (#409, the worker). **✅ 54f merged** (#410, the screens, with call 15's verified reveal). **✅ 54f′, the owner's reflection** (#411), but for item 7, the owner's open call. **✅ 54b, the model** (#405), and its follow-ups, which add the verified reveal, skipped keys and the outer envelope: every lemma was proved before call 16. **🚧 54g, the gate** (`web-wallet/release-1.10.0`), which waits on [chunk 55](chunk-55-messaging-key.md), Messages' own key (the owner, 2026-11-26): call 16's change to the protocol is built in the crate, the bindings, the worker and the relay, and the models changed with it, and check.sh proved them again but for those the model's README names and argues for. In this release Messages opens on preprod only, as a test, and protocol.md §20's freeze starts when it opens on mainnet (the owner, 2026-11-24: calls 17 to 19, and *Before Messages opens on mainnet*, below). Phase 1 is built: the [seedelf-messaging](../../../seedelf-messaging/) crate, merged in #401. This plan builds the rest: the session layer, the relay, the WebAssembly bindings, the worker and the screens. Each step gets its own branch, `web-wallet/messaging-<step>`, and its own PR from `main`, as chunk 38's and 53's do. **54g closes with chunk 55's gate, 55h** (the owner, 2026-11-29: "closing 55 should close 54 for the preprod only testing"): 1.10.0 ships Messages on preprod only once chunk 55 is done, and [chunk 56](chunk-56-messaging-mainnet.md) takes them to mainnet, with this plan's *Before Messages opens on mainnet* items.
+**Status: ✅ done (2026-11-29):** Messages went out in 1.10.0, on preprod only, as a test. **✅ 54a merged** (#403). **✅ 54c merged** (#406) and deployed. **✅ Calls 12 and 13 merged** (54a′, #407). **✅ 54d merged** (#408, the WebAssembly bindings). **✅ 54e merged** (#409, the worker). **✅ 54f merged** (#410, the screens, with call 15's verified reveal). **✅ 54f′, the owner's reflection** (#411), but for item 7, the owner's open call. **✅ 54b, the model** (#405), and its follow-ups, which add the verified reveal, skipped keys and the outer envelope: every lemma was proved before call 16. **✅ 54g, the gate** (`web-wallet/release-1.10.0`, #416, and its second review, #417), which waited on [chunk 55](chunk-55-messaging-key.md), Messages' own key (the owner, 2026-11-26): call 16's change to the protocol is built in the crate, the bindings, the worker and the relay, and the models changed with it, and check.sh proved them again but for those the model's README names and argues for. In this release Messages opens on preprod only, as a test, and protocol.md §20's freeze starts when it opens on mainnet (the owner, 2026-11-24: calls 17 to 19, and *Before Messages opens on mainnet*, below). Phase 1 is built: the [seedelf-messaging](../../../../seedelf-messaging/) crate, merged in #401. This plan builds the rest: the session layer, the relay, the WebAssembly bindings, the worker and the screens. Each step gets its own branch, `web-wallet/messaging-<step>`, and its own PR from `main`, as chunk 38's and 53's do. **54g closed with chunk 55's gate, 55h** (#424; the owner, 2026-11-29: "closing 55 should close 54 for the preprod only testing"). [Chunk 56](../../plans/chunk-56-messaging-mainnet.md) takes Messages to mainnet, with this plan's *Before Messages opens on mainnet* items and its *For 1.10.x* list. The release's record is [release-records.md](../../plans/release-records.md#1100).
 
-**The specification is [protocol.md](../../../seedelf-messaging/docs/protocol.md),** with the envelope in [construction.md](../../../seedelf-messaging/docs/construction.md) and the guarantees in [security.md](../../../seedelf-messaging/docs/security.md). It has had two reviews; the second's reasoning, and its adversarial tests, are in [protocol-review.md](../../../seedelf-messaging/docs/protocol-review.md). This plan doesn't repeat them: it says what to build, where, in what order, and what's still the owner's to decide. A step that changes the protocol changes protocol.md in the same PR.
+**The specification is [protocol.md](../../../../seedelf-messaging/docs/protocol.md),** with the envelope in [construction.md](../../../../seedelf-messaging/docs/construction.md) and the guarantees in [security.md](../../../../seedelf-messaging/docs/security.md). It has had two reviews; the second's reasoning, and its adversarial tests, are in [protocol-review.md](../../../../seedelf-messaging/docs/protocol-review.md). This plan doesn't repeat them: it says what to build, where, in what order, and what's still the owner's to decide. A step that changes the protocol changes protocol.md in the same PR.
 
 **What the owner asked (2026-11-20):**
 - "Like this could be a really awesome addition to the wallet. Probably the first cardano wallet to support messaging that has some nice cryptography behind it if we do it right."
@@ -34,28 +34,28 @@
 
 ## What's already there
 
-- **The crate** [code]: the v1 envelope, `matches_envelope`, 50 tests, vectors an independent implementation reproduced, and CI's clippy. Scanning in WebAssembly measured 1.02 ms an envelope ([README](../../../seedelf-messaging/README.md#measured-performance)).
-- **The key** [code]. x comes from `seedelf_key_v1_from_entropy`, account 0, so **the same x on every network** ([derivation.rs](../../../seedelf-crypto/src/derivation.rs)).
-  - It lives only inside WebAssembly as `SeedelfKey.sk`, a blstrs `Scalar`, which is what `SecretKey::from_scalar` takes ([wasm/src/lib.rs](../../wasm/src/lib.rs)).
-  - It exists only while the wallet is unlocked. Auto-lock defaults to 15 minutes, and a lock frees it ([wallet.ts](../../extension/src/background/wallet.ts)).
-- **Encrypted records** [code]. `PrivateStore` seals each record under a store key that exists only while unlocked, padded to 1 KiB or the next power of two, under `seedelf.private.<name>` ([private-store.ts](../../extension/src/background/private-store.ts)).
+- **The crate** [code]: the v1 envelope, `matches_envelope`, 50 tests, vectors an independent implementation reproduced, and CI's clippy. Scanning in WebAssembly measured 1.02 ms an envelope ([README](../../../../seedelf-messaging/README.md#measured-performance)).
+- **The key** [code]. x comes from `seedelf_key_v1_from_entropy`, account 0, so **the same x on every network** ([derivation.rs](../../../../seedelf-crypto/src/derivation.rs)).
+  - It lives only inside WebAssembly as `SeedelfKey.sk`, a blstrs `Scalar`, which is what `SecretKey::from_scalar` takes ([wasm/src/lib.rs](../../../wasm/src/lib.rs)).
+  - It exists only while the wallet is unlocked. Auto-lock defaults to 15 minutes, and a lock frees it ([wallet.ts](../../../extension/src/background/wallet.ts)).
+- **Encrypted records** [code]. `PrivateStore` seals each record under a store key that exists only while unlocked, padded to 1 KiB or the next power of two, under `seedelf.private.<name>` ([private-store.ts](../../../extension/src/background/private-store.ts)).
   - Every name must be listed in `PRIVATE_RECORDS`.
   - `Wallet.reset()` deletes them.
   - The manifest has no `unlimitedStorage`.
 - **Writing.** One writer per service, through a promise queue (contacts, activity, accounts, pending). `Wallet.serial` isn't re-entrant [code].
-- **Scanning.** `ownedUtxos` tests 200 rows a turn, with `wait(0)` between turns, at about 0.73 ms a row ([contract-scan.ts](../../extension/src/background/contract-scan.ts), [wasm/README.md](../../wasm/README.md)) [code]. The Lovejoin pool already uses one batched WebAssembly call, `lovejoinOwned`, a pattern to copy.
+- **Scanning.** `ownedUtxos` tests 200 rows a turn, with `wait(0)` between turns, at about 0.73 ms a row ([contract-scan.ts](../../../extension/src/background/contract-scan.ts), [wasm/README.md](../../../wasm/README.md)) [code]. The Lovejoin pool already uses one batched WebAssembly call, `lovejoinOwned`, a pattern to copy.
 - **Screens and the worker** [code]:
-  - Requests go through `Requests` and `REQUEST_LIST` in [rpc.ts](../../extension/src/shared/rpc.ts), routed in [handlers.ts](../../extension/src/background/handlers.ts).
+  - Requests go through `Requests` and `REQUEST_LIST` in [rpc.ts](../../../extension/src/shared/rpc.ts), routed in [handlers.ts](../../../extension/src/background/handlers.ts).
   - Screens switch on state, with no router (App.tsx, Home.tsx).
   - Every string goes in en, es and ja.
 - **The data layer** [code]: axum, mainnet only, with no storage of its own besides `StateDirectory`, on a 2-vCPU, 4 GB droplet.
-  - **The rate limiter** ([edge.rs](../../../../seedelf-data/api/src/edge.rs)) gives each IP a bucket of 300 units, refilled at 10 a second. An answer costs a unit more for every 16 KB.
-  - **Caddy** refuses request bodies over 64 KiB, with no CORS on its 413 ([Caddyfile](../../../../seedelf-data/deploy/edge/Caddyfile)).
+  - **The rate limiter** ([edge.rs](../../../../../seedelf-data/api/src/edge.rs)) gives each IP a bucket of 300 units, refilled at 10 a second. An answer costs a unit more for every 16 KB.
+  - **Caddy** refuses request bodies over 64 KiB, with no CORS on its 413 ([Caddyfile](../../../../../seedelf-data/deploy/edge/Caddyfile)).
   - **Deploys** go through `data-layer-deploy.yml` only, with the owner's approval.
   - It can't depend on this workspace, so it keeps its own copies held to shared vectors, as Lovejoin's templates are.
 - **The extension reaches the data layer** through CORS and CSP `connect-src`, never a host permission. `manifest.test.ts` asserts that [code].
 - **The e2e fakes** [code]:
-  - `fakeDataLayer` routes `https://data.seedelf.test/**` ([e2e/data-layer.ts](../../extension/e2e/data-layer.ts)).
+  - `fakeDataLayer` routes `https://data.seedelf.test/**` ([e2e/data-layer.ts](../../../extension/e2e/data-layer.ts)).
   - `support.ts` holds the Koios, giveme.my, Minswap and gateway fakes.
   - `byWorker` fails a test if a page, not the worker, called a service.
 
@@ -121,7 +121,7 @@ Everything in protocol.md §3 to §6, as plain Rust with no network and no stora
 **Done means:** the model's queries hold, and a fresh-context reviewer has read the model against protocol.md.
 
 **Where it stands** (2026-11-22, `web-wallet/messaging-model`):
-- **Built in Tamarin, not ProVerif:** [seedelf-messaging/model/](../../../seedelf-messaging/model/), run by its `check.sh` in a pinned container. ProVerif's Diffie–Hellman equation needs a fixed base, and registers need any point as a base: its completion didn't finish on a one-line model.
+- **Built in Tamarin, not ProVerif:** [seedelf-messaging/model/](../../../../seedelf-messaging/model/), run by its `check.sh` in a pinned container. ProVerif's Diffie–Hellman equation needs a fixed base, and registers need any point as a base: its completion didn't finish on a one-line model.
 - **Six configurations of one file,** since Tamarin's search grows with every rule that publishes something and every compromise: the sessions (two full round trips, long-term keys and the initiator's state stolen), the responder's state, the continuations (one link), the sessions without §5's cid rule, and, since the follow-up, the verified reveal and skipped keys. The model README lists every abstraction, what each configuration's attacker lacks, and why nothing is lost.
 - **A fresh-context reviewer read it against protocol.md.** Its findings, all taken: the first version let the attacker decrypt only with the associated data, so a stolen state opened nothing; the argument for the bases a reader accepts was wrong (w₀ in the associated data is what ties a first message to its base); the agreement lemmas excused a key stolen mid-conversation; the responder's state wasn't modelled.
 - **What it changed in the spec** (protocol.md §0, §1.1, §3, §7, §16.1): x_B stolen before the first reply takes the conversation over from the writer's side; the reader's own key lets anyone pose to it, "Continues" included; w₀ must stay in the associated data.
@@ -223,7 +223,7 @@ The owner accepted both on 2026-11-21, to be built before 54d. Built in seedelf-
   - receiving is two calls, `messagingOpen` to name the records, then `messagingReceive` with only those;
   - hex inside JSON throughout, a message's text included;
   - every export 54e needs, not only the plan's list.
-- **Built:** `seedelf-wasm` takes `seedelf-messaging`, and 17 exports wrap it ([wasm/src/messaging.rs](../../wasm/src/messaging.rs), [the README's table](../../wasm/README.md#api)).
+- **Built:** `seedelf-wasm` takes `seedelf-messaging`, and 17 exports wrap it ([wasm/src/messaging.rs](../../../wasm/src/messaging.rs), [the README's table](../../../wasm/README.md#api)).
   - Beyond the plan's list: accepting a request, reading one's texts, deleting, expiring, a no-secrets summary of a conversation and of the requests, and the constants the worker works by.
   - A refusal is an answer, `{ "refused": "<code>" }`, the crate's error in snake case; only a request that doesn't read throws. The worker branches on codes, never words.
   - Answers and requests that carry a conversation's record or a text go through buffers WebAssembly wipes.
@@ -269,7 +269,7 @@ The owner accepted both on 2026-11-21, to be built before 54d. Built in seedelf-
 **Done means:** unit tests with a fake relay, a worker stopped mid-scan and mid-send, the quota checked [measure], and `byWorker` holding for every relay call.
 
 **Where it stands** (2026-11-21, `web-wallet/messaging-worker`):
-- **Built:** `background/messaging.ts`, the service with its one queue, and `background/relay.ts`, the relay's client (protocol.md §17's pages and posts), wired in `sw.ts` with an alarm of their own, `seedelf.messaging`. The architecture's [Seedelf Messaging](../architecture.md#seedelf-messaging) says how it works; protocol.md §18 fixes what a message's plaintext holds.
+- **Built:** `background/messaging.ts`, the service with its one queue, and `background/relay.ts`, the relay's client (protocol.md §17's pages and posts), wired in `sw.ts` with an alarm of their own, `seedelf.messaging`. The architecture's [Seedelf Messaging](../../architecture.md#seedelf-messaging) says how it works; protocol.md §18 fixes what a message's plaintext holds.
 - **The owner's calls** (2026-11-21), each as recommended: call 9, a switch per network, off by default, read for each network whose switch is on whichever the wallet shows; call 10, a 5 MB budget, oldest first; calls 3, 4 and 5 as 54c built them, so preprod's pool is on the same relay, and a preprod-only build's `connect-src` lists it.
 - **My calls,** flagged for overturn:
   - **The plaintext's kind byte** [choice, protocol.md §18]: `0x01` then UTF-8 text, so a later kind (a payment request) needs no format break.
@@ -306,13 +306,13 @@ The owner accepted both on 2026-11-21, to be built before 54d. Built in seedelf-
   - a conversation that can't continue, with "start again".
 - **The unlock line:** messages arrive while the wallet is unlocked, and the relay keeps them 36 hours.
 - **Payments:** nothing in a message starts a payment. A payment request, if one is ever added, opens Send filled in.
-- **Strings** in en, es and ja; flows.md; privacy.md's *Known links*; and the dated *Changes* entry in [privacy-policy.md](../store/privacy-policy.md), with 54c's line on what the relay sees and counts.
+- **Strings** in en, es and ja; flows.md; privacy.md's *Known links*; and the dated *Changes* entry in [privacy-policy.md](../../store/privacy-policy.md), with 54c's line on what the relay sees and counts.
 - **e2e:** a `fakeRelay` beside `fakeDataLayer`, two wallets messaging through it, a stranger's request, expiry, a reset with `replaces`, and the switch off sending nothing. Run under load and on the store build, as the e2e stress rule asks.
 
 **Done means:** unit and e2e tests pass, under load and on the store build, and the screens are checked by eye.
 
 **Where it stands** (2026-11-21, `web-wallet/messaging-screens`):
-- **Built:** `ui/screens/Messages.tsx` and `ui/messaging.ts`, reached from the top bar's round button (left of Settings) and Home's row (under dApps, on both tabs), each with what's unread (call 11). [flows.md](../flows.md#messages-seedelf-messaging) has the flow, [privacy.md](../privacy.md#seedelf-messaging) what each service learns, and the privacy policy its dated entry (21 November 2026).
+- **Built:** `ui/screens/Messages.tsx` and `ui/messaging.ts`, reached from the top bar's round button (left of Settings) and Home's row (under dApps, on both tabs), each with what's unread (call 11). [flows.md](../../flows.md#messages-seedelf-messaging) has the flow, [privacy.md](../../privacy.md#seedelf-messaging) what each service learns, and the privacy policy its dated entry (21 November 2026).
   - **The layout:** the list and a conversation side by side in a window at least 760 px wide, the wallet's column widened to 1,100 px for it; narrower, as the side panel is, the list first and a conversation in its place, with Back. The page stops scrolling, and the list and the messages scroll in it, so the box to write in stays at the foot.
   - **The labels and states** are §7's, §6's and §10's: the Seedelf written to, or "Unknown sender" and "Wrote to your ⟨Seedelf⟩"; "Continues", or "Says it continues … (unverified)"; "sent, expires …", never "delivered"; "N messages missing", never "expired"; a gap's and an unreachable server's warnings; conversations this browser no longer has, as a count; **Start again** for one unanswered past 48 hours (`messaging-restart`) or one that can't continue (`messaging-continue`).
   - **Requests** (call 8): a list of their own over the conversations, read-only with **Accept**, and a reply accepts one as it's sent.
@@ -364,7 +364,7 @@ The owner used 54f on preprod after it merged and asked for a pass of questions 
 - The relay deployed on mainnet (the owner).
 - `npm run tokens`, `npm run dreps`, store images, the release.
 
-**Closed** by chunk 55's 55h (#424): Messages shipped in 1.10.0, on preprod only, and [chunk 56](chunk-56-messaging-mainnet.md) takes it to mainnet. The release's record is [release-records.md](release-records.md#1100).
+**Closed** by chunk 55's 55h (#424): Messages shipped in 1.10.0, on preprod only, and [chunk 56](../../plans/chunk-56-messaging-mainnet.md) takes it to mainnet. The release's record is [release-records.md](../../plans/release-records.md#1100).
 
 **Where it stands** (2026-11-23, `web-wallet/release-1.10.0`; the review's own record is kept apart):
 - **Two rounds of review,** 196 findings in the first, and call 16, the change to the protocol they led to (below, and protocol.md §0): no envelope holds a register of anyone's key; every point the reader's key meets is bound before the reader reacts; first messages deniable; a request's share; "too far ahead" only for a message that authenticates; tombstones a clock can't reopen. All four vector files were re-recorded once, deliberately, and none has been reproduced independently since (protocol.md §16.6). Since then (2026-11-23, and 2026-11-24 after §9's padding) another model's harness, written from protocol.md, construction.md and the files alone, has reproduced all four, but for what §16.6 lists.
@@ -380,7 +380,7 @@ The owner used 54f on preprod after it merged and asked for a pass of questions 
 - **A request Accept left in its record** (2026-11-24, found by the review of the merged fixes) could be listed and accepted again once its conversation was deleted. Fixed: the inbox marks it in the write that lists the conversation (`requestLeft`, stored), the repair runs at the first window and before a take or a deletion, and Accept refuses a cid a tombstone holds (architecture.md, *Seedelf Messaging*).
 - **Every Messages call belongs to the unlock it was asked under** (2026-11-24, found in the gate's last round): a press whose write waited at the gate could land after a lock, Remove wallet and a restore of another phrase, in the second wallet's storage, whose inbox then listed the first wallet's conversations and previews. Fixed: the wallet's count of its opens is looked at after each pass of the gate and inside the call's own turn of the wallet's queue, and a call asked under an unlock that ended is refused as a lock refuses (architecture.md, *Seedelf Messaging*).
 - **A reveal against the spending verifiers** (2026-11-24): the crate's `the_spending_verifiers_refuse_a_reveals_transcripts_and_its_share_is_none_of_their_challenges` runs a reveal's two transcripts through them, as the keys proof's test does.
-- **1.10.0 waits on chunk 55** (the owner, 2026-11-26: "I rather have that 1.10.0 be as safe as possible."): a messaging key of its own, bound to the Seedelf by a certificate the Seedelf key signs, so a flaw in Messages' cryptography costs messages, never funds ([chunk-55-messaging-key.md](chunk-55-messaging-key.md)). 54g resumes for the release once 55h is done.
+- **1.10.0 waited on chunk 55** (the owner, 2026-11-26: "I rather have that 1.10.0 be as safe as possible."): a messaging key of its own, bound to the Seedelf by a certificate the Seedelf key signs, so a flaw in Messages' cryptography costs messages, never funds ([chunk-55-messaging-key.md](chunk-55-messaging-key.md)). 54g resumed for the release once 55h was done.
 - **A second live run between two preprod wallets** (2026-11-24, on the final build) passed its nine steps: the update over kept data; a lock and the replaced instance, twice; the worker stopping about 30 s after its last activity and starting at each minute's alarm; a private Send after a lock (transaction `6dc9c3a41572483602cad7defa5c6d5bc357e92fd5186e7b8c08e64023e59755`); a fresh first contact, its accept and its delete; mainnet closed; and the hosts reached. What it and the blind read of the screens left is in the lists below.
 
 ### Before Messages opens on mainnet

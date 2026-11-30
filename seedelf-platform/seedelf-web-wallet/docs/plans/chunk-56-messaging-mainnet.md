@@ -1,6 +1,8 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: ⬜ not started.** Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. It starts once 1.10.0 is out with Messages on preprod. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **🚧 56b, the isolation argued** (`web-wallet/messaging-mainnet-isolation-argument`, from `main` at 3638de9f, 2026-11-29). Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. It started once 1.10.0 was out with Messages on preprod. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+
+**Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
 
 **What the owner asked (2026-11-29):** "Get an agent to write a chunk 56 that focuses on the mainnet release of the messaging feature. Because closing 55 should close 54 for the preprod only testing. Then 1.10.0 will be released when we are done with 55. Then 56 can be the ok fix the things related to user feedback if it exists and do any remaining parts to get this mainnet ready. We can include that chunk on this branch."
 
@@ -52,7 +54,7 @@
 - **The list's copy in the wallet holds 256 KiB** [code] (`LIST_ROOM_BYTES`, messaging.ts): about 600 certificates. Past it, the oldest go, and those Seedelfs read as taking no messages here. `chrome.storage.local` has 10 MB for the whole extension, with no `unlimitedStorage` (messaging.ts's quota comment).
 - **No dependency audit runs in CI** [code] (.github/workflows/).
 - **SECURITY.md keeps Messages out of the bounty,** except a flaw that exposes the Seedelf key [code]. The bounty pays for a loss of funds alone.
-- **In 1.10.0, from 55h's fixes** (the gate's record, `Seedelf-Wallet-reviews/1.10.0/gate55h/FIXES.md`, beside the repository; being built as this is written, so not [code]):
+- **In 1.10.0, from 55h's fixes** (the gate's record, `Seedelf-Wallet-reviews/1.10.0/gate55h/FIXES.md`, beside the repository; merged in #424 after this was written, so read again in 56b):
   - listing only at a Seedelf's own switch, one at a time (W8; the owner: "seems like it should just be a button, create cert then the user chooses when to do it so there is no sending of all the certs at once");
   - Messages off withdraws every listing of the wallet's own, whichever browser made it (W3; the owner: "Withdraw all of yours.");
   - Remove wallet's review lists withdrawals still to go, and asks a second yes (W2);
@@ -186,7 +188,7 @@ The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainn
   - whether the `offscreen` permission shows a prompt at an update.
 
   Any rule that blocks the design goes back to the owner before code.
-- **The design** [choice, each]:
+- **The design** [choice, each], as first proposed. **Superseded** by *What 56b did* (below) and joint-security.md §4.4: the document is the spending side's, each network has a worker of its own, and the spending side keeps the gates.
   - **The spending side** is the service worker and its instance. It holds x, the funds, the vault, storage and the chain reads, and makes certificates. It derives x_m from the entropy as now, for certificates and to hand over. It parses nothing a stranger sent.
   - **Messages' context** is a dedicated worker in an offscreen document, or the document itself, whichever Chrome's rules allow. It has its own instance of the same module and holds x_m alone. It does every scan, open, start, receive, reveal, withdrawal and certificate check. It takes relay.ts with it and fetches the relay itself, so strangers' bytes never reach the worker's heap. One module in two instances comes first; a module built for Messages alone only if 56c's [measure] says its load time matters.
   - **x_m crosses as 32 bytes,** as in the split the owner took (2026-11-28), once a network for each life of the context: never the phrase, the entropy, the store key or x. It takes two new bindings, each in the wasm README's table (readme_test.rs holds it):
@@ -215,6 +217,43 @@ The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainn
 - **privacy.md's connector timing limit,** read again: Messages' work leaves the worker's thread, which web pages time while the connector is on.
 - **Reviewed before 56c:** one fresh-context lens (Opus), given the code, the design and Chrome's rules, never this plan's conclusions, asking whether Messages' context can reach x. Its brief joins the review kit.
 - **Done means:** the docs say the design exactly, Chrome's rules are recorded with their sources, and the review's findings are folded in.
+
+**What 56b did (2026-11-29):**
+- **Read first:**
+  - wallet.ts: `derive` makes every key in the one instance, and `free` renews it at a lock;
+  - wasm.ts, and sw.ts's `MessagingService` dependencies;
+  - messaging.ts's key paths: `made`, `withKey`, `laneKey`, `laneKeys`, `admitted`.
+
+  Two things there shape the channel. Messages leans on the wallet's queue throughout: every key use goes through `Wallet.withKeys`, with its admit check and phrase pin. And it reads and writes minted-by.ts's records, which the mint, withdraw and balance flows share.
+- **Chrome's rules,** from Chrome's documentation and a probe extension in Chromium 153 (in the session's scratchpad, not kept), are in architecture.md's *Messages' own context*, with their sources. Each [assumed] above is answered there. None blocks the design. One binds it: a message from the document, `chrome.runtime`'s or the web's, resets the service worker's idle timer. So Messages may post to it only for work a tick or a press started.
+- **The probe found three things the documentation doesn't say:**
+  - Playwright's debugger keeps the service worker running: a 75 s idle didn't stop it. So any check of its lifetime runs in Chromium with no debugger attached (56c's e2e tests too).
+  - The dedicated worker has no `navigator.serviceWorker`, so the document relays.
+  - A `MessagePort` dies with the service worker's instance, and a message on it starts nothing. A web message to the registration starts a stopped one.
+- **The design** is in joint-security.md §4.4 (with §2, §5.4, §8 and §10) and architecture.md's *Messages' own context*, as the review (below) left it. The lead's calls, each [choice]:
+  - Messages in dedicated workers, one for each network whose x_m crosses, which the document starts (`WORKERS` is the reason that fits);
+  - the document on the spending side, a bare relay under tested rules, since Chrome serves it as a wallet page;
+  - the channel: structured clones, with requests to the registration and answers to the document's `Client`, no long-lived port, and a random token for each life, checked in the queue turn a request runs in;
+  - x_m handed over only for a network whose switch is on or whose withdrawals are owed, with those gates and the W8 turn-ons kept by the spending side;
+  - storage sealed by the spending side, as bytes it never parses (this plan's call), under Messages' budget and the area's reserve, which it holds itself, and the mint's shared records by narrow requests;
+  - the export a function of a `MessagingKey`, since wasm-bindgen doesn't check a method's receiver;
+  - a lock that waits for Messages at most a second;
+  - a trap in a worker ends that worker and leaves the wallet unlocked;
+  - not taken: a token authenticating the pages, and Messages in a sandboxed page (architecture.md says why).
+- **Moved to 56c,** since they describe what's built:
+  - keys-and-accounts.md (*Messages' key*, *Lock and wipe*) and both CLAUDE.md lines;
+  - privacy.md's "Any web page can time the wallet". After the split, Messages' scan, take and stamp leave the worker's thread, but each record Messages writes still takes a turn in the worker's queue. So the limit shrinks, and it doesn't go: 56c measures it before the words change.
+- **The review** (2026-11-29): one fresh-context reviewer (Opus), with the kit's new isolation lens (`kit/isolation.md`), on the design and the code it changes, with probes of its own in Chromium. It found no way from a Messages worker to x, the entropy or the store key, and every quote of Chrome's documentation verbatim. Its ten findings are folded in, and joint-security.md §10 records them. The one marked critical: the design had put the offscreen document on Messages' side, and Chrome gives it `chrome.runtime`, enough to pass the UI port's check as a wallet page and to hear the pages' requests. The rest:
+  - the gates a worker could write (its switch, its withdrawals' mark);
+  - the W8 turn-ons kept only by Messages;
+  - a weak unlock tag, checked too early;
+  - a lock that could wait on a worker;
+  - the storage budget left to Messages;
+  - the export's receiver;
+  - same-origin stores;
+  - what a worker learns.
+
+  Its report is in the session's scratchpad, not in the repository.
 
 ### 56c ⬜ The isolation, built
 
@@ -264,7 +303,7 @@ Branch `web-wallet/messaging-mainnet-worker`, after 56c.
 
 - **A switch off with no kept view yet** (the 55h live run): after an unlock with the page left on Messages, "Still making sure your Seedelfs are off the list." stays until Home's reading of the contract lands, which may be long. Safe and true, but slow: let the pass ask for the kept view's reading itself, the same read whichever Seedelfs are the wallet's [choice].
 - **The list's copy holds the whole list** [choice]. Every entry is public, and reads stay whole and by cursor, never by name, so a writer reaches every listed Seedelf.
-  - The worker keeps it for Messages' context, as it keeps Messages' other records (56b), in IndexedDB [choice; assumed: its quota isn't `chrome.storage.local`'s 10 MB]. It's sealed as the copy is now, counted apart from Messages' 5 MB history budget (`MESSAGES_BUDGET_BYTES`), and deleted by Remove wallet (the storage-privacy tests).
+  - Messages' workers keep it in IndexedDB [choice; assumed: its quota isn't `chrome.storage.local`'s 10 MB], which the spending side never reads but to delete it at Remove wallet (56b's same-origin rule). It's sealed as the copy is now: with the store key on the spending side alone, how is 56e's to settle. It's counted apart from Messages' 5 MB history budget (`MESSAGES_BUDGET_BYTES`). Remove wallet deletes it (the storage-privacy tests).
   - What's the wallet's own, its pairs and marks, stays in its small sealed record.
   - If it needs `unlimitedStorage`, it goes to the owner first.
   - [measure]: the list's size at preprod's real use, and the size that leaves the copy too slow to read at a press.
@@ -411,12 +450,7 @@ Each has a recommendation, which the owner can overturn.
 
 ## Unknowns
 
-- **Chrome's rules for an offscreen document** [assumed, checked first in 56b]:
-  - its reason;
-  - its lifetime while unlocked;
-  - its APIs (`chrome.runtime` alone);
-  - whether it can start a dedicated worker;
-  - whether `offscreen` prompts at an update.
+- **Chrome's rules for an offscreen document:** checked in 56b (its reason, its lifetime, its APIs, its worker, the permission's warning), in architecture.md's *Messages' own context*. Still [measure]: its lifetime over hours of a real unlock, which the probe's minutes don't show.
 - **The cost of a second instance** at each unlock where a switch is on: start time and memory [measure].
 - **x_m's copies in JavaScript** while it crosses, which a wipe reaches only in part [assumed]: best effort, as JavaScript's strings are now.
 - **The list on mainnet** [measure]:

@@ -23,7 +23,7 @@ What could become a chunk, the calls still open for the owner, and what's declin
 - ❓ **`lj.rewardsMovedReview` in Bring everything back's failed list** (1.8.1's release review, guard#10): its warn callout shows each send error's own words, `sess.spentSince` and Koios's too, none of them critical but `lj.warn.rewardsMoved`, which worker#1's rethrow puts there for a return's chain refused for its pool's balance: the route is older than the rule, and `tests/i18n-worker-reasons.test.ts`'s hand-kept list (`RUNTIME`) doesn't name it. Listing it takes `.warn.` names and a blind round for every error that can reach it; or it stays as precedent.
 - ❓ **The release refreshes trust Node's own CA store** (1.7.0's release review, pr327#0): `npm run tokens`, `dreps` and `lovejoin-pools` fetch Koios through a Node whose built-in store still trusted emSign ECC Root CA - G3, the root GHSA-6q48-6c7w-9gw2 is about, and their answers ship in the bundle.
 - ❓ **Asking Minswap to list Seedelf Wallet** (outward-facing): its wallet list is fixed, so its own site never offers this wallet, and answering as Eternl would be impersonation. Listed, its site would reach the connector and private CIP-30.
-- ❓ **Opening Messages on mainnet** (chunk 54, the owner's calls 17 to 19): Messages is on preprod only for now, as a test. Mainnet opens by adding it to `MESSAGING_NETWORKS`, and protocol.md §20's freeze starts with that release; what comes first is [the plan's list](plans/chunk-54-messaging.md#before-messages-opens-on-mainnet).
+- ❓ **Opening Messages on mainnet: [chunk 56](plans/chunk-56-messaging-mainnet.md)'s three calls** ([its *The owner's calls*](plans/chunk-56-messaging-mainnet.md#the-owners-calls)): a live run between two of your own mainnet wallets, how far apart Messages off takes your Seedelfs off the list, and certificates that expire and renew (decided at 56d's start). Messages is on preprod only, as a test, until chunk 56 opens mainnet, and protocol.md §20's freeze starts with that release.
 - ❓ **A stranger's pile before one more box?** (1.9.3's release review, r2#1, r2#4): a UTxO that adds less than nothing (a stranger's tokens at their least) goes in beside a set's boxes where one more box would, as in 1.9.2, which shows its sender the spend's other UTxOs; with at most 12 boxes it never goes in with none where a box pays. The rule kept 1.9.2's picks. Putting it after every box instead merges a box more, or one of unknown making more, where it pays.
 
 ## Owed
@@ -48,6 +48,13 @@ From chunks 26, 26b and 26c ([archive/plans/](archive/plans/)). None breaks anyt
 - ⬜ **The wallet's side:** a paged snapshot for a restore past about 60,000 contract rows; a sealed cursor whose `since` keeps answering 503; Activity's "more" page across a part's flip (X08); a clock stepped back about 200 s between a send and a reading; three rare paths that still ask `tx_status` or `utxo_info` on the public side.
 - ⬜ **The server's:** Caddy's own error pages carry no HSTS or CORS headers (a Caddyfile change, the owner's by hand); many wallets behind one IPv4 address share a bucket; the data client's window (20 live-SQL requests every 10 s); small query work (`query_typed`, single-flight).
 - ⬜ **Later, if ever:** a private-history restore from unpruned Kupo; view tags, a contract change and so a new variant, cutting a restore's checks about 256×; a pruned Kupo for account UTxOs, if db-sync measures slow.
+
+## Messages
+
+From chunks 54 and 55 ([archive/plans/](archive/plans/)); what's left before mainnet is [chunk 56](plans/chunk-56-messaging-mainnet.md)'s.
+
+- ⬜ **Block** (chunk 54's *For 1.10.x*): a writer is unlinkable across conversations by design, so a block could hold only a verified Seedelf. Only if users ask.
+- ⬜ **A rate limit on first messages that costs a troll Seedelfs** (chunk 55, *Not in this chunk*): a zero-knowledge proof that the writer holds one of the list's messaging registers, and a tag the same for one writer to one reader in a period, so a flood needs many Seedelfs. Its cost grows with the list, which a troll could turn on the reader: to measure. Block comes first.
 
 ## Lovejoin
 

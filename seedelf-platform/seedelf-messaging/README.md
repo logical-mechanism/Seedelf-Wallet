@@ -180,4 +180,4 @@ Without blst's x86 assembly, the scan is the scaling limit. A 36-hour pool at 10
 
 The protocol's Tamarin model is [model/](model/) (54b): `model/check.sh` proves it in Docker.
 
-Chunk 54's plan ([chunk-54-messaging.md](../seedelf-web-wallet/docs/plans/chunk-54-messaging.md)) has the rest: the gate (54g), what's to do before Messages opens on mainnet, and what the model could cover next. The relay (54c) is built, in the data layer, and so are the WebAssembly bindings (54d), the worker (54e) and the screens (54f).
+Chunks 54 and 55 built the rest, and their plans are in the archive: [chunk 54](../seedelf-web-wallet/docs/archive/plans/chunk-54-messaging.md), the relay (54c) in the data layer, the WebAssembly bindings (54d), the worker (54e) and the screens (54f), with what the model could cover next (its 54b); and [chunk 55](../seedelf-web-wallet/docs/archive/plans/chunk-55-messaging-key.md), Messages' own key and its certificate. What's to do before Messages opens on mainnet is [chunk 56's plan](../seedelf-web-wallet/docs/plans/chunk-56-messaging-mainnet.md).
