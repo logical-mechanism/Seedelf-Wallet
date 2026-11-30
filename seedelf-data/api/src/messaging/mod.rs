@@ -226,6 +226,9 @@ pub struct Pool {
     /// that save nor a list file that won't read forgets one.
     withdrawn_file: Option<Files>,
     withdrawn_unread: AtomicBool,
+    /// Its withdrawn file's last write failed, or the start's did: the next
+    /// save writes it, whether the list changed or not.
+    withdrawn_owed: AtomicBool,
     /// Where it reads the chain for §21.7's check 8: [`View::Nowhere`] until
     /// `Relay::with_view` gives it one, and every certificate post is then a
     /// 503.
@@ -472,19 +475,20 @@ impl Relay {
                 let (mut list, list_unread) = load_list(config, list_file.as_ref());
                 let withdrawn_file = dir.map(|dir| Files::withdrawn(dir, config.name));
                 let (saved, withdrawn_unread) = load_withdrawn(config.name, withdrawn_file.as_ref());
+                let mut owed = false;
                 match (saved, &withdrawn_file) {
                     (Some(saved), _) => {
                         list.adopt(config.name, saved, unix_day());
                     }
                     // None there yet (a relay from before 56f), or set aside:
                     // written now from the list's own, so the list's file
-                    // isn't rewritten for it, or by the list's next save if
-                    // that fails.
+                    // isn't rewritten for it, or by the next save if that
+                    // fails.
                     (None, Some(files)) if list.withdrawals() > 0 && !withdrawn_unread => {
                         if let Err(error) = write(&files.file, &files.partial, &list.withdrawals_file())
                         {
                             warn!(pool = config.name, kind = %error.kind(), "a messaging pool's withdrawn file couldn't be written at start");
-                            list.changed = true;
+                            owed = true;
                         }
                     }
                     (None, _) => {}
@@ -503,6 +507,7 @@ impl Relay {
                     list_unread: AtomicBool::new(list_unread),
                     withdrawn_file,
                     withdrawn_unread: AtomicBool::new(withdrawn_unread),
+                    withdrawn_owed: AtomicBool::new(owed),
                     view: View::Nowhere,
                 }
             })
@@ -588,6 +593,11 @@ impl Relay {
                 continue;
             }
             let mut list = pool.list.lock().expect("list lock");
+            // The newest tip any read of the view has seen, a post's chain
+            // check's too (56f's review): a view behind it counts nothing.
+            if let Some(newest) = pool.view.newest() {
+                list.saw(newest);
+            }
             dropped += list.sweep(
                 pool.config.name,
                 unix_day(),
@@ -828,35 +838,62 @@ fn save_list(pool: &Pool, clean: bool) -> bool {
         list.saved(&unsaved);
         return true;
     };
+    if pool.list_unread.load(Ordering::Relaxed) {
+        // Never written over: what the list holds of its withdrawals goes
+        // in the withdrawn file alone, which settles them.
+        let (bytes, unsaved) = {
+            let list = pool.list.lock().expect("list lock");
+            (list.withdrawals_file(), list.unsaved())
+        };
+        let withdrawn = write_withdrawn(pool, Some(bytes));
+        let mut list = pool.list.lock().expect("list lock");
+        list.changed = true;
+        if withdrawn {
+            list.saved(&unsaved);
+        } else {
+            list.not_saved(pool.config.name, &unsaved);
+        }
+        return false;
+    }
     // Read before the list's lock, never under it: a post's ask takes
     // Koios's day, then the window (`view::Post`), and the window comes
     // before the list.
     let koios = pool.view.as_koios().map(|koios| koios.day());
-    let snapshot = {
+    let owed = pool.withdrawn_owed.load(Ordering::Relaxed);
+    let (snapshot, owed_bytes) = {
         let mut list = pool.list.lock().expect("list lock");
         if let Some(koios) = koios {
             list.set_koios_day(koios);
         }
-        list.changed.then(|| list.snapshot())
+        let snapshot = list.changed.then(|| list.snapshot());
+        let owed_bytes = (snapshot.is_none() && owed).then(|| list.withdrawals_file());
+        (snapshot, owed_bytes)
     };
     let unsaved = snapshot
         .as_ref()
         .map_or_else(Vec::new, |snapshot| snapshot.unsaved().to_vec());
+    let forgets = snapshot.as_ref().map_or(0, list::Snapshot::forgets);
     let withdrawals = snapshot
         .as_ref()
-        .map(|snapshot| snapshot.withdrawals_file());
-    let listed = !pool.list_unread.load(Ordering::Relaxed)
-        && save_to(
-            files,
-            &pool.list_unread,
-            snapshot.map(|snapshot| snapshot.encode()),
-            clean,
-            pool.config.name,
-            "certificates",
-        );
+        .map(|snapshot| snapshot.withdrawals_file())
+        .or(owed_bytes);
+    let due = withdrawals.is_some();
+    let listed = save_to(
+        files,
+        &pool.list_unread,
+        snapshot.map(|snapshot| snapshot.encode()),
+        clean,
+        pool.config.name,
+        "certificates",
+    );
     let withdrawn = write_withdrawn(pool, withdrawals);
+    if due {
+        pool.withdrawn_owed.store(!withdrawn, Ordering::Relaxed);
+    }
     let mut list = pool.list.lock().expect("list lock");
-    if !listed {
+    if listed {
+        list.list_saved(forgets);
+    } else {
         list.changed = true;
     }
     if listed || withdrawn {
@@ -882,6 +919,7 @@ fn save_withdrawn(pool: &Pool) -> bool {
         (list.withdrawals_file(), list.unsaved())
     };
     let saved = write_withdrawn(pool, Some(bytes));
+    pool.withdrawn_owed.store(!saved, Ordering::Relaxed);
     let mut list = pool.list.lock().expect("list lock");
     if saved {
         list.saved(&unsaved);
@@ -897,6 +935,10 @@ fn write_withdrawn(pool: &Pool, bytes: Option<Vec<u8>>) -> bool {
     let (Some(files), Some(bytes)) = (&pool.withdrawn_file, bytes) else {
         return false;
     };
+    if pool.withdrawn_unread.load(Ordering::Relaxed) {
+        pool.withdrawn_owed.store(false, Ordering::Relaxed);
+        return false;
+    }
     !pool.withdrawn_unread.load(Ordering::Relaxed)
         && save_to(
             files,

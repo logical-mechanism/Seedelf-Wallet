@@ -837,6 +837,37 @@ async fn a_broken_withdrawn_file_is_set_aside_and_the_lists_digests_stand() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A withdrawn file whose write fails at the minute's save, the list's own
+/// written, is written at the next save though nothing changed since (56f's
+/// review): it's never left stale for a start to read.
+#[tokio::test]
+async fn a_withdrawn_file_that_failed_is_written_at_the_next_save() {
+    let dir = std::env::temp_dir().join(format!(
+        "seedelf-relay-withdrawn-owed-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let withdrawn_file = dir.join("messaging-preprod.withdrawn");
+    let ivy = Made::preprod(b"ivy", 2, 3);
+    let jade = Made::preprod(b"jade", 4, 3);
+    let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+    list(&relayed, &ivy, "203.0.113.7", 1).await;
+    let (status, _) = withdraw(&relayed, &ivy, "203.0.113.7").await;
+    assert_eq!(status, StatusCode::OK);
+    let held = std::fs::read(&withdrawn_file).unwrap();
+    // The list changes, and its save meets a withdrawn file it can't write.
+    list(&relayed, &jade, "203.0.113.7", 1).await;
+    std::fs::remove_file(&withdrawn_file).unwrap();
+    std::fs::create_dir(&withdrawn_file).unwrap();
+    relayed.relay.save(false);
+    // The disk back, nothing changed: the next save writes it.
+    std::fs::remove_dir(&withdrawn_file).unwrap();
+    relayed.relay.save(false);
+    assert_eq!(std::fs::read(&withdrawn_file).unwrap(), held);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A withdrawal whose save fails is put back: a 503 `can't save now`, its
 /// certificate listed again after its removal, so a reader who read the
 /// removal reads it again, and its digest not kept; withdrawn again once

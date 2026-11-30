@@ -154,6 +154,12 @@ pub const REMOVALS_KEPT_DAYS: u32 = 7;
 /// take 9 weeks.
 pub const MOST_WITHDRAWN: usize = 128;
 
+/// The most digests a record's files hold, its count being one byte:
+/// [`MOST_WITHDRAWN`] holds a record under it but for what a withdrawn file
+/// brings back at a start (`List::adopt`), which may pass it, and never
+/// this.
+const MOST_ENCODED: usize = u8::MAX as usize;
+
 /// At most this many entries name one Seedelf name, whatever their
 /// registers [choice] (55h's relay F1): its certificates listed, its
 /// removals still in the list, and the registers it has a withdrawn record
@@ -420,12 +426,20 @@ pub struct List {
     /// How many withdrawn digests they hold.
     withdrawals: usize,
     /// Each listed Seedelf the mainnet sweep last found away from its
-    /// register, with the view it was found on: its certificates go only
-    /// once another view finds it away too (`sweep`). In memory alone.
-    doubted: HashMap<[u8; 32], u64>,
-    /// The slot of the newest tip a sweep has read: a view behind it counts
-    /// nothing. In memory alone.
+    /// register, with the view it was found on and that view's tip slot:
+    /// its certificates go only once a view at a newer tip finds it away
+    /// too (`sweep`). In memory alone.
+    doubted: HashMap<[u8; 32], (u64, i64)>,
+    /// The slot of the newest tip the relay's view of the chain has read,
+    /// for a sweep or a post's chain check (`saw`): a sweep's view behind it
+    /// counts nothing. In memory alone.
     swept: i64,
+    /// The withdrawn records forgotten (`judged`) that no write of the
+    /// list's own file holds yet: the withdrawn file keeps them until one
+    /// does (`list_saved`), since until then the list's file on disk may
+    /// still list a certificate one of them withdrew (56f's review). In
+    /// memory alone.
+    forgotten_records: Vec<SavedWithdrawn>,
     /// The withdrawals taken that no save holds yet, each with the
     /// certificate it took (round 3's R-C): a save that holds them settles
     /// them (`saved`), one that fails puts each back (`not_saved`), and until
@@ -463,6 +477,7 @@ impl List {
             withdrawals: 0,
             doubted: HashMap::new(),
             swept: i64::MIN,
+            forgotten_records: Vec::new(),
             unsaved: HashMap::new(),
             bytes: 0,
             next,
@@ -738,9 +753,54 @@ impl List {
     }
 
     /// Every withdrawn record, as the withdrawn file holds them
-    /// (`Withdrawals`): what a withdrawal writes before its answer (56f).
+    /// (`Withdrawals`): what a withdrawal writes before its answer (56f),
+    /// the records forgotten since the list's own file was last written
+    /// among them.
     pub fn withdrawals_file(&self) -> Vec<u8> {
-        encode_withdrawals(&self.saved_withdrawn())
+        encode_withdrawals(&self.file_records())
+    }
+
+    /// The withdrawn file's records: the list's, and those forgotten that
+    /// no write of its own file holds yet, a Seedelf's digests merged.
+    fn file_records(&self) -> Vec<SavedWithdrawn> {
+        let mut records = self.saved_withdrawn();
+        if self.forgotten_records.is_empty() {
+            return records;
+        }
+        let mut at: HashMap<[u8; 32], usize> = records
+            .iter()
+            .enumerate()
+            .map(|(i, (name, register, _))| (seedelf_key(name, register), i))
+            .collect();
+        for (name, register, digests) in &self.forgotten_records {
+            let key = seedelf_key(name, register);
+            let i = *at.entry(key).or_insert_with(|| {
+                records.push((name.clone(), *register, Vec::new()));
+                records.len() - 1
+            });
+            for digest in digests {
+                if !records[i].2.contains(digest) {
+                    records[i].2.push(*digest);
+                }
+            }
+        }
+        records.sort();
+        records
+    }
+
+    /// The list's own file now holds a snapshot that was taken with this
+    /// many records forgotten (`Snapshot::forgets`): the withdrawn file
+    /// needn't keep them any more.
+    pub fn list_saved(&mut self, forgets: usize) {
+        self.forgotten_records
+            .drain(..forgets.min(self.forgotten_records.len()));
+    }
+
+    /// The newest tip's slot the relay's view of the chain has read, a
+    /// post's chain check's included: a sweep's view behind it counts
+    /// nothing.
+    pub fn saw(&mut self, slot: i64) {
+        self.swept = self.swept.max(slot);
     }
 
     fn saved_withdrawn(&self) -> Vec<SavedWithdrawn> {
@@ -760,8 +820,7 @@ impl List {
     /// writes that file before its answer, and the list's own only at the
     /// minute's save, so this is what keeps a withdrawal through a crash
     /// before that save, and through a list file that won't read. A record
-    /// keeps at most [`MOST_WITHDRAWN`] digests, which every file the relay
-    /// writes holds to. How many certificates went.
+    /// keeps at most [`MOST_ENCODED`] digests. How many certificates went.
     pub fn adopt(&mut self, pool: &str, saved: Withdrawals, today: u32) -> usize {
         let mut gone = Vec::new();
         for (name, register, digests) in saved.0 {
@@ -783,7 +842,7 @@ impl List {
             }
             let record = self.withdrawn.get_mut(&seedelf).expect("just made");
             for digest in digests {
-                if record.digests.len() < MOST_WITHDRAWN && !record.digests.contains(&digest) {
+                if record.digests.len() < MOST_ENCODED && !record.digests.contains(&digest) {
                     record.digests.push(digest);
                     self.withdrawals += 1;
                     self.bytes += WITHDRAWN_LEN;
@@ -955,7 +1014,7 @@ impl List {
         today: u32,
         view: u64,
     ) -> usize {
-        let gone = self.judged(pool, key, present, view, true);
+        let gone = self.judged(pool, key, present, view, 0, true);
         let count = gone.len();
         if count > 0 {
             self.take_out(gone, today);
@@ -968,14 +1027,16 @@ impl List {
     /// absence is confirmed already (preprod's re-check asks twice), so
     /// its certificates go now. Else (mainnet's sweep) the first view that
     /// finds a listed Seedelf away only doubts it, and its certificates go
-    /// once another view finds it away too (56f): a view that passes drops
-    /// nothing.
+    /// once another view, at a tip newer than `slot` was then, finds it away
+    /// too (56f): a view that passes drops nothing, nor the same tip read
+    /// again.
     fn judged(
         &mut self,
         pool: &str,
         key: &[u8; 32],
         present: bool,
         view: u64,
+        slot: i64,
         confirmed: bool,
     ) -> Vec<(u64, [u8; DIGEST_LEN])> {
         if present {
@@ -998,13 +1059,13 @@ impl List {
                 Item::Removal(_) => None,
             })
             .collect();
-        // Doubted on this view, or only on this one so far: held.
+        // Doubted on this view or this tip, or only on them so far: held.
         let doubt = !confirmed
             && !held.is_empty()
             && match self.doubted.get(key).copied() {
-                Some(first) => first == view,
+                Some((first, at)) => first == view || slot <= at,
                 None => {
-                    self.doubted.insert(*key, view);
+                    self.doubted.insert(*key, (view, slot));
                     true
                 }
             };
@@ -1031,6 +1092,11 @@ impl List {
                 self.withdrawals -= withdrawn.digests.len();
                 self.bytes -= record_len(&withdrawn.name) + withdrawn.digests.len() * WITHDRAWN_LEN;
                 name_one_less(&mut self.named, &withdrawn.name);
+                self.forgotten_records.push((
+                    withdrawn.name,
+                    withdrawn.register,
+                    withdrawn.digests,
+                ));
                 self.changed = true;
             }
         }
@@ -1063,7 +1129,7 @@ impl List {
         for key in self.seedelfs() {
             if let Some((name, register)) = self.seedelf(&key) {
                 let here = present(&name, &register);
-                gone.extend(self.judged(pool, &key, here, view, false));
+                gone.extend(self.judged(pool, &key, here, view, slot, false));
             }
         }
         let count = gone.len();
@@ -1248,6 +1314,8 @@ impl List {
     pub fn snapshot(&mut self) -> Snapshot {
         self.changed = false;
         let withdrawn = self.saved_withdrawn();
+        let withdrawn_file = self.file_records();
+        let forgets = self.forgotten_records.len();
         Snapshot {
             next: self.next,
             forgotten: self.forgotten,
@@ -1260,6 +1328,8 @@ impl List {
                 })
                 .collect(),
             withdrawn,
+            withdrawn_file,
+            forgets,
             recheck: self.recheck,
             koios: self.koios,
             unsaved: self.unsaved(),
@@ -1320,6 +1390,7 @@ impl List {
             withdrawals: 0,
             doubted: HashMap::new(),
             swept: i64::MIN,
+            forgotten_records: Vec::new(),
             unsaved: HashMap::new(),
             bytes: 0,
             next,
@@ -1450,6 +1521,11 @@ pub struct Snapshot {
     entries: Vec<SavedEntry>,
     /// Each withdrawn Seedelf's name, register and digests.
     withdrawn: Vec<SavedWithdrawn>,
+    /// And the withdrawn file's, the records forgotten that no write of the
+    /// list's own file holds among them: not in the list's encoding.
+    withdrawn_file: Vec<SavedWithdrawn>,
+    /// How many records were forgotten so when it was taken.
+    forgets: usize,
     recheck: Recheck,
     koios: KoiosDay,
     /// The unsaved withdrawals it holds: not encoded.
@@ -1465,6 +1541,7 @@ const SAVED_REMOVAL_LEN: usize = DIGEST_LEN + 4;
 fn put_withdrawn(out: &mut Vec<u8>, withdrawn: &[SavedWithdrawn]) {
     out.extend_from_slice(&(withdrawn.len() as u32).to_be_bytes());
     for (name, register, digests) in withdrawn {
+        let digests = &digests[..digests.len().min(MOST_ENCODED)];
         out.push(name.len() as u8);
         out.extend_from_slice(name);
         out.extend_from_slice(register);
@@ -1479,7 +1556,9 @@ fn put_withdrawn(out: &mut Vec<u8>, withdrawn: &[SavedWithdrawn]) {
 fn encode_withdrawals(withdrawn: &[SavedWithdrawn]) -> Vec<u8> {
     let size: usize = withdrawn
         .iter()
-        .map(|(name, _, digests)| record_len(name) + 1 + digests.len() * WITHDRAWN_LEN)
+        .map(|(name, _, digests)| {
+            record_len(name) + 1 + digests.len().min(MOST_ENCODED) * WITHDRAWN_LEN
+        })
         .sum();
     let mut out = Vec::with_capacity(5 + size);
     out.push(WITHDRAWN_FILE_VERSION);
@@ -1493,8 +1572,8 @@ pub struct Withdrawals(Vec<SavedWithdrawn>);
 
 impl Withdrawals {
     /// A withdrawn file's bytes, or nothing if they aren't one: each record
-    /// a name of 1 to 32 bytes, at least one digest and at most
-    /// [`MOST_WITHDRAWN`], none twice, no Seedelf twice, and nothing after.
+    /// a name of 1 to 32 bytes, at least one digest, none twice, no Seedelf
+    /// twice, and nothing after.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let (&version, mut at) = bytes.split_first()?;
         if version != WITHDRAWN_FILE_VERSION {
@@ -1516,7 +1595,7 @@ impl Withdrawals {
             let name = take(len)?.to_vec();
             let register: [u8; REGISTER_LEN] = take(REGISTER_LEN)?.try_into().ok()?;
             let many = usize::from(take(1)?[0]);
-            if !(1..=MOST_WITHDRAWN).contains(&many) {
+            if many == 0 {
                 return None;
             }
             let digests = (0..many)
@@ -1538,7 +1617,13 @@ impl Snapshot {
     /// Its withdrawn records, as the withdrawn file holds them: what the
     /// minute's save writes beside the list.
     pub fn withdrawals_file(&self) -> Vec<u8> {
-        encode_withdrawals(&self.withdrawn)
+        encode_withdrawals(&self.withdrawn_file)
+    }
+
+    /// How many records were forgotten when it was taken: a write of it
+    /// settles them (`List::list_saved`).
+    pub fn forgets(&self) -> usize {
+        self.forgets
     }
 
     /// The unsaved withdrawals it holds (`List::snapshot`).
@@ -1705,7 +1790,9 @@ impl Snapshot {
             next,
             forgotten,
             entries,
+            withdrawn_file: withdrawn.clone(),
             withdrawn,
+            forgets: 0,
             recheck: Recheck { began, at: round },
             koios,
             unsaved: Vec::new(),
@@ -2154,6 +2241,8 @@ pub(crate) mod tests {
                 ),
             ],
             withdrawn: vec![],
+            withdrawn_file: vec![],
+            forgets: 0,
             recheck: Recheck::default(),
             koios: KoiosDay::default(),
             unsaved: vec![],
@@ -2173,6 +2262,8 @@ pub(crate) mod tests {
                 })
                 .collect(),
             withdrawn: vec![],
+            withdrawn_file: vec![],
+            forgets: 0,
             recheck: Recheck::default(),
             koios: KoiosDay::default(),
             unsaved: vec![],
@@ -2185,6 +2276,8 @@ pub(crate) mod tests {
             forgotten: MICROS - 1,
             entries: vec![],
             withdrawn: vec![(vec![0x5e], register, vec![[1; 8], [1; 8]])],
+            withdrawn_file: vec![],
+            forgets: 0,
             recheck: Recheck::default(),
             koios: KoiosDay::default(),
             unsaved: vec![],
@@ -2839,14 +2932,14 @@ pub(crate) mod tests {
         };
         let one = record(b"a", &[[1; 8]]);
         assert!(Withdrawals::decode(&file_of(1, std::slice::from_ref(&one))).is_some());
-        let most: Vec<[u8; 8]> = (0..=MOST_WITHDRAWN as u8).map(|i| [i; 8]).collect();
+        let most: Vec<[u8; 8]> = (0..=u8::MAX).map(|i| [i; 8]).collect();
+        assert!(Withdrawals::decode(&file_of(1, &[record(b"a", &most[1..])])).is_some());
         for bad in [
             file_of(2, std::slice::from_ref(&one)),
             file_of(1, &[record(b"a", &[])]),
             file_of(1, &[record(b"", &[[1; 8]])]),
             file_of(1, &[record(&[b'a'; 33], &[[1; 8]])]),
             file_of(1, &[record(b"a", &[[1; 8], [1; 8]])]),
-            file_of(1, &[record(b"a", &most)]),
             file_of(1, &[one.clone(), record(b"a", &[[2; 8]])]),
             [file_of(1, std::slice::from_ref(&one)), vec![0]].concat(),
             file_of(1, std::slice::from_ref(&one))[..10].to_vec(),
@@ -2854,6 +2947,33 @@ pub(crate) mod tests {
         ] {
             assert!(Withdrawals::decode(&bad).is_none(), "{bad:?}");
         }
+    }
+
+    /// A withdrawn record the sweep forgets stays in the withdrawn file until
+    /// a write of the list's own file holds the forget, and goes from it then
+    /// (56f's review): until then the list's file on disk may still list the
+    /// certificate it withdrew.
+    #[test]
+    fn a_forgotten_record_stays_in_the_withdrawn_file_until_the_lists_is_written() {
+        let mut list = List::new(MICROS);
+        keep(&mut list, 1, 0);
+        assert!(list.withdraw(&digest(&shaped(1, 0, 0)), DAY));
+        let held = list.withdrawals_file();
+        for view in 1..=ABSENT_TO_FORGET as u64 {
+            list.sweep("preprod", DAY, view, view as i64, |_, _| false);
+        }
+        assert_eq!(list.withdrawals(), 0);
+        assert_eq!(list.withdrawals_file(), held);
+        // A snapshot whose write failed settles nothing.
+        let first = list.snapshot();
+        assert_eq!(first.forgets(), 1);
+        assert_eq!(first.withdrawals_file(), held);
+        // One whose write held it does.
+        list.list_saved(first.forgets());
+        assert_eq!(
+            list.withdrawals_file(),
+            List::new(MICROS).withdrawals_file()
+        );
     }
 
     /// A doubt ends where the Seedelf is found at its register: on a view
@@ -2873,6 +2993,7 @@ pub(crate) mod tests {
         keep(&mut list, 2, 0);
         assert_eq!(list.sweep("preprod", DAY, 4, 4, |_, _| false), 0);
         assert!(list.withdraw(&digest(&shaped(2, 0, 0)), DAY));
+        assert!(list.doubted.is_empty());
         keep(&mut list, 2, 1);
         assert_eq!(list.sweep("preprod", DAY, 5, 5, |_, _| false), 0);
         assert_eq!(list.sweep("preprod", DAY, 6, 6, |_, _| false), 1);
@@ -2989,7 +3110,13 @@ pub(crate) mod tests {
         use std::time::Instant;
         fn resident() -> usize {
             let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
-            statm.split_whitespace().nth(1).unwrap().parse::<usize>().unwrap() * 4096
+            statm
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+                * 4096
         }
         fn long(i: u32) -> Vec<u8> {
             let short = shaped_at(0, i, i, i);
@@ -3000,7 +3127,8 @@ pub(crate) mod tests {
             bytes
         }
         fn synced(bytes: &[u8]) -> std::time::Duration {
-            let path = std::env::temp_dir().join(format!("seedelf-list-measure-{}", std::process::id()));
+            let path =
+                std::env::temp_dir().join(format!("seedelf-list-measure-{}", std::process::id()));
             let t = Instant::now();
             let mut file = std::fs::File::create(&path).unwrap();
             file.write_all(bytes).unwrap();
@@ -3050,5 +3178,52 @@ pub(crate) mod tests {
             encoded.len() >> 20,
             withdrawn.len(),
         );
+    }
+
+    /// A list that takes in a withdrawn file counts as the list that withdrew
+    /// them: bytes, each name's count, certificates, withdrawals (56f's
+    /// review).
+    #[test]
+    fn adopt_counts_as_the_withdrawals_did() {
+        let fill = |list: &mut List| {
+            for i in 0..3 {
+                keep(list, i, 0);
+            }
+            keep(list, 0, 1);
+        };
+        let mut list = List::new(MICROS);
+        fill(&mut list);
+        assert!(list.withdraw(&digest(&shaped(0, 0, 0)), DAY));
+        assert!(list.withdraw(&digest(&shaped(1, 0, 0)), DAY));
+        let file = list.withdrawals_file();
+        let mut before = List::new(MICROS);
+        fill(&mut before);
+        assert_eq!(
+            before.adopt("preprod", Withdrawals::decode(&file).unwrap(), DAY),
+            2
+        );
+        assert_eq!(before.bytes(), list.bytes());
+        for i in 0..3u8 {
+            assert_eq!(before.named(&[i]), list.named(&[i]), "name {i}");
+        }
+        assert_eq!(before.certificates(), list.certificates());
+        assert_eq!(before.withdrawals(), list.withdrawals());
+        assert_eq!(before.len(), list.len());
+        assert_eq!(
+            before.too_often(&seedelf_of(&shaped(0, 0, 0))),
+            list.too_often(&seedelf_of(&shaped(0, 0, 0)))
+        );
+        // And what it saves restores.
+        let bytes = before.snapshot().encode();
+        let back = List::restore(
+            Snapshot::decode(&bytes).unwrap(),
+            false,
+            "preprod",
+            NETWORK_PREPROD,
+            MICROS,
+        )
+        .unwrap();
+        assert_eq!(back.withdrawals(), 2);
+        assert_eq!(back.bytes(), list.bytes());
     }
 }

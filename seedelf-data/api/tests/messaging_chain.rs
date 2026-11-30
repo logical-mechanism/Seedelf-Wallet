@@ -1188,10 +1188,11 @@ async fn mainnet_view() -> (Shared, Arc<AppState>) {
     (script, state)
 }
 
-/// A new block at Kupo: the names answer is made again.
+/// A new block at Kupo, the `n`th, each at a slot of its own as a chain's
+/// are: the names answer is made again.
 fn new_block(state: &AppState, n: u64) {
     state.set_kupo_tip(Block {
-        slot: now_slot() - 5,
+        slot: now_slot() - 30 + n as i64,
         hash: format!("{n:064x}"),
     });
 }
@@ -1800,5 +1801,133 @@ async fn a_restart_within_the_day_doesnt_give_koioss_day_again() {
         )
     );
     assert_eq!(koios.asked(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A post's chain check reads a newer tip than any sweep has (Alice at her
+/// new register), and the sweep then reads views from a source behind it
+/// (before her move): they count nothing, since the newest tip is any read's,
+/// the post's included (56f's review). And a doubt ends in a drop only at a
+/// newer tip: the same tip read again, under another view's number, holds.
+#[tokio::test]
+async fn a_sweep_behind_a_posts_tip_counts_nothing_nor_the_same_tip_again() {
+    let (script, state) = mainnet_view().await;
+    let alice = Made::mainnet(&seedelf(1), 2, 3);
+    let before_move = Made::mainnet(&seedelf(1), 6, 3).register();
+    script.lock().unwrap().outputs = vec![(alice.name.clone(), alice.register())];
+    let relay =
+        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", View::index(state.clone()));
+    let (app, relay) = app_with(relay, state.clone());
+    let (status, body, _) = post(
+        &app,
+        &path("mainnet"),
+        "203.0.113.7",
+        certificate_post("mainnet", &alice.bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The other source, ~100 s behind and catching up: Alice not moved yet.
+    script.lock().unwrap().outputs = vec![(alice.name.clone(), before_move.clone())];
+    state.set_kupo_tip(Block {
+        slot: now_slot() - 100,
+        hash: format!("{:064x}", 2),
+    });
+    assert_eq!(relay.sweep_once().await, 0);
+    state.set_kupo_tip(Block {
+        slot: now_slot() - 90,
+        hash: format!("{:064x}", 3),
+    });
+    assert_eq!(relay.sweep_once().await, 0);
+    assert_eq!(relay.health()["mainnet"]["certificates"], 1);
+    assert_eq!(relay.health()["mainnet"]["withdrawn"], 0);
+    // At the front, away: doubted. The same tip again, another answer of it
+    // (another hash at that slot, so another view): still doubted. A newer
+    // tip: it goes.
+    let at = now_slot() - 2;
+    for hash in [4, 5] {
+        state.set_kupo_tip(Block {
+            slot: at,
+            hash: format!("{hash:064x}"),
+        });
+        assert_eq!(relay.sweep_once().await, 0, "{hash}");
+    }
+    state.set_kupo_tip(Block {
+        slot: at + 1,
+        hash: format!("{:064x}", 6),
+    });
+    assert_eq!(relay.sweep_once().await, 1);
+    assert_eq!(relay.health()["mainnet"]["withdrawn"], 1);
+}
+
+/// The list's file can't be saved (a disk too full for 66 MiB but not for
+/// the small withdrawn file), so a withdrawal's 200 rests on the withdrawn
+/// file alone. Carol then moves and her record is forgotten after three
+/// sweeps, and the next minute's save fails the list's file again: the
+/// withdrawn file keeps her record, since the list's file on disk still
+/// lists her certificate, so a crash brings nothing back (56f's review).
+/// Once the list's file is written, the record goes from both.
+#[tokio::test]
+async fn a_withdrawal_stands_through_a_forget_while_the_lists_saves_fail() {
+    let dir = std::env::temp_dir().join(format!("seedelf-review-56f-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (script, state) = mainnet_view().await;
+    let carol = Made::mainnet(&seedelf(3), 2, 3);
+    let moved = Made::mainnet(&seedelf(3), 5, 3).register();
+    script.lock().unwrap().outputs = vec![(carol.name.clone(), carol.register())];
+    {
+        let relay = Relay::with_pools(Some(&dir), &CHEAP_POOLS)
+            .with_view("mainnet", View::index(state.clone()));
+        let (app, relay) = app_with(relay, state.clone());
+        let (status, _, _) = post(
+            &app,
+            &path("mainnet"),
+            "203.0.113.7",
+            certificate_post("mainnet", &carol.bytes()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        relay.save(false);
+        // The list's saves fail from here on.
+        std::fs::create_dir(dir.join("messaging-mainnet.list.partial")).unwrap();
+        let withdrawal = carol.withdrawal("mainnet", carol.x_m);
+        let body = paid(
+            seedelf_data_api::messaging::certificate::unlisting_digest("mainnet", &withdrawal),
+            &withdrawal,
+            1,
+        );
+        let (status, answer, _) = post(
+            &app,
+            "/messaging/v1/mainnet/withdrawals",
+            "203.0.113.7",
+            body,
+        )
+        .await;
+        assert_eq!(
+            (status, answer),
+            (StatusCode::OK, json!({ "withdrawn": true }))
+        );
+        assert_eq!(relay.health()["mainnet"]["certificates"], 0);
+        for block in 2..=4 {
+            script.lock().unwrap().outputs = vec![(carol.name.clone(), moved.clone())];
+            new_block(&state, block);
+            relay.sweep_once().await;
+        }
+        assert_eq!(relay.health()["mainnet"]["withdrawn"], 0);
+        relay.save(false);
+        // A crash.
+    }
+    {
+        let relay = Relay::with_pools(Some(&dir), &CHEAP_POOLS);
+        assert_eq!(relay.health()["mainnet"]["certificates"], 0);
+        // Her record, back from the withdrawn file, and forgotten again by
+        // the sweeps it meets. The disk back, the list's file is written,
+        // and the withdrawn file no longer needs it.
+        assert_eq!(relay.health()["mainnet"]["withdrawn"], 1);
+        std::fs::remove_dir(dir.join("messaging-mainnet.list.partial")).unwrap();
+        relay.save(false);
+    }
+    let relay = Relay::with_pools(Some(&dir), &CHEAP_POOLS);
+    assert_eq!(relay.health()["mainnet"]["certificates"], 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }

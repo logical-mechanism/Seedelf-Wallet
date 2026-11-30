@@ -49,7 +49,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -113,6 +113,7 @@ impl View {
         View::Index(Index {
             state,
             read: tokio::sync::Mutex::new(None),
+            newest: AtomicI64::new(i64::MIN),
         })
     }
 
@@ -164,6 +165,16 @@ impl View {
     pub fn tidy(&self) {
         if let View::Koios(koios) = self {
             koios.forget();
+        }
+    }
+
+    /// The newest tip's slot the index's view has read, for a post's chain
+    /// check or a sweep: the index's alone. A sweep's view behind it counts
+    /// nothing (`List::saw`).
+    pub fn newest(&self) -> Option<i64> {
+        match self {
+            View::Index(index) => Some(index.newest.load(Ordering::Relaxed)),
+            View::Nowhere | View::Koios(_) => None,
         }
     }
 
@@ -280,6 +291,8 @@ pub struct Index {
     /// The answer last read, and its registers: the same answer (its tip's,
     /// kept in the state's cache) is the same registers.
     read: tokio::sync::Mutex<Option<(Bytes, Arc<Registers>)>>,
+    /// The newest tip's slot of any answer read.
+    newest: AtomicI64,
 }
 
 impl Index {
@@ -300,6 +313,7 @@ impl Index {
             return Ok(registers.clone());
         }
         let registers = Arc::new(Registers::from_names(&answer).ok_or(Unreadable::NOW)?);
+        self.newest.fetch_max(registers.slot(), Ordering::Relaxed);
         *read = Some((answer, registers.clone()));
         Ok(registers)
     }

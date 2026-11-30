@@ -350,6 +350,11 @@ Branch `web-wallet/messaging-mainnet-relay`, seedelf-data's own PR, deployed thr
 - **IPv6:** the API's name has no AAAA record, so every client is an IPv4 address, counted one by one, and the /56 counting meets nothing. Turning IPv6 on is a decision of its own (the runbook).
 - **The price and the window,** looked at with preprod's figures: on 2026-11-30 its list held 2 certificates and 3 withdrawn digests, and its pool 9 envelopes. Too little use to tune anything by, so both stay as they are.
 - **Preprod's per-Seedelf Koios lookup** stays (the owner's call of 2026-11-26): with that little use it's far inside Koios's day.
+- **The review** (2026-11-30): one fresh-context reviewer (Opus), on the commit and the code, with offline tests alone. Five findings, each reproduced, all fixed with a test that fails without its fix (five mutants killed):
+  - **high:** with the list's own saves failing, a withdrawal's 200 rested on the withdrawn file, and a forget by the sweep then took the record out of it while the list's file on disk still listed the certificate, so a crash brought it back. Now a forgotten record stays in the withdrawn file until a write of the list's own file holds the forget (`forgotten_records`, `list_saved`);
+  - **medium:** the newest tip was only the sweep's own, so a post checked on Kupo's tip and two sweeps on a db-sync behind it dropped a good certificate; and a doubt ended in a drop on the same tip read again. Now any read of the index raises the newest tip (view.rs `newest`, list.rs `saw`), and a drop needs a newer slot than the doubt's;
+  - **low:** a withdrawn file whose write failed at a save wasn't written again until the list changed (now `withdrawn_owed`); one test passed for another reason (now it asserts the doubt's map itself); the README said a broken withdrawn file alone forgets nothing, which a crash before the list's save contradicts.
+  - Not taken: a list save as the fallback when the withdrawn file alone can't be written, since a disk that refuses the small file refuses the 66 MiB one too.
 - **Left, the owner's:**
   - the PR's merge, then a `deploy` and a `status` run;
   - the live test, from `seedelf-data/` on the dev box: `cargo test --test live_messaging -- --ignored --test-threads=1`;
