@@ -239,6 +239,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 const NOT_NOW: &str = "not this Seedelf's register now";
+const WINDOW_FULL: &str = "this address's share of the pool is full for now";
 
 /// The register now is kept; a register the chain doesn't hold the name at,
 /// a name it doesn't hold, one held outside the contract, twice, or under a
@@ -1030,8 +1031,10 @@ async fn a_stopped_pool_is_neither_rechecked_nor_swept() {
     }
     relay.save(true);
     drop(relay);
-    // On again: both go.
+    // On again: both go, mainnet's on its second view of the move.
     let (_, relay) = app_with(relay_in(Stopped::none()), state.clone());
+    assert_eq!(relay.sweep_once().await, 0);
+    new_block(&state, 3);
     assert_eq!(relay.sweep_once().await, 1);
     assert_eq!(steps(&relay, &mut rounds, now).await, 1);
     assert_eq!(steps(&relay, &mut rounds, now + 600).await, 1);
@@ -1245,11 +1248,15 @@ async fn mainnets_view_is_the_private_indexs_and_a_move_leaves_a_removal() {
     // Nothing moved: the sweep drops nothing.
     assert_eq!(relay.sweep_once().await, 0);
 
-    // Alice moves, and a block comes: the sweep drops her certificate, a
-    // removal entry naming it by its listing digest in the next page.
+    // Alice moves, and two blocks come: the first view of it only doubts
+    // her certificate, and the second drops it, a removal entry naming it
+    // by its listing digest in the next page.
     let moved = Made::mainnet(&seedelf(1), 6, 3);
     script.lock().unwrap().outputs[0] = (moved.name.clone(), moved.register());
     new_block(&state, 2);
+    assert_eq!(relay.sweep_once().await, 0);
+    assert_eq!(relay.health()["mainnet"]["certificates"], 1);
+    new_block(&state, 3);
     assert_eq!(relay.sweep_once().await, 1);
     let (flags, _, _, entries) = page(&app, "mainnet", Some(cursor)).await;
     assert_eq!(
@@ -1305,9 +1312,73 @@ async fn mainnets_view_is_the_private_indexs_and_a_move_leaves_a_removal() {
     assert_eq!(relay.health()["mainnet"]["certificates"], 1);
     // A view of no Seedelf at all drops nothing either.
     script.lock().unwrap().outputs.clear();
-    new_block(&state, 3);
+    new_block(&state, 4);
     assert_eq!(relay.sweep_once().await, 0);
     assert_eq!(relay.health()["mainnet"]["certificates"], 1);
+}
+
+/// Mainnet's sweep drops a listed certificate only on the second view in a
+/// row, each at a newer tip, that finds its Seedelf away (56f): one view of a
+/// move only doubts it, the Seedelf back clears the doubt, and a view behind
+/// the newest tip read (a source behind the other, db-sync and Kupo trading
+/// places, a rollback) counts nothing at all. So a source that passes never
+/// drops a good certificate, nor spends its Seedelf's entries.
+#[tokio::test]
+async fn mainnets_sweep_drops_only_on_two_views_in_a_row_and_none_behind() {
+    let (script, state) = mainnet_view().await;
+    let alice = Made::mainnet(&seedelf(1), 2, 3);
+    let away = Made::mainnet(&seedelf(1), 6, 3).register();
+    script.lock().unwrap().outputs = vec![(alice.name.clone(), alice.register())];
+    let relay =
+        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", View::index(state.clone()));
+    let (app, relay) = app_with(relay, state.clone());
+    let (status, body, _) = post(
+        &app,
+        &path("mainnet"),
+        "203.0.113.7",
+        certificate_post("mainnet", &alice.bytes()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let at = |register: &Vec<u8>| {
+        script.lock().unwrap().outputs = vec![(alice.name.clone(), register.clone())];
+    };
+    let behind = |n: u64| {
+        state.set_kupo_tip(Block {
+            slot: now_slot() - 60,
+            hash: format!("{n:064x}"),
+        })
+    };
+    let listed = || relay.health()["mainnet"]["certificates"].clone();
+    new_block(&state, 2);
+    assert_eq!(relay.sweep_once().await, 0);
+    // Behind the newest tip read, away twice: nothing counts.
+    at(&away);
+    behind(3);
+    assert_eq!(relay.sweep_once().await, 0);
+    behind(4);
+    assert_eq!(relay.sweep_once().await, 0);
+    // At the front, away once: doubted only. Then a view behind, away
+    // again, which would have been the second: nothing.
+    new_block(&state, 5);
+    assert_eq!(relay.sweep_once().await, 0);
+    behind(6);
+    assert_eq!(relay.sweep_once().await, 0);
+    assert_eq!(listed(), 1);
+    // Back at the front: the doubt goes, so the next view away is a first.
+    at(&alice.register());
+    new_block(&state, 7);
+    assert_eq!(relay.sweep_once().await, 0);
+    at(&away);
+    new_block(&state, 8);
+    assert_eq!(relay.sweep_once().await, 0);
+    assert_eq!(listed(), 1);
+    assert_eq!(relay.health()["mainnet"]["withdrawn"], 0);
+    // A second view in a row away, at a newer tip: it goes.
+    new_block(&state, 9);
+    assert_eq!(relay.sweep_once().await, 1);
+    assert_eq!(listed(), 0);
+    assert_eq!(relay.health()["mainnet"]["withdrawn"], 1);
 }
 
 /// A withdrawn digest on mainnet: its bytes are refused at check 3′ while
@@ -1445,9 +1516,11 @@ async fn a_certificate_the_sweep_dropped_is_never_listed_again_at_its_register()
         Made::mainnet(&seedelf(5), 6, 3).register(),
     );
     new_block(&state, 2);
+    assert_eq!(relay.sweep_once().await, 0);
+    new_block(&state, 3);
     assert_eq!(relay.sweep_once().await, 1);
     script.lock().unwrap().outputs[0] = (erin.name.clone(), erin.register());
-    new_block(&state, 3);
+    new_block(&state, 4);
     assert_eq!(relay.sweep_once().await, 0);
     let (status, body, _) = posted(&erin).await;
     assert_eq!(
@@ -1456,11 +1529,84 @@ async fn a_certificate_the_sweep_dropped_is_never_listed_again_at_its_register()
     );
     let (status, body, _) = posted(&again).await;
     assert_eq!((status, &body["kept"]), (StatusCode::OK, &"new".into()));
-    for block in 4..8 {
+    for block in 5..9 {
         new_block(&state, block);
         relay.sweep_once().await;
     }
     assert_eq!(relay.health()["mainnet"]["withdrawn"], 1);
+}
+
+/// An address's window can fill between a post's price check and its ask
+/// of Koios, by another post of its own at once (chunk 55's review 4): both
+/// pass the price check with one envelope's room left and wait for one of
+/// Koios's four places, and the first to ask fills it, so the second is
+/// the window's 429 at its ask, and Koios isn't asked for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_filled_while_a_post_waits_for_koios_is_a_429_at_the_ask() {
+    let koios = KoiosMock::start();
+    let view = Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO).unwrap();
+    let (app, _) = preprod(&SMALL_WINDOW, view);
+    let me = "203.0.113.9";
+    // Two of its three: asks for Seedelfs that exist nowhere.
+    for i in 0..2 {
+        let body = certificate_post("preprod", &nowhere(i).bytes());
+        assert_eq!(
+            post(&app, &path("preprod"), me, body).await.0,
+            StatusCode::CONFLICT
+        );
+    }
+    // Koios slow, and its four places taken by others' asks.
+    let delay = Duration::from_millis(1000);
+    koios.state.lock().unwrap().delay = delay;
+    let mut others = tokio::task::JoinSet::new();
+    for i in 0..4u64 {
+        let (app, body) = (
+            app.clone(),
+            certificate_post("preprod", &nowhere(20 + i).bytes()),
+        );
+        others.spawn(async move {
+            post(&app, &path("preprod"), &format!("198.51.100.{i}"), body)
+                .await
+                .0
+        });
+    }
+    for _ in 0..200 {
+        if koios.state.lock().unwrap().flying == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(koios.state.lock().unwrap().flying, 4);
+    let started = std::time::Instant::now();
+    let mine: Vec<_> = (30..32u64)
+        .map(|i| {
+            let (app, body) = (
+                app.clone(),
+                certificate_post("preprod", &nowhere(i).bytes()),
+            );
+            tokio::spawn(async move { post(&app, &path("preprod"), me, body).await })
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for post in mine {
+        let (status, body, retry) = post.await.unwrap();
+        answers.push((status, body["error"].clone(), retry.is_some()));
+    }
+    // Both waited for a place, so both passed the price check before either
+    // asked.
+    assert!(started.elapsed() >= delay / 2, "{:?}", started.elapsed());
+    answers.sort_by_key(|(status, ..)| status.as_u16());
+    assert_eq!(
+        answers,
+        vec![
+            (StatusCode::CONFLICT, NOT_NOW.into(), false),
+            (StatusCode::TOO_MANY_REQUESTS, WINDOW_FULL.into(), true),
+        ]
+    );
+    while let Some(status) = others.join_next().await {
+        assert_eq!(status.unwrap(), StatusCode::CONFLICT);
+    }
+    assert_eq!(koios.asked(), 2 + 4 + 1);
 }
 
 /// A certificate for a Seedelf that exists nowhere: a key pair is all it

@@ -753,10 +753,95 @@ async fn a_taken_withdrawal_is_saved_before_its_answer() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A withdrawal writes the withdrawn digests' own file before its answer,
+/// never the list's, up to 64 MiB on mainnet, which waits for the minute's
+/// save (56f); and those digests outlast a list file that won't read: the
+/// list starts empty, and the withdrawn bytes are still refused.
+#[tokio::test]
+async fn a_withdrawal_writes_its_own_file_and_it_outlasts_a_broken_list_file() {
+    let dir = std::env::temp_dir().join(format!(
+        "seedelf-relay-withdrawn-file-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let list_file = dir.join("messaging-preprod.list");
+    let withdrawn_file = dir.join("messaging-preprod.withdrawn");
+    let lena = Made::preprod(b"lena", 2, 3);
+    {
+        let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+        list(&relayed, &lena, "203.0.113.7", 1).await;
+        relayed.relay.save(false);
+        let listed = std::fs::read(&list_file).unwrap();
+        let (status, _) = withdraw(&relayed, &lena, "203.0.113.7").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(std::fs::read(&list_file).unwrap(), listed);
+        assert!(std::fs::read(&withdrawn_file).unwrap().len() > 5);
+        // The minute's save brings the list up to it.
+        relayed.relay.save(false);
+        assert_ne!(std::fs::read(&list_file).unwrap(), listed);
+    }
+    // The list's file broken: it's set aside, the list starts empty, and
+    // the withdrawn digest stands.
+    std::fs::write(&list_file, b"not a list").unwrap();
+    let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+    assert_eq!(relayed.relay.health()["preprod"]["certificates"], 0);
+    assert_eq!(relayed.relay.health()["preprod"]["withdrawn"], 1);
+    relayed.chain("preprod").hold(&lena.name, &lena.register());
+    let (status, answer, _) = post(
+        &relayed.app,
+        CERTIFICATES,
+        "198.51.100.1",
+        paid(lena.digest("preprod"), &lena.bytes(), 1),
+    )
+    .await;
+    assert_eq!(
+        (status, &answer["error"]),
+        (StatusCode::CONFLICT, &"withdrawn".into())
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A withdrawn file that won't read is set aside, never written over, and
+/// the list's own withdrawn digests stand; the next save writes it whole
+/// again from them.
+#[tokio::test]
+async fn a_broken_withdrawn_file_is_set_aside_and_the_lists_digests_stand() {
+    let dir = std::env::temp_dir().join(format!(
+        "seedelf-relay-withdrawn-broken-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let withdrawn_file = dir.join("messaging-preprod.withdrawn");
+    let kira = Made::preprod(b"kira", 2, 3);
+    {
+        let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+        list(&relayed, &kira, "203.0.113.7", 1).await;
+        let (status, _) = withdraw(&relayed, &kira, "203.0.113.7").await;
+        assert_eq!(status, StatusCode::OK);
+        relayed.relay.save(true);
+    }
+    let good = std::fs::read(&withdrawn_file).unwrap();
+    std::fs::write(&withdrawn_file, b"\x01garbage").unwrap();
+    let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
+    assert_eq!(relayed.relay.health()["preprod"]["withdrawn"], 1);
+    let aside: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("messaging-preprod.withdrawn.unreadable."))
+        .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    // Written again at start, from the list's own.
+    assert_eq!(std::fs::read(&withdrawn_file).unwrap(), good);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A withdrawal whose save fails is put back: a 503 `can't save now`, its
 /// certificate listed again after its removal, so a reader who read the
 /// removal reads it again, and its digest not kept; withdrawn again once
-/// the list saves, it's taken, and the file holds that.
+/// the withdrawn file saves, it's taken, and a start holds that, the list's
+/// own file not saved since (56f).
 #[tokio::test]
 async fn a_withdrawal_whose_save_fails_is_put_back_and_answers_503() {
     let dir = std::env::temp_dir().join(format!(
@@ -765,14 +850,14 @@ async fn a_withdrawal_whose_save_fails_is_put_back_and_answers_503() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("messaging-preprod.list");
+    let file = dir.join("messaging-preprod.withdrawn");
     let rosa = Made::preprod(b"rosa", 2, 3);
     {
         let relayed = relayed(Relay::with_pools(Some(&dir), &CHEAP_POOLS));
         list(&relayed, &rosa, "203.0.113.7", 1).await;
         relayed.relay.save(false);
         let before = page(&relayed.app, "203.0.113.7", None).await.1;
-        // A folder where the list's file goes: every save fails.
+        // A folder where the withdrawn file goes: every save of it fails.
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         let body = withdrawal_post("preprod", &rosa.withdrawal("preprod", rosa.x_m), 1);
@@ -822,7 +907,7 @@ async fn a_withdrawal_whose_save_fails_is_put_back_and_answers_503() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A FIFO where the list's next save writes its partial: the save waits
+/// A FIFO where the withdrawn file's next save writes its partial: the save waits
 /// in `File::create` until something opens it to read, and then fails, at
 /// its write or its sync. A disk that stalls, then fails (`fail`). A test
 /// that fails first ends the stall as it unwinds, so the save's thread
@@ -831,7 +916,7 @@ struct Stall(Option<std::path::PathBuf>);
 
 impl Stall {
     fn new(dir: &std::path::Path) -> Self {
-        let partial = dir.join("messaging-preprod.list.partial");
+        let partial = dir.join("messaging-preprod.withdrawn.partial");
         let made = std::process::Command::new("mkfifo")
             .arg(&partial)
             .status()

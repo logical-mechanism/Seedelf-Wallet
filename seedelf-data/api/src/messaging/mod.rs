@@ -220,6 +220,12 @@ pub struct Pool {
     /// Where its list is saved, a file of its own, and the same for it.
     list_file: Option<Files>,
     list_unread: AtomicBool,
+    /// Where its list's withdrawn digests are saved too, a small file of
+    /// their own (56f): written and synced before a withdrawal's answer,
+    /// and beside the list at the minute's save, so neither a crash before
+    /// that save nor a list file that won't read forgets one.
+    withdrawn_file: Option<Files>,
+    withdrawn_unread: AtomicBool,
     /// Where it reads the chain for §21.7's check 8: [`View::Nowhere`] until
     /// `Relay::with_view` gives it one, and every certificate post is then a
     /// 503.
@@ -463,7 +469,26 @@ impl Relay {
                 let file = dir.map(|dir| Files::pool(dir, config.name));
                 let (held, unread) = load(config.name, file.as_ref());
                 let list_file = dir.map(|dir| Files::list(dir, config.name));
-                let (list, list_unread) = load_list(config, list_file.as_ref());
+                let (mut list, list_unread) = load_list(config, list_file.as_ref());
+                let withdrawn_file = dir.map(|dir| Files::withdrawn(dir, config.name));
+                let (saved, withdrawn_unread) = load_withdrawn(config.name, withdrawn_file.as_ref());
+                match (saved, &withdrawn_file) {
+                    (Some(saved), _) => {
+                        list.adopt(config.name, saved, unix_day());
+                    }
+                    // None there yet (a relay from before 56f), or set aside:
+                    // written now from the list's own, so the list's file
+                    // isn't rewritten for it, or by the list's next save if
+                    // that fails.
+                    (None, Some(files)) if list.withdrawals() > 0 && !withdrawn_unread => {
+                        if let Err(error) = write(&files.file, &files.partial, &list.withdrawals_file())
+                        {
+                            warn!(pool = config.name, kind = %error.kind(), "a messaging pool's withdrawn file couldn't be written at start");
+                            list.changed = true;
+                        }
+                    }
+                    (None, _) => {}
+                }
                 Pool {
                     config,
                     held: Mutex::new(held),
@@ -476,6 +501,8 @@ impl Relay {
                     unread: AtomicBool::new(unread),
                     list_file,
                     list_unread: AtomicBool::new(list_unread),
+                    withdrawn_file,
+                    withdrawn_unread: AtomicBool::new(withdrawn_unread),
                     view: View::Nowhere,
                 }
             })
@@ -539,13 +566,15 @@ impl Relay {
     /// The mainnet sweep (§21.7, "A certificate stays while it's good"):
     /// for each pool whose view knows every Seedelf's register at once, the
     /// index's, drops each listed certificate whose Seedelf isn't at its
-    /// register now, a removal entry taking its place and its digest kept
-    /// as a withdrawn one is (55h's relay F2), and forgets each
+    /// register on this view and the last one it was judged on, a removal
+    /// entry taking its place and its digest kept as a withdrawn one is
+    /// (55h's relay F2), and forgets each
     /// withdrawn digest whose Seedelf isn't either, found elsewhere on three
     /// views in a row, since the chain check refuses those bytes now. A
     /// view that can't be read drops nothing, and neither does one that
     /// holds no Seedelf at all, which on mainnet is a broken read [choice],
-    /// nor a pool the off switch stops. How many certificates went.
+    /// nor one whose tip is behind the newest a sweep has read (56f), nor a
+    /// pool the off switch stops. How many certificates went.
     pub async fn sweep_once(&self) -> usize {
         let mut dropped = 0;
         for pool in &self.pools {
@@ -563,6 +592,7 @@ impl Relay {
                 pool.config.name,
                 unix_day(),
                 registers.view(),
+                registers.slot(),
                 |name, register| registers.holds(name, register),
             );
         }
@@ -739,6 +769,16 @@ impl Relay {
         self.pool(name).is_some_and(|pool| save_list(pool, false))
     }
 
+    /// Writes the pool `name`'s withdrawn digests now, apart from the
+    /// minute's save: a taken withdrawal's, before its answer (56f), so a
+    /// crash after it can't bring the certificate back, and the list's file,
+    /// up to 64 MiB on mainnet, waits for the minute. Whether a file holds
+    /// it now (`save_withdrawn`).
+    pub fn save_withdrawn(&self, name: &str) -> bool {
+        let _one = self.saving.lock().expect("saving lock");
+        self.pool(name).is_some_and(save_withdrawn)
+    }
+
     /// Each pool's size and its list's, for `/health`: anyone can download
     /// them, so this says nothing new.
     pub fn health(&self) -> Value {
@@ -769,16 +809,18 @@ impl Relay {
     }
 }
 
-/// Writes `pool`'s list to its file if it changed, as [`Relay::save`] does.
-/// A list whose file couldn't be read at start and couldn't be moved aside
-/// is never written: the file there is kept as it is (`load_list`).
-/// Whether what it holds is saved: always, with no file to save to; never
-/// for that list, or a write that failed.
+/// Writes `pool`'s list to its file if it changed, as [`Relay::save`] does,
+/// and its withdrawn digests to theirs (56f). A list whose file couldn't be
+/// read at start and couldn't be moved aside is never written: the file
+/// there is kept as it is (`load_list`); and the same for the withdrawn
+/// file. Whether what it holds is saved: always, with no file to save to;
+/// never for that list, or a write that failed.
 ///
 /// It settles the withdrawals the snapshot holds that no save held yet: a
-/// write that held them makes them stand, and one that failed puts each
-/// back (`List::saved`, `List::not_saved`). A relay that saves nothing
-/// settles each as saved. Koios's day goes with the list (`KoiosDay`).
+/// write of either file that held them makes them stand, since a start
+/// reads both (`List::adopt`), and both failing puts each back
+/// (`List::saved`, `List::not_saved`). A relay that saves nothing settles
+/// each as saved. Koios's day goes with the list (`KoiosDay`).
 fn save_list(pool: &Pool, clean: bool) -> bool {
     let Some(files) = &pool.list_file else {
         let mut list = pool.list.lock().expect("list lock");
@@ -786,12 +828,6 @@ fn save_list(pool: &Pool, clean: bool) -> bool {
         list.saved(&unsaved);
         return true;
     };
-    if pool.list_unread.load(Ordering::Relaxed) {
-        let mut list = pool.list.lock().expect("list lock");
-        let unsaved = list.unsaved();
-        list.not_saved(pool.config.name, &unsaved);
-        return false;
-    }
     // Read before the list's lock, never under it: a post's ask takes
     // Koios's day, then the window (`view::Post`), and the window comes
     // before the list.
@@ -806,23 +842,70 @@ fn save_list(pool: &Pool, clean: bool) -> bool {
     let unsaved = snapshot
         .as_ref()
         .map_or_else(Vec::new, |snapshot| snapshot.unsaved().to_vec());
-    let bytes = snapshot.map(|snapshot| snapshot.encode());
-    let saved = save_to(
-        files,
-        &pool.list_unread,
-        bytes,
-        clean,
-        pool.config.name,
-        "certificates",
-    );
+    let withdrawals = snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.withdrawals_file());
+    let listed = !pool.list_unread.load(Ordering::Relaxed)
+        && save_to(
+            files,
+            &pool.list_unread,
+            snapshot.map(|snapshot| snapshot.encode()),
+            clean,
+            pool.config.name,
+            "certificates",
+        );
+    let withdrawn = write_withdrawn(pool, withdrawals);
+    let mut list = pool.list.lock().expect("list lock");
+    if !listed {
+        list.changed = true;
+    }
+    if listed || withdrawn {
+        list.saved(&unsaved);
+    } else {
+        list.not_saved(pool.config.name, &unsaved);
+    }
+    listed
+}
+
+/// Writes `pool`'s withdrawn digests, every one its list holds now, for a
+/// withdrawal's answer (56f), and settles the withdrawals no save held yet
+/// as that write says, as `save_list` does. A relay that saves nothing
+/// settles each as saved; one whose withdrawn file is never written
+/// (`load_withdrawn`) saves its list instead, as before 56f. Whether a file
+/// holds them now.
+fn save_withdrawn(pool: &Pool) -> bool {
+    if pool.withdrawn_file.is_none() || pool.withdrawn_unread.load(Ordering::Relaxed) {
+        return save_list(pool, false);
+    }
+    let (bytes, unsaved) = {
+        let list = pool.list.lock().expect("list lock");
+        (list.withdrawals_file(), list.unsaved())
+    };
+    let saved = write_withdrawn(pool, Some(bytes));
     let mut list = pool.list.lock().expect("list lock");
     if saved {
         list.saved(&unsaved);
     } else {
-        list.changed = true;
         list.not_saved(pool.config.name, &unsaved);
     }
     saved
+}
+
+/// Writes `bytes`, a withdrawn file's, to `pool`'s, when there are any and
+/// it's one that may be written. Whether they're written.
+fn write_withdrawn(pool: &Pool, bytes: Option<Vec<u8>>) -> bool {
+    let (Some(files), Some(bytes)) = (&pool.withdrawn_file, bytes) else {
+        return false;
+    };
+    !pool.withdrawn_unread.load(Ordering::Relaxed)
+        && save_to(
+            files,
+            &pool.withdrawn_unread,
+            Some(bytes),
+            false,
+            pool.config.name,
+            "withdrawals",
+        )
 }
 
 /// Where a pool's envelopes, or its list, are saved: the file, the partial
@@ -853,6 +936,19 @@ impl Files {
     /// and `.list.clean.partial`, none of them a name of the pool's.
     fn list(dir: &Path, name: &str) -> Self {
         let file = format!("messaging-{name}.list");
+        Files {
+            file: dir.join(&file),
+            partial: dir.join(format!("{file}.partial")),
+            mark: dir.join(format!("{file}.clean")),
+            mark_partial: dir.join(format!("{file}.clean.partial")),
+        }
+    }
+
+    /// The withdrawn digests': `messaging-<pool>.withdrawn` and
+    /// `.withdrawn.partial`. Its clean mark is never written, since the file
+    /// holds no numbering for a gap to be told of.
+    fn withdrawn(dir: &Path, name: &str) -> Self {
+        let file = format!("messaging-{name}.withdrawn");
         Files {
             file: dir.join(&file),
             partial: dir.join(format!("{file}.partial")),
@@ -979,6 +1075,44 @@ fn load_list(config: &Config, files: Option<&Files>) -> (List, bool) {
         Err(error) => {
             warn!(pool = name, kind = %error.kind(), "and it can't be moved aside, so the list starts empty and is never saved over it");
             (list, true)
+        }
+    }
+}
+
+/// A pool's withdrawn digests from their file (56f), for `List::adopt`:
+/// none where there's no file yet. A file that can't be read, or isn't one,
+/// is moved aside, as `messaging-<pool>.withdrawn.unreadable.<Unix
+/// seconds>`, never overwritten, and the list's own withdrawn digests stand
+/// alone; if it can't be moved, it's left as it is and never written over
+/// (`true`), and a withdrawal saves the list instead.
+fn load_withdrawn(name: &str, files: Option<&Files>) -> (Option<list::Withdrawals>, bool) {
+    let Some(files) = files else {
+        return (None, false);
+    };
+    match found(files) {
+        Found::Saved(bytes, _) => {
+            if let Some(saved) = list::Withdrawals::decode(&bytes) {
+                return (Some(saved), false);
+            }
+            warn!(pool = name, "a messaging pool's withdrawn file isn't one");
+        }
+        Found::Nothing => return (None, false),
+        Found::Unreadable(kind) => {
+            warn!(pool = name, %kind, "a messaging pool's withdrawn file couldn't be read");
+        }
+    }
+    let aside = files.file.with_file_name(format!(
+        "messaging-{name}.withdrawn.unreadable.{}",
+        unix_now()
+    ));
+    match std::fs::rename(&files.file, &aside) {
+        Ok(()) => {
+            warn!(pool = name, aside = %aside.display(), "so it's moved aside, and the list's own withdrawn digests stand");
+            (None, false)
+        }
+        Err(error) => {
+            warn!(pool = name, kind = %error.kind(), "and it can't be moved aside, so it's never saved over");
+            (None, true)
         }
     }
 }
@@ -1637,11 +1771,12 @@ async fn post_withdrawal(
         }
     }
     // Saved before the answer, so a crash after it can't bring the
-    // certificate back for its wallet to think withdrawn. Settled by the
-    // save itself (`save_list`): it stands once a save holds it, and goes
+    // certificate back for its wallet to think withdrawn: the withdrawn
+    // digests' file, and the list's at the minute (56f). Settled by the save
+    // itself (`save_withdrawn`): it stands once a save holds it, and goes
     // back if that save fails, whether this post still waits or not.
     let saving = relay.clone();
-    let _ = tokio::task::spawn_blocking(move || saving.save_list(&name)).await;
+    let _ = tokio::task::spawn_blocking(move || saving.save_withdrawn(&name)).await;
     let seedelf = Key::of(&shape).seedelf;
     if !pool
         .list
