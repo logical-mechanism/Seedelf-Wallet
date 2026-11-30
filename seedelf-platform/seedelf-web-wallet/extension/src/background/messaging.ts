@@ -388,6 +388,13 @@ export const SESSION_POSTS = "seedelf.messaging.posts";
 export const SESSION_READ_AFTER = "seedelf.messaging.readAfter";
 
 /**
+ * chrome.storage.session: the page each network's next read scans one at a time, as Try again asked (W9, `oneByOne`), so
+ * a worker Chrome started again in the same unlock scans it so too (chunk 54's *Before Messages opens on mainnet*; 56e).
+ * A lock clears it.
+ */
+export const SESSION_ALONE = "seedelf.messaging.alone";
+
+/**
  * chrome.storage.session: each network whose certificate list was read in this unlock, and the wallet's own
  * certificates set right against it (chunk 55's 55e, `certify`): so a worker Chrome started again in the same unlock
  * doesn't read the list again at its first sync. A lock clears it; the switch, a Seedelf's turn-on and a Seedelf made
@@ -2034,7 +2041,11 @@ export class MessagingService {
   private markWrites = new Map<RecordName, Promise<void>>();
   /** Whether each mark record holds a step, as this service last wrote it; unknown before its first write. */
   private marked = new Map<RecordName, boolean>();
-  /** The page whose envelopes the next read scans one at a time, by network: Try again after a scan trapped (W9). */
+  /**
+   * The page whose envelopes the next read scans one at a time, by network: Try again after a scan trapped (W9). Kept
+   * in the session too (`SESSION_ALONE`, `keepAlone`), and taken from it at a lane's start where memory holds none
+   * (`aloneNow`): a worker Chrome stopped meanwhile would scan the page whole again, and trap and lock once more.
+   */
   private oneByOne = new Map<NetworkName, PageSpan>();
   /** Conversations deleted while this worker runs (`keyOf`): posting stops at one without reading anything again. */
   private removed = new Set<string>();
@@ -3053,7 +3064,7 @@ export class MessagingService {
         held.dirty = true;
         await this.writeRead(network, held, true);
       } else if (scan?.page) {
-        this.oneByOne.set(network, scan.page);
+        await this.keepAlone(network, scan.page);
       }
       for (const step of ["scan", "take"] as const) {
         await this.admitted((admit) => this.deps.store.set(markRecord(network, step), {}, admit));
@@ -3176,7 +3187,7 @@ export class MessagingService {
     this.inboxBehind.delete(network);
     this.outboxNoted.delete(network);
     for (const step of ["scan", "take"] as const) this.marked.set(markRecord(network, step), false);
-    this.oneByOne.delete(network);
+    void this.keepAlone(network, undefined);
     this.reconciled.delete(network);
     this.shownList.delete(network);
     this.unconfirmAll(network);
@@ -3380,6 +3391,7 @@ export class MessagingService {
       // after the last 410), the day's reading held or not: only an answer of the relay's own ends the stop.
       const stop = await this.stopOf(network);
       const resting = await this.heldUntil(SESSION_READ_AFTER, network, DAY_READ_MAX_MS);
+      await this.aloneNow(network);
       if (stop) {
         if (stop.probe <= this.mono()) await this.readPool(network, pin, held, out, 1);
       } else if (resting === undefined) {
@@ -3710,7 +3722,7 @@ export class MessagingService {
       if (!step.trapped) {
         // The one-at-a-time scan Try again asked for is done once a read has made it, or has gone past that page.
         const span = this.oneByOne.get(network);
-        if (span && (alone || pastSpan(cursor, span))) this.oneByOne.delete(network);
+        if (span && (alone || pastSpan(cursor, span))) await this.keepAlone(network, undefined);
       }
     }
   }
@@ -3757,6 +3769,41 @@ export class MessagingService {
       }
       return bits;
     });
+  }
+
+  /**
+   * Sets or clears `network`'s page to scan one at a time (`oneByOne`), in memory at once and in the session after. A
+   * write of the session that fails leaves memory's alone: a worker started since then scans the page whole.
+   */
+  private async keepAlone(network: NetworkName, span: PageSpan | undefined): Promise<void> {
+    if (span) this.oneByOne.set(network, span);
+    else this.oneByOne.delete(network);
+    const session = this.deps.session;
+    if (!session) return;
+    try {
+      const kept = (await session.get<Partial<Record<NetworkName, PageSpan>>>(SESSION_ALONE)) ?? {};
+      if (!span && kept[network] === undefined) return;
+      const next = { ...kept };
+      if (span) next[network] = span;
+      else delete next[network];
+      await session.set(SESSION_ALONE, next);
+    } catch {
+      // Memory's stands.
+    }
+  }
+
+  /**
+   * `network`'s page to scan one at a time where memory holds none: the session's, in a worker Chrome started again
+   * since Try again (`keepAlone`). Asked at every lane's start, whatever it holds, beside the session's other marks.
+   */
+  private async aloneNow(network: NetworkName): Promise<void> {
+    const session = this.deps.session;
+    if (!session || this.oneByOne.has(network)) return;
+    const kept = await session.get<Partial<Record<NetworkName, PageSpan>>>(SESSION_ALONE).catch(() => undefined);
+    const span = kept?.[network];
+    if (span && typeof span.to === "string" && (span.from === undefined || typeof span.from === "string")) {
+      this.oneByOne.set(network, { ...(span.from !== undefined ? { from: span.from } : {}), to: span.to });
+    }
   }
 
   /** Whether the page of envelopes after `asked` up to `to` is one Try again scans one at a time (W9). */

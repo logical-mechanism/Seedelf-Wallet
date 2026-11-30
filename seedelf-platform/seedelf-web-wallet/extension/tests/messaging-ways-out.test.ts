@@ -193,6 +193,54 @@ describe("a step whose WebAssembly trapped (W9)", { timeout: 30_000 }, () => {
     expect((await bob.messaging.overview("preprod")).stopped).toBeUndefined();
   });
 
+  it("keeps Try again's one-at-a-time page across a worker stop before the read: the trap is found alone, then stepped over (56e)", async () => {
+    const { relay, alice, bob } = await pair();
+    const cid = await talking(alice, bob);
+    const junk = "01" + "ee".repeat(511);
+    relay.put("preprod", junk);
+    await alice.messaging.send("preprod", cid, "behind it");
+    await alice.messaging.whenIdle();
+    const wasm = loadTestWasm();
+    const trapping: Wasm = {
+      ...wasm,
+      messagingScan: (key, envelopes) => {
+        if ((JSON.parse(envelopes) as string[]).includes(junk)) throw new WebAssembly.RuntimeError("unreachable");
+        return wasm.messagingScan(key, envelopes);
+      },
+    };
+    bob.restart(trapping);
+    await bob.messaging.sync("preprod").catch(() => undefined);
+    await bob.messaging.whenIdle();
+    expect(await bob.wallet.state()).toBe("locked");
+    await bob.wallet.unlock(PASSWORD);
+    bob.restart(trapping);
+    await bob.messaging.syncAll(["preprod"]);
+    await bob.messaging.whenIdle();
+    expect((await bob.messaging.overview("preprod")).stopped).toBe(true);
+    // Try again with the relay out of reach: the page to scan one at a time is set, and nothing is read.
+    relay.up = false;
+    await bob.messaging.retry("preprod").catch(() => undefined);
+    await bob.messaging.whenIdle();
+    expect(await bob.wallet.state()).toBe("unlocked");
+    // Chrome stops the worker before the next read; the relay answers again. The page is scanned one at a time: the
+    // envelope that traps does so alone, once more.
+    relay.up = true;
+    bob.restart(trapping);
+    await bob.messaging.sync("preprod").catch(() => undefined);
+    await bob.messaging.whenIdle();
+    expect(await bob.wallet.state()).toBe("locked");
+    await bob.wallet.unlock(PASSWORD);
+    bob.restart(trapping);
+    await bob.messaging.syncAll(["preprod"]);
+    await bob.messaging.whenIdle();
+    expect((await bob.messaging.overview("preprod")).stopped).toBe(true);
+    // So the next Try again steps over it, with no lock: what's behind it arrives.
+    await bob.messaging.retry("preprod");
+    await bob.messaging.whenIdle();
+    expect(await bob.wallet.state(), "locked again: the page was scanned whole after the worker's stop").toBe("unlocked");
+    expect((await texts(bob, cid)).at(-1)).toBe("in:behind it");
+  });
+
   it("steps over the envelope a scan trapped on while a take ran, never the take's (review C)", async () => {
     const { relay, alice, bob } = await pair();
     const cid = await talking(alice, bob);
