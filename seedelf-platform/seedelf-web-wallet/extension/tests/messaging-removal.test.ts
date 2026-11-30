@@ -2,8 +2,9 @@
 // first messages by itself (the 1.10.0 gate's W8, W12, f6): the Remove leaves
 // a mark that a choice made before it, a view kept from before it and the
 // adoption of what was minted before 1.10.0 all respect; a pair a view dropped
-// stays dropped when no view is kept; and a mint keeps who paid only once its
-// pair is kept. Only the user's own turn-on lifts either. The Remove's and the
+// stays dropped when no view is kept, until one holds it again (56e); and a
+// mint keeps who paid whether or not its pair is kept (56e), every Seedelf off
+// until its own switch is turned on. The Remove's and the
 // mint's own submit run as written (withdraw.ts submitRemove, mint.ts submit);
 // only the network send under them is stubbed, so nothing leaves the test.
 import { describe, expect, it, vi } from "vitest";
@@ -171,6 +172,40 @@ describe("finding 6: a Seedelf removed here takes no first message (W12)", { tim
   });
 });
 
+describe("a pair a lagging view dropped (chunk 54's *Before Messages opens on mainnet*; 56e)", { timeout: 60_000 }, () => {
+  it("comes back once a kept view holds it at its register again, the Seedelf never having left; no view keeps it dropped", async () => {
+    const relay = fakeRelay(clock);
+    const directory: Directory = new Map();
+    const alice = await party(12, relay, directory, ALICE_SEEDELF);
+    const bob = await party(24, relay, directory, BOB_SEEDELF);
+    await turnOn(alice, bob);
+    await synced(bob);
+    // A view behind the chain (a Koios node that lags after the mint): Bob's Seedelf missing from it, so it's dropped.
+    const own = [...bob.own];
+    bob.own.length = 0;
+    const lagged = await alice.messaging.start("preprod", BOB_SEEDELF, "while the view lagged");
+    await alice.messaging.whenIdle();
+    await synced(bob);
+    expect((await requestsOf(bob)).includes(lagged)).toBe(false);
+    // No view after a lock: still dropped (f6).
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    bob.keptView = false;
+    const absent = await alice.messaging.start("preprod", BOB_SEEDELF, "with no view");
+    await alice.messaging.whenIdle();
+    await synced(bob);
+    expect((await requestsOf(bob)).includes(absent)).toBe(false);
+    // The view caught up, the Seedelf at the same register: it takes first messages again.
+    bob.own.push(...own);
+    bob.keptView = true;
+    await synced(bob);
+    const back = await alice.messaging.start("preprod", BOB_SEEDELF, "once the view caught up");
+    await alice.messaging.whenIdle();
+    await synced(bob);
+    expect((await requestsOf(bob)).includes(back)).toBe(true);
+  });
+});
+
 describe("finding 6: what a fix must keep (both hold at 48480cf8)", { timeout: 60_000 }, () => {
   it("a Remove that never landed: turned on again, the Seedelf takes first messages (no dead switch)", async () => {
     const relay = fakeRelay(clock);
@@ -299,7 +334,7 @@ describe("finding 6: adoption takes only what predates 1.10.0 (W12)", { timeout:
     expect(await requestsOf(bob)).toEqual(stale);
   });
 
-  it("(c) one minted with 1.10.0 whose pair couldn't be written, before Messages first ran: off, never adopted", async () => {
+  it("(c) one minted with 1.10.0 whose pair couldn't be written, before Messages first ran: who paid kept, adopted, off (56e)", async () => {
     // The mint, built for real on the 12-word phrase's account (as messaging-handles.test.ts's mint tests build it).
     const t = testBalances();
     await t.wallet.create(phrase(12), PASSWORD);
@@ -328,9 +363,9 @@ describe("finding 6: adoption takes only what predates 1.10.0 (W12)", { timeout:
     expect((await mint.submit("preprod", summary.txHash)).txHash).toBe(summary.txHash);
     reader.store.set = set;
     expect(refused).toBe(1);
-    // As W12 has it: no pair made. (At 48480cf8 who paid is kept, which is what adoption then takes for a name
-    // minted before 1.10.0; a fix may instead keep it only once the pair is.)
+    // No pair made; who paid kept all the same (56e), so Remove defaults to the side that paid.
     expect(await mintedAt(reader.store, "preprod")).toEqual({});
+    expect(await mintedBy(reader.store, "preprod")).toEqual({ [summary.tokenName]: "account:0" });
 
     // It lands: the kept view has it at the register the mint put it under. A first message comes to it.
     reader.own.push({ name: summary.tokenName, register });
@@ -339,15 +374,15 @@ describe("finding 6: adoption takes only what predates 1.10.0 (W12)", { timeout:
     await listed(relay, reader, summary.tokenName, register);
     const first = await writer.messaging.start("preprod", summary.tokenName, "to your new Seedelf");
     await writer.messaging.whenIdle();
-    // Messages turned on, its first sync with that view.
-    await turnOn(reader);
+    // Messages turned on, the network's switch alone (no Seedelf's own pressed), its first sync with that view.
+    await reader.messaging.switch("preprod", true);
+    await reader.messaging.whenIdle();
     await synced(reader);
-    // Off, its row saying its certificate is listed all the same (the 55h gate's W3).
-    expect.soft((await reader.messaging.overview("preprod")).seedelfs, "a pair that couldn't be written was adopted").toEqual([
-      { name: summary.tokenName, register, made: false, on: false, listed: true },
-    ]);
-    expect.soft((await mintedAt(reader.store, "preprod"))[summary.tokenName] ?? [], "its pair written by adoption").toEqual([]);
-    expect.soft((await requestsOf(reader)).includes(first), "a first message taken at a Seedelf whose switch should be off").toBe(false);
+    // Adopted at the register the kept view shows, the one its mint put it under: made here, which it was. Off all the
+    // same, its row saying its certificate is listed (the 55h gate's W3, W8), and no first message taken at it.
+    expect((await reader.messaging.overview("preprod")).seedelfs).toEqual([{ name: summary.tokenName, register, made: true, on: false, listed: true }]);
+    expect((await mintedAt(reader.store, "preprod"))[summary.tokenName]).toEqual([register]);
+    expect((await requestsOf(reader)).includes(first), "a first message taken at a Seedelf whose switch is off").toBe(false);
   });
 });
 

@@ -577,7 +577,7 @@ impl Conversation {
     /// and skipped keys deleted before it came. Never "expired": the reader
     /// can't tell why one is missing (docs/protocol.md §6).
     pub fn missing(&self) -> u64 {
-        self.ratchet.skipped.len() as u64 + self.ratchet.lost
+        (self.ratchet.skipped.len() as u64).saturating_add(self.ratchet.lost)
     }
 
     /// Messages sent in the current sending chain.

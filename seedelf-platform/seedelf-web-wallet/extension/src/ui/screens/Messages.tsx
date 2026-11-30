@@ -569,9 +569,22 @@ function ListPane({
             {t("messages.warn.full")}
           </Callout>
         )}
+        {/* Not kept for want of room: Dismiss, the user's press alone, says how many were seen (56e), so the notice goes
+            until more aren't kept. */}
         {overview?.dropped !== undefined && overview.dropped > 0 && (
           <Callout tone="warn" testId="messages-dropped">
-            {t("messages.warn.dropped", { count: overview.dropped })}
+            <span className="callout__row">
+              <span data-testid="messages-dropped-text">{t("messages.warn.dropped", { count: overview.dropped })}</span>
+              <button
+                type="button"
+                className="link callout__dismiss"
+                onClick={() => void press.run(async () => onSwitched(await call("messaging-seen", { dropped: overview.dropped })), "seenKept")}
+                disabled={press.busy}
+                data-testid="messages-dropped-dismiss"
+              >
+                <PressLabel waits={press.waits("seenKept")}>{t("messages.dismissDropped")}</PressLabel>
+              </button>
+            </span>
           </Callout>
         )}
         {/* Dropped unopened, more having come at once than the wallet takes (the 1.10.0 gate's f5): they may be anyone's,
@@ -594,9 +607,23 @@ function ListPane({
             </span>
           </Callout>
         )}
+        {/* As the last fresh post measured it: Dismiss (56e) hides it until a later one measures the clock off again. */}
         {overview?.clockOff !== undefined && (
           <Callout tone="warn" testId="messages-clock">
-            {t(overview.clockOff > 0 ? "messages.warn.clockAhead" : "messages.warn.clockBehind", { hours: clockHoursOf(overview.clockOff) })}
+            <span className="callout__row">
+              <span data-testid="messages-clock-text">
+                {t(overview.clockOff > 0 ? "messages.warn.clockAhead" : "messages.warn.clockBehind", { hours: clockHoursOf(overview.clockOff) })}
+              </span>
+              <button
+                type="button"
+                className="link callout__dismiss"
+                onClick={() => void press.run(async () => onSwitched(await call("messaging-seen", { clock: true })), "seenClock")}
+                disabled={press.busy}
+                data-testid="messages-clock-dismiss"
+              >
+                <PressLabel waits={press.waits("seenClock")}>{t("messages.dismissDropped")}</PressLabel>
+              </button>
+            </span>
           </Callout>
         )}
         {on && gap !== undefined && (

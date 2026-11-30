@@ -309,6 +309,17 @@ describe("the runner keeps off the lanes and the ticks (round 5, fix item 5)", {
     await x.a.messaging.send("preprod", cid, "the user's own");
     await x.a.messaging.whenIdle();
     expect((await fileOf(x.a, cid))!.history.at(-1)!.text).toBe("the user's own");
+    // Dismissed, the count goes, a worker started again too (56e); more not kept says the new ones alone.
+    expect((await x.a.messaging.seenDropped("preprod", { dropped: 1 })).dropped).toBeUndefined();
+    expect((await x.a.restart().overview("preprod")).dropped).toBeUndefined();
+    await writing(x, () => x.w.messaging.send("preprod", cid, "no room again"));
+    await synced(x.a);
+    expect((await x.a.messaging.overview("preprod")).dropped).toBe(1);
+    // A count past what there is dismisses no more than there is.
+    expect((await x.a.messaging.seenDropped("preprod", { dropped: 99 })).dropped).toBeUndefined();
+    await writing(x, () => x.w.messaging.send("preprod", cid, "and again"));
+    await synced(x.a);
+    expect((await x.a.messaging.overview("preprod")).dropped).toBe(1);
   });
 });
 
@@ -380,12 +391,16 @@ describe("the take record's room, with its counts at their most (round 4's revie
     const saved = measured.writes.find((w) => (w.batches?.length ?? 0) > 0)!;
     expect(saved).toBeDefined();
     const length = new TextEncoder().encode(JSON.stringify(saved)).length;
-    const counts = ',"unopened":9007199254740991,"noRoom":9007199254740991,"seen":9007199254740991'.length;
+    const three = ',"unopened":9007199254740991,"noRoom":9007199254740991,"seen":9007199254740991'.length;
+    const counts = three + ',"keptSeen":9007199254740991'.length;
     // Room for the read with no counts: not saved, since a count added later would pad it past its room. Taken all the
     // same, from memory.
     const tight = await oneRead(length);
     expect(tight.writes.every((w) => (w.batches?.length ?? 0) === 0)).toBe(true);
     expect(tight.texts.at(-1)).toBe("in:one more");
+    // Room for all but `keptSeen` at its most (56e's Dismiss of what couldn't be kept): not saved either (56e's review).
+    const short = await oneRead(length + three);
+    expect(short.writes.every((w) => (w.batches?.length ?? 0) === 0)).toBe(true);
     // Room for it with every count at its most: saved.
     const roomy = await oneRead(length + counts);
     expect(roomy.writes.some((w) => (w.batches?.length ?? 0) > 0)).toBe(true);

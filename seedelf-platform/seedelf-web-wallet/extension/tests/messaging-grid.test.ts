@@ -309,3 +309,49 @@ describe("one grid for every page (round 5, risk 3)", { timeout: 300_000 }, () =
     await x.b.messaging.whenIdle();
   });
 });
+
+describe("a slow lane can't shut the gate (chunk 54's *Before Messages opens on mainnet*; chunk 56's 56e)", { timeout: 300_000 }, () => {
+  // The lanes' starts, from the page shown: at 8 s a page, each lane ends inside the next tick's margin with no lane's end
+  // since the tick before leaving the gate open, and that tick is skipped. At 18 s, the tick in the lane's middle has no
+  // poll, and the one it ends near is skipped.
+  for (const [slow, lanes] of [
+    [8000, [0, 20_000, 40_000, 60_000]],
+    [18_000, [0, 30_000, 60_000]],
+  ] as const) {
+    it(`a relay that takes ${slow / 1000} s to answer a page: a tick skipped after each lane, the gate open between, the backlog taken`, async () => {
+      const x = await world({ takeMarginMs: TAKE_MARGIN_MS });
+      await firstsToTake(x, 50);
+      x.a.passOverOk = true;
+      const real = x.relay.fetch;
+      x.relay.fetch = async (url, init) => {
+        if (init.method === "GET" && new URL(url).pathname.endsWith("/envelopes")) clock.now += slow;
+        return real(url, init);
+      };
+      const timers = new Timers();
+      const t0 = clock.now;
+      const from = x.a.log.length;
+      let page: Page | undefined;
+      await drive(x.a, timers, t0 + 80_000, (now) => {
+        if (now === t0) page = show(x.a, "page-0", timers, t0);
+      });
+      page!.stop();
+      x.relay.fetch = real;
+      const log = x.a.log.slice(from).filter((e) => e.at - t0 < 80_000);
+      const starts = laneStarts(x.a, from, t0).filter((s) => s < 80_000);
+      await quiet(x.a, timers);
+      expect(starts).toEqual(lanes);
+      // Between two lanes a tick apart or more, the gate opens after the first ends and before the next tick's margin.
+      for (const [k, at] of starts.slice(0, -1).entries()) {
+        const next = starts[k + 1]!;
+        if (next - at === EVERY) continue;
+        const opened = log.filter((e) => e.what === "gate" && e.at - t0 >= at + slow && e.at - t0 < next - TAKE_MARGIN_MS);
+        expect(opened.length, `the gate open after the lane at ${at / 1000} s`).toBeGreaterThan(0);
+      }
+      // What the lanes read was taken in, between them.
+      expect(log.filter((e) => e.what === "open").length).toBeGreaterThan(0);
+      // Every page poll was answered at a tick of the grid, a skipped one's too.
+      for (const s of page!.syncs.slice(1)) expect(s).toEqual({ at: Math.ceil(s.at / EVERY) * EVERY, kind: "grid" });
+      expectLanesClean(x.a, from);
+    });
+  }
+});

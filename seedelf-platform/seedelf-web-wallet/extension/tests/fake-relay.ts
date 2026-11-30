@@ -99,6 +99,11 @@ export interface FakeRelay {
   refusingSizes?: Partial<Record<number, number>>;
   /** The most envelopes a page holds, so a test can make several. */
   pageCount: number;
+  /**
+   * A rate limit every client shares, as the worker's clients share their origin's (relay.ts `limitFor`), in place of
+   * each one's own that never holds anything back: for a test of what the limit holds back (chunk 56's 56e).
+   */
+  limit?: RateLimit;
   /** Every request, as `METHOD path?query`. */
   calls: string[];
   /** Off: every request fails as a lost connection would. */
@@ -287,14 +292,16 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
           seen?.(`${init.method} ${u.pathname}${u.search}`, init);
           return relay.fetch(url, init);
         },
-        limit: new RateLimit(
-          1_000_000,
-          1000,
-          () => clock.now + slept,
-          async (ms) => {
-            slept += ms;
-          },
-        ),
+        limit:
+          relay.limit ??
+          new RateLimit(
+            1_000_000,
+            1000,
+            () => clock.now + slept,
+            async (ms) => {
+              slept += ms;
+            },
+          ),
       });
     },
     put(pool, envelope) {

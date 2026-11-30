@@ -269,12 +269,12 @@ describe("the dropped-unread count, once seen (round 4's review, #6)", { timeout
     bob.beforeWrite = undefined;
     expect((await bob.messaging.overview("preprod")).droppedUnread).toBe(PER_READ);
     // Nothing seen, or a count that isn't one: as it was.
-    expect((await bob.messaging.seenDropped("preprod", 0)).droppedUnread).toBe(PER_READ);
-    expect((await bob.messaging.seenDropped("preprod", Number.NaN)).droppedUnread).toBe(PER_READ);
+    expect((await bob.messaging.seenDropped("preprod", { droppedUnread: 0 })).droppedUnread).toBe(PER_READ);
+    expect((await bob.messaging.seenDropped("preprod", { droppedUnread: Number.NaN })).droppedUnread).toBe(PER_READ);
     // Part of it seen: the rest still said.
-    expect((await bob.messaging.seenDropped("preprod", 28)).droppedUnread).toBe(PER_READ - 28);
+    expect((await bob.messaging.seenDropped("preprod", { droppedUnread: 28 })).droppedUnread).toBe(PER_READ - 28);
     // All of it, and more than there is: gone, and no count below nothing.
-    const seen = await bob.messaging.seenDropped("preprod", PER_READ * 10);
+    const seen = await bob.messaging.seenDropped("preprod", { droppedUnread: PER_READ * 10 });
     expect(seen.droppedUnread).toBeUndefined();
     expect(await takesOf(bob)).toMatchObject({ unopened: PER_READ, seen: PER_READ });
     // A restarted worker reads what was seen with the count.

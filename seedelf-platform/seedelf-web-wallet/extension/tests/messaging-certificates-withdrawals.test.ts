@@ -18,7 +18,9 @@ import type * as WasmTypes from "@seedelf/wasm";
 import { describe, expect, it } from "vitest";
 
 import type { RegisterHex } from "../src/background/chain";
+import { RateLimit } from "../src/background/koios";
 import { ListBehind, NoCertificate } from "../src/background/messaging";
+import { LIST_PAGE_UNITS, PAGE_UNITS } from "../src/background/relay";
 import { forgetRegisters, rememberRegister } from "../src/background/minted-by";
 import { WalletLocked } from "../src/background/wallet";
 import type { NetworkName } from "../src/networks";
@@ -32,6 +34,7 @@ import {
   CAROL_SEEDELF,
   certificateOf,
   checkedRelay,
+  clock,
   type Directory,
   pair,
   party,
@@ -1266,5 +1269,87 @@ describe("W-H: the test relay answers as the relay does (protocol.md §21.7)", {
     // The withdrawn bytes again: never listed again (check 3′).
     relay.listCap = 1 << 20;
     expect(await client.postCertificate(postOf(relay, own!))).toEqual({ kind: "refused", status: 409, conflict: "withdrawn" });
+  });
+});
+
+describe("the wallet's own rate limit, which no lane waits on (chunk 54's *Before Messages opens on mainnet*; chunk 56's 56e)", () => {
+  it("a list read the limit would hold back stops there, part of the list, with no wait; the next reads on to the end", async () => {
+    const relay = checkedRelay();
+    const bob = await party(24, relay, new Map(), BOB_SEEDELF);
+    await turnOn(bob);
+    relay.listPageCount = 1;
+    const theirs = Array.from({ length: 3 }, (_, i) => strangers(strange("7c00", i)).certificates[0]!);
+    for (const c of theirs) relay.putCertificate("preprod", c);
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    // One pool page and two list pages a window: the third list page would wait.
+    let slept = 0;
+    relay.limit = new RateLimit(PAGE_UNITS + 2 * LIST_PAGE_UNITS, 30_000, () => clock.now, async (ms) => {
+      slept += ms;
+      clock.now += ms;
+    });
+    const listReads = () => bob.trace.filter((s) => s.startsWith(`GET ${CERTIFICATES}`)).length;
+    bob.trace.length = 0;
+    await alarm(bob);
+    expect(slept).toBe(0);
+    expect(listReads()).toBe(2);
+    let copy = await listOf(bob);
+    expect(copy.behind).toBe(true);
+    expect(theirs.filter((c) => copy.certificates.includes(c)).length).toBeLessThan(theirs.length);
+    // The window's 30 s on: the next run reads on from there, to the list's end.
+    clock.now += 30_000;
+    await bob.wallet.touch();
+    await alarm(bob);
+    expect(slept).toBe(0);
+    copy = await listOf(bob);
+    expect(copy.behind).toBe(false);
+    expect(theirs.every((c) => copy.certificates.includes(c))).toBe(true);
+    delete relay.limit;
+  });
+
+  it("one held back at its first page leaves a whole copy whole, and the next run reads it (56e's review)", async () => {
+    const relay = checkedRelay();
+    const bob = await party(24, relay, new Map(), BOB_SEEDELF);
+    await turnOn(bob);
+    const theirs = strangers(strange("7d00", 0)).certificates[0]!;
+    relay.putCertificate("preprod", theirs);
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    expect((await listOf(bob)).behind).toBe(false);
+    // One pool page a window: the list's first page would wait.
+    relay.limit = new RateLimit(PAGE_UNITS, 30_000, () => clock.now, async (ms) => {
+      clock.now += ms;
+    });
+    const listReads = () => bob.trace.filter((s) => s.startsWith(`GET ${CERTIFICATES}`)).length;
+    bob.trace.length = 0;
+    await alarm(bob);
+    expect(listReads()).toBe(0);
+    expect((await listOf(bob)).behind).toBe(false);
+    delete relay.limit;
+    clock.now += 30_000;
+    await bob.wallet.touch();
+    await alarm(bob);
+    expect(listReads()).toBeGreaterThan(0);
+    expect((await listOf(bob)).certificates).toContain(theirs);
+  });
+
+  it("a press waits for the limit before its lane, then reads the list to its end", async () => {
+    const relay = checkedRelay();
+    const directory = new Map<string, RegisterHex>();
+    const alice = await party(12, relay, directory, ALICE_SEEDELF);
+    const bob = await party(24, relay, directory, BOB_SEEDELF);
+    await turnOn(alice, bob);
+    let slept = 0;
+    // The window used up by a sync just now: a press's list page waits its 30 s, outside the lane.
+    relay.limit = new RateLimit(PAGE_UNITS, 30_000, () => clock.now, async (ms) => {
+      slept += ms;
+      clock.now += ms;
+    });
+    await relay.limit.take(PAGE_UNITS);
+    const cid = await alice.messaging.start("preprod", BOB_SEEDELF, "hello");
+    expect(cid).toBeTruthy();
+    expect(slept).toBe(30_000);
+    delete relay.limit;
+    await alice.messaging.whenIdle();
   });
 });

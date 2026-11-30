@@ -12,6 +12,8 @@
 import type * as WasmTypes from "@seedelf/wasm";
 import { describe, expect, it } from "vitest";
 
+import { RateLimit } from "../src/background/koios";
+
 import type { RegisterHex } from "../src/background/chain";
 import {
   CERTIFICATE_SPACING_MS,
@@ -25,7 +27,7 @@ import {
   TOO_OFTEN_HOLD_MS,
 } from "../src/background/messaging";
 import { rememberRegister } from "../src/background/minted-by";
-import { LIST_PAGE_BODY_MAX_BYTES, readCertificatePage } from "../src/background/relay";
+import { LIST_PAGE_BODY_MAX_BYTES, POST_UNITS, readCertificatePage } from "../src/background/relay";
 import { WalletLocked } from "../src/background/wallet";
 import type { NetworkName } from "../src/networks";
 import { loadTestWasm } from "./fakes";
@@ -547,6 +549,34 @@ describe("L1: Show my Seedelf goes once its certificate is listed (protocol.md Â
     expect(now).toBeDefined();
     await alice.messaging.reveal("preprod", cid, ALICE_SEEDELF);
     await alice.messaging.whenIdle();
+    await synced(bob);
+    await bob.messaging.checkReveals("preprod", cid);
+    expect((await bob.messaging.thread("preprod", cid)).conversation.revealed?.name).toBe(ALICE_SEEDELF);
+  });
+
+  it("waits for the wallet's own rate limit before posting it at the press, never saying it's still being listed for that (56e's review)", async () => {
+    const { relay, alice, bob } = await pair();
+    const cid = await talking(alice, bob);
+    const [was] = onList(relay, ALICE_SEEDELF);
+    relay.removeCertificate("preprod", was!);
+    const stored = (await alice.store.get<{ certificates: string[] }>("messagingList.preprod"))!;
+    await alice.store.set("messagingList.preprod", { ...stored, certificates: stored.certificates.filter((c) => Buffer.from(c, "base64").toString("hex") !== was) });
+    alice.restart(undefined, { certificateSpacing: () => CERTIFICATE_SPACING_MS.least });
+    // Past the spacing, the post is due at the press; the limit's window used up by a read just now.
+    await busyFor(CERTIFICATE_SPACING_MS.least + 1000, alice);
+    let slept = 0;
+    relay.limit = new RateLimit(POST_UNITS, 30_000, () => clock.now, async (ms) => {
+      slept += ms;
+      clock.now += ms;
+    });
+    await relay.limit.take(POST_UNITS);
+    await alice.messaging.reveal("preprod", cid, ALICE_SEEDELF);
+    await alice.messaging.whenIdle();
+    delete relay.limit;
+    expect(slept).toBe(30_000);
+    expect(onList(relay, ALICE_SEEDELF)).toHaveLength(1);
+    // The reveal's own message met the same full window: it goes at her next lane.
+    await synced(alice);
     await synced(bob);
     await bob.messaging.checkReveals("preprod", cid);
     expect((await bob.messaging.thread("preprod", cid)).conversation.revealed?.name).toBe(ALICE_SEEDELF);

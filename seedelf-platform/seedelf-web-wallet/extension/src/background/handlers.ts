@@ -351,7 +351,7 @@ export async function handle(message: Message, ctx: Context): Promise<Requests[M
     case "messaging-clear":
       return ctx.messaging.clear(ctx.network);
     case "messaging-seen":
-      return ctx.messaging.seenDropped(ctx.network, message.droppedUnread);
+      return ctx.messaging.seenDropped(ctx.network, { droppedUnread: message.droppedUnread, dropped: message.dropped, clock: message.clock === true });
     case "history": {
       if (message.of === "seedelf") {
         // Arrivals are noted by a balance reading: Refresh makes one, and otherwise the history asks nothing.

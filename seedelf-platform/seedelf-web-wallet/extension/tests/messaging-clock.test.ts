@@ -48,6 +48,24 @@ describe("the device's clock (W14)", { timeout: 30_000 }, () => {
     expect((await alice.messaging.overview("preprod")).clockOff).toBeUndefined();
   });
 
+  it("goes at Dismiss until a later fresh post measures the clock off again, across a worker started again (56e)", async () => {
+    const { alice, bob } = await pair();
+    const cid = await talking(alice, bob);
+    alice.skew = 3 * HOUR;
+    await alice.messaging.send("preprod", cid, "from a fast clock");
+    await alice.messaging.whenIdle();
+    expect((await alice.messaging.overview("preprod")).clockOff).toBeCloseTo(3, 1);
+    // Set right meanwhile, and no post since: the warning says the last measure, until dismissed.
+    alice.skew = 0;
+    expect((await alice.messaging.seenDropped("preprod", { clock: true })).clockOff).toBeUndefined();
+    expect((await alice.restart().overview("preprod")).clockOff).toBeUndefined();
+    // Off again, a later fresh post says so again.
+    alice.skew = 2 * HOUR;
+    await alice.messaging.send("preprod", cid, "fast again");
+    await alice.messaging.whenIdle();
+    expect((await alice.messaging.overview("preprod")).clockOff).toBeCloseTo(2, 1);
+  });
+
   it("says nothing of a clock half an hour off or less: two such clocks never refuse each other", async () => {
     const { alice, bob } = await pair();
     const cid = await talking(alice, bob);

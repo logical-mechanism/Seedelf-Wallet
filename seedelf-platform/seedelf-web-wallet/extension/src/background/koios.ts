@@ -567,6 +567,38 @@ export class RateLimit {
   }
 
   /**
+   * Counts a request costing `units` where it may start now, as `take` would with no wait, and says whether it did:
+   * false, nothing counted, where `take` would wait (a cooldown, or a window full). For a caller that must never sleep
+   * on the limit: Messages' lanes (relay.ts; chunk 56's 56e).
+   */
+  async takeNow(units = 1): Promise<boolean> {
+    await this.restore();
+    const at = this.now();
+    if (at < this.until) return false;
+    this.starts = this.starts.filter(([s]) => at - s < this.windowMs);
+    const used = this.starts.reduce((sum, [, u]) => sum + u, 0);
+    if (used + units > this.max && this.starts.length) return false;
+    this.starts.push([at, units]);
+    return true;
+  }
+
+  /** Waits until a request costing `units` could start, as `take` does, counting nothing: `takeNow` may then take it. */
+  async free(units = 1): Promise<void> {
+    await this.restore();
+    for (;;) {
+      const at = this.now();
+      if (at < this.until) {
+        await this.sleep(this.until - at);
+        continue;
+      }
+      this.starts = this.starts.filter(([s]) => at - s < this.windowMs);
+      const used = this.starts.reduce((sum, [, u]) => sum + u, 0);
+      if (used + units <= this.max || !this.starts.length) return;
+      await this.sleep(this.starts[0]![0] + this.windowMs - at);
+    }
+  }
+
+  /**
    * Koios asked the wallet to slow down: hold every request back for `ms`,
    * and keep it where a worker started later will read it.
    */

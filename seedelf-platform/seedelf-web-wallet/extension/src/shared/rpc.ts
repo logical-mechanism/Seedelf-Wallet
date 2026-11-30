@@ -347,7 +347,7 @@ export interface MessagingOverview {
   /**
    * Messages that came and weren't kept for want of room (W11): no room for them after the oldest read ones were
    * deleted, or within what the wallet's storage keeps for payments. They're gone; deleting a conversation makes room
-   * for the next.
+   * for the next. Only those since the user last dismissed this count (`messaging-seen`, chunk 56's 56e).
    */
   dropped?: number;
   /**
@@ -363,7 +363,8 @@ export interface MessagingOverview {
   dayReadUntil?: number;
   /**
    * How far this device's clock is off the server's (hours, signed: ahead is positive), where more than half an hour,
-   * as the last message the server took new measured it: people may not get first messages until it's set right.
+   * as the last message the server took new measured it: people may not get first messages until it's set right. Not
+   * once the user has dismissed it (`messaging-seen`, 56e), until a later message the server takes new measures it.
    */
   clockOff?: number;
   /**
@@ -3240,10 +3241,11 @@ export interface Requests {
    */
   "messaging-clear": { payload: None; result: MessagingOverview };
   /**
-   * The user has seen the overview's `droppedUnread`, as many as it said: later overviews count only those dropped
-   * since, so the notice goes once it's been seen. No request to any server. Returns the overview.
+   * The user has seen the overview's `droppedUnread`, or its `dropped` (56e), as many as it said: later overviews
+   * count only those since, so the notice goes once it's been seen. `clock` (56e): the user dismissed `clockOff`, which
+   * goes until a later fresh post measures the clock off again. No request to any server. Returns the overview.
    */
-  "messaging-seen": { payload: { droppedUnread: number }; result: MessagingOverview };
+  "messaging-seen": { payload: { droppedUnread?: number; dropped?: number; clock?: true }; result: MessagingOverview };
   /** Adds a contact, or changes the one with `id`; returns the contacts. */
   "contact-save": { payload: { id?: string; name: string; value: string }; result: Contact[] };
   "contact-remove": { payload: { id: string }; result: Contact[] };

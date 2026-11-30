@@ -107,6 +107,38 @@ describe("the relay's pages (§17.5)", { timeout: 20_000 }, () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("never sleeps on its own rate limit: a request the limit would hold back isn't made (chunk 56's 56e)", async () => {
+    let now = 0;
+    let slept = 0;
+    // Two full pages' worth in the window.
+    const limit = new RateLimit(2 * PAGE_UNITS, 30_000, () => now, async (ms) => void (slept += ms));
+    const calls: string[] = [];
+    const relay = new RelayClient({
+      origin: "https://relay.test",
+      pool: "mainnet",
+      limit,
+      fetch: async (url, init) => {
+        calls.push(`${init.method} ${new URL(url).pathname}`);
+        return new Response(page() as BodyInit, { status: 200 });
+      },
+    });
+    await relay.page();
+    await relay.page();
+    // The window full: the third isn't asked, and nothing waited for it; nor is a post, nor anything `mayAsk` would say.
+    await expect(relay.page()).rejects.toThrow(RelayNotAsked);
+    await expect(relay.post(new Uint8Array(1))).rejects.toThrow(RelayNotAsked);
+    expect(calls).toHaveLength(2);
+    expect(slept).toBe(0);
+    // A 429's hold: nothing asked until it's over, then at once.
+    now += 30_000;
+    limit.hold(20_000);
+    await expect(relay.page()).rejects.toThrow(RelayNotAsked);
+    now += 20_000;
+    await relay.page();
+    expect(calls).toHaveLength(3);
+    expect(slept).toBe(0);
+  });
+
   it("says the relay is down for a page whose body doesn't arrive", async () => {
     const broken = new ReadableStream({
       start(controller) {
@@ -480,7 +512,7 @@ describe("relay2's pages (the 1.10.0 gate's round 5)", { timeout: 20_000 }, () =
     expect(relayAnswered(await lost.page().catch((e: unknown) => e))).toBe(false);
   });
 
-  it("paces its pages on the monotonic clock: the device's clock set back an hour holds the next page no more than 31 s (fix E)", async () => {
+  it("paces its pages on the monotonic clock: the device's clock set back an hour holds the next page no more than 30 s (fix E)", async () => {
     vi.useFakeTimers({ now: 1_800_000_000_000 });
     try {
       const empty = new Uint8Array(16);
@@ -489,11 +521,10 @@ describe("relay2's pages (the 1.10.0 gate's round 5)", { timeout: 20_000 }, () =
       const relay = new RelayClient({ origin: "https://clock-back.relay.test", pool: "mainnet", fetch: async () => new Response(empty, { status: 200 }) });
       for (let i = 0; i < PAGES_A_SYNC; i++) await relay.page();
       vi.setSystemTime(Date.now() - 3600_000);
-      let done = false;
-      const next = relay.page().then(() => void (done = true));
-      await vi.advanceTimersByTimeAsync(31_000);
-      await next;
-      expect(done).toBe(true);
+      // Not asked inside the window (56e: never waited for), asked once it's up.
+      await expect(relay.page()).rejects.toThrow(RelayNotAsked);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await relay.page();
     } finally {
       vi.useRealTimers();
     }
