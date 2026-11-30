@@ -1,10 +1,30 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **🚧 56f** built (2026-11-30, `web-wallet/messaging-mainnet-relay`): its deploy, live test and drill are the owner's. **Next: 56e, the light 56h and 56i.** Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **Next: 56e, then the light 56h and 56i:** the handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
 
-**The isolation is stopped (2026-11-29): START HERE.** A side session of the owner's (Fable 5.2) checked whether chunk 56 solves anything, with no code written and no audit, and found the split guards almost nothing. The lead checked its key claim against the code and agrees. The owner: "only real risk counts", and the owner asked for the plans to follow it.
+**HANDOFF (2026-11-30): START HERE.** For the session that takes 56e: this block, the step's section and the files they name are all it needs.
+- **Where it stands:**
+  - `main` holds every step so far: #427 (56b), #428 (56c stopped, the docs corrected), #429 (56f, the relay), and this plan's record of 56f. The relay is deployed with 56f's build.
+  - 56c's parked code is on `web-wallet/messaging-mainnet-isolation`, a record never to land.
+  - The main folder may still be on a merged branch, and its `extension/dist/` and `wasm/pkg/` hold 56c's half-built build of 2026-11-29: build in a worktree, and tell the owner to rebuild from `main` before reloading the extension.
+- **56e, the worker for mainnet** (its section below; branch `web-wallet/messaging-mainnet-worker` from `main`). The code is `extension/src/background/messaging.ts` (about 9,200 lines) and `extension/tests/messaging-*.test.ts`; architecture.md's *Seedelf Messaging* section describes the worker as built. What it takes, each fixed with a test that fails without it, shown moot, or made a backlog line where no mainnet user meets it:
+  - its own first item, a switch off with no kept view yet (the 55h live run);
+  - chunk 54's worker items: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md), *Before Messages opens on mainnet*, from *A slow lane can't shut the gate* to *Marks kept in memory alone*. The vectors, the model, derive-don't-draw, the written arguments, the A/B, the timing check and the freeze in that list are 56d's, 56h's and 56i's;
+  - chunk 55's worker leftovers: [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md), *Left for 1.10.x* in 55b's section: the lock between a turn-on's two writes, the retired M_S for 48 hours, a binding to check a withdrawal, a withdrawal without the certificate's bytes, a Remove's mark lost to a lock, a Remove on a partial copy. Its relay items are 56f's and done, but for *two unclean restores from one snapshot give out the same numbers*: a backlog line, or a small seedelf-data fix of its own;
+  - the two 56c left: a payment to a register of x_m that the funds scan doesn't find (joint-security.md §10, *missing*), and Messages' decrypted lists cleared at a lock;
+  - not the list's bigger copy, which waits (its section says why).
+- **How:** chunk 54's rules hold: every state change through Messages' one queue; nothing new reaches a server before the user turns Messages on; en, es and ja; every privacy note stays; no keep-alive. Done means the whole suite (`npm run typecheck`, `npm test`), the e2e tests repeated under a 2-CPU taskset on dev and store builds, and one fresh-context review of the step's diff (Opus, `model` passed, never Fable), its findings reproduced before they're fixed.
+- **Gotchas:**
+  - In `seedelf-data`, never `cargo run`, never a binary from `target/`, never a bare `cargo test -- --ignored`: the API finds `seedelf-data/.env` and reaches home's mainnet services. Offline `cargo test` alone; the live tests are the owner's. A lib measure run with `--lib` and its own filter reaches nothing.
+  - Playwright's debugger keeps the service worker running: a test of its lifetime needs Chromium with no debugger.
+  - A development build with a network added to `MESSAGING_NETWORKS` is a local change in a scratch worktree, never committed; the manifest's dev key is the ID the data layer's CORS takes (56f's drill, below).
+  - A paused network asks the relay again an hour after its 410, or at the next unlock.
+- **The owner's calls still open:** 56d (the derived draws, recommended for the backlog), call 3 (certificates that expire and renew: decided before 56i, since it changes a format), and the optional fuzzing under a memory checker in 56h.
+- **After 56e:** the light 56h (the review of what changed, `cargo-deny`'s advisories in CI, the live runs), then 56i, the opening.
+
+**The isolation is stopped (2026-11-29).** A side session of the owner's (Fable 5.2) checked whether chunk 56 solves anything, with no code written and no audit, and found the split guards almost nothing. The lead checked its key claim against the code and agrees. The owner: "only real risk counts", and the owner asked for the plans to follow it.
 - **Why:**
   - **The funds key already meets strangers' bytes in blst, and would after the split.** Every register at the wallet contract is 96 bytes a stranger chose. The funds scan decodes each with blst and multiplies it by x itself (`Register::is_owned`, seedelf-crypto/src/register.rs:185, through `G1Affine::from_compressed`, called for every contract UTxO from balances.ts:552 and contract-scan.ts). Anyone can post one for a minimum-ADA output, and it reaches every wallet, Messages on or off. So a blst bug of the kind the split feared reaches x through the chain, split or no split. 56b and 56c's reasoning missed it: the chain scan does the same decode and multiply, with the funds key.
   - **Little else is left to guard.** seedelf-messaging forbids `unsafe` (`#![forbid(unsafe_code)]`, src/lib.rs:33), and blst is the only C in the module. What Messages alone feeds to unsafe code is blst's hash-to-curve over one short, bounded message (`Seedelf::base`), scalar parsing, and a few `unsafe` lines in the AES crates. Messages has no complex decoder like those the iMessage attacks hit: its layout is parsed in safe Rust, and the C gets fixed-size numbers.
@@ -18,7 +38,7 @@
      - **This plan:** the steps below no longer route work through 56c, and 56c's record is cut to what it left (the full record is on the parked branch).
      - **The review kit** (beside the repository, not in git): `kit/isolation.md` and its README row marked retired.
 - **Then the rest of the chunk, without the isolation,** in this order:
-  - **56f,** the relay on mainnet: do. These are what real users would meet: a certificate dropped on one absent view, memory at the caps, the traffic ceiling, the off switch.
+  - **✅ 56f,** the relay on mainnet (#429): a certificate dropped on one absent view, memory at the caps, the traffic ceiling, the off switch.
   - **56e,** the worker's leftover bugs: do, as scoped. The bigger list copy waits: the 256 KiB copy holds about 600 certificates, so it matters only near that many listed Seedelfs.
   - **56h, the light part:** do. That's the review of what changed, `cargo-deny`'s advisories in CI, and the live runs. The heavy model runs and the written arguments don't hold the opening.
   - **56i,** the opening: do.
@@ -333,7 +353,7 @@ Branch `web-wallet/messaging-mainnet-worker`.
 - **Chunk 55's leftovers:** each checked again after 55h's W8. Fixed where a mainnet user would meet it, else a backlog line.
 - **Done means:** the whole suite, the e2e tests under a 2-CPU taskset, and a review of the step's diff.
 
-### 56f 🚧 The relay and the data layer on mainnet
+### 56f ✅ The relay and the data layer on mainnet
 
 Branch `web-wallet/messaging-mainnet-relay`, seedelf-data's own PR, deployed through the workflow before the wallet's upload.
 
@@ -355,10 +375,13 @@ Branch `web-wallet/messaging-mainnet-relay`, seedelf-data's own PR, deployed thr
   - **medium:** the newest tip was only the sweep's own, so a post checked on Kupo's tip and two sweeps on a db-sync behind it dropped a good certificate; and a doubt ended in a drop on the same tip read again. Now any read of the index raises the newest tip (view.rs `newest`, list.rs `saw`), and a drop needs a newer slot than the doubt's;
   - **low:** a withdrawn file whose write failed at a save wasn't written again until the list changed (now `withdrawn_owed`); one test passed for another reason (now it asserts the doubt's map itself); the README said a broken withdrawn file alone forgets nothing, which a crash before the list's save contradicts.
   - Not taken: a list save as the fallback when the withdrawn file alone can't be written, since a disk that refuses the small file refuses the 66 MiB one too.
-- **Left, the owner's:**
-  - the PR's merge, then a `deploy` and a `status` run;
-  - the live test, from `seedelf-data/` on the dev box: `cargo test --test live_messaging -- --ignored --test-threads=1`;
-  - the off switch drilled on mainnet's pool (`messaging-off-mainnet`, then `messaging-on-mainnet`), with a development build with mainnet open watching it pause and go again.
+- **Done by the owner (2026-11-30):**
+  - #429 merged (a7e32f89), then a `deploy` and a `status` run, both successful;
+  - the live test, from `seedelf-data/` on the dev box: `cargo test --test live_messaging -- --ignored --test-threads=1`, 2 of 2 passed;
+  - the off switch drilled on mainnet's pool, watched from a development build of `main` with mainnet in `MESSAGING_NETWORKS` (a scratch worktree, never committed): a fresh wallet, no Seedelf and no ADA, with Messages on, reading mainnet's pool and list with 200s.
+    - Within 10 s of `messaging-off-mainnet`, its next page got a 410. It stopped asking, and its page said "Messages are paused. An update of Seedelf Wallet is on its way. The server is asked again at" an hour on. `/health` said `partly`, mainnet stopped, and preprod's routes went on answering 200.
+    - After `messaging-on-mainnet`, a lock and unlock had it ask at once: a 200, the line gone, and reads every 10 s again. Without one, it asks at its hour.
+    - The drill's wallet, build and worktree were deleted after.
 
 - **The sweep drops on two absent views,** each on a tip that changed, as preprod's re-check asks twice [choice]. So db-sync and Kupo trading places, or a source behind, never drops a good certificate or spends a name's 16.
 - **Withdrawn digests in a file of their own,** written and synced with each withdrawal [choice], so one list file that won't read doesn't forget them. A minute's listing lost to a crash stays a stated limit.
