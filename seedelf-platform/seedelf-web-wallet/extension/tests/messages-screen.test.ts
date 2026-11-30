@@ -1359,6 +1359,23 @@ describe("round 5: the list's lines and their presses (fix A, fix B, round 4's #
     act(() => root.unmount());
   });
 
+  it("dismisses what couldn't be kept, and the clock's warning, at the press alone, each telling the worker what it shows (56e)", async () => {
+    const { container, root, setOverview } = await mount(overviewOf([], { dropped: 3, clockOff: 2 }));
+    expect(one(container, "messages-dropped").textContent).toContain("3 messages couldn't be kept.");
+    expect(one(container, "messages-dropped-dismiss").textContent).toBe("Dismiss");
+    expect(one(container, "messages-clock-dismiss").textContent).toBe("Dismiss");
+    expect(pending()).toEqual([]);
+    twice(one(container, "messages-dropped-dismiss"));
+    expect(asked("messaging-seen").map((w) => w.payload)).toEqual([{ dropped: 3 }]);
+    const next = overviewOf([], { clockOff: 2 });
+    await answer("messaging-seen", next);
+    expect(setOverview).toHaveBeenCalledWith(next);
+    click(one(container, "messages-clock-dismiss"));
+    expect(asked("messaging-seen").map((w) => w.payload).at(-1)).toEqual({ clock: true });
+    await answer("messaging-seen", overviewOf([]));
+    act(() => root.unmount());
+  });
+
   it("says Try again for an overview that couldn't be read waits, and reads once", async () => {
     const { container, root, reload } = await mount(undefined, { error: "Seedelf Wallet couldn't open its record of your messages on this device, so it won't write over it." });
     reload.mockClear();

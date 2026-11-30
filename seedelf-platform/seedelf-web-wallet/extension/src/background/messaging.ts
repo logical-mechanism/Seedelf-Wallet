@@ -897,6 +897,12 @@ interface Takes {
    * rest, so "N messages were dropped before they could be read" goes once it's been seen, until more are dropped.
    */
   seen: number;
+  /**
+   * How many of what wasn't kept for want of room (`noRoom`, and the inbox's `dropped`) the user has dismissed (chunk
+   * 56's 56e; `seenDropped`): the overview says only the rest, so "N messages couldn't be kept" goes at Dismiss, until
+   * more aren't kept.
+   */
+  keptSeen: number;
 }
 
 /** The take record as this service last read or wrote it. */
@@ -916,6 +922,7 @@ interface StoredTakes {
   unopened?: number;
   noRoom?: number;
   seen?: number;
+  keptSeen?: number;
 }
 
 const takeRecord = (network: NetworkName): RecordName => `messagingTake.${network}`;
@@ -935,9 +942,10 @@ interface ReadState {
   skip: Array<{ envelope: string; until: number }>;
   /**
    * The device's clock against the relay's, as the last fresh post's answer gave it (W14): `off` (ms) is how far this
-   * device's clock is ahead (negative: behind), measured `at` (the device's ms). Said, never used as the time.
+   * device's clock is ahead (negative: behind), measured `at` (the device's ms). Said, never used as the time. `seen`:
+   * the user dismissed what it says (56e), until a later fresh post measures it again.
    */
-  clock?: { at: number; off: number };
+  clock?: { at: number; off: number; seen?: true };
   /**
    * How many of the key's envelopes the reads found that are neither saved in the take record nor taken (O5): what a
    * stop would lose. Moved into the take record's `unopened` at a worker's or an unlock's first window.
@@ -960,7 +968,7 @@ interface StoredRead {
   cursor?: string;
   gapAt?: number;
   skip?: Array<{ envelope: string; until: number }>;
-  clock?: { at: number; off: number };
+  clock?: { at: number; off: number; seen?: boolean };
   owed?: number;
 }
 
@@ -1603,6 +1611,7 @@ function takesToStored(t: Takes): StoredTakes {
     ...(t.unopened ? { unopened: t.unopened } : {}),
     ...(t.noRoom ? { noRoom: t.noRoom } : {}),
     ...(t.seen ? { seen: t.seen } : {}),
+    ...(t.keptSeen ? { keptSeen: t.keptSeen } : {}),
   };
 }
 
@@ -1621,6 +1630,7 @@ function takesFromStored(stored: StoredTakes | undefined): Takes {
     unopened: countOf(stored?.unopened),
     noRoom: countOf(stored?.noRoom),
     seen: countOf(stored?.seen),
+    keptSeen: countOf(stored?.keptSeen),
   };
 }
 
@@ -1646,7 +1656,9 @@ function readFromStored(stored: StoredRead | undefined): ReadState {
     ...(typeof stored?.cursor === "string" && /^\d{1,20}$/.test(stored.cursor) ? { cursor: stored.cursor } : {}),
     ...(typeof stored?.gapAt === "number" ? { gapAt: stored.gapAt } : {}),
     skip,
-    ...(clock && typeof clock.at === "number" && typeof clock.off === "number" ? { clock: { at: clock.at, off: clock.off } } : {}),
+    ...(clock && typeof clock.at === "number" && typeof clock.off === "number"
+      ? { clock: { at: clock.at, off: clock.off, ...(clock.seen === true ? { seen: true as const } : {}) } }
+      : {}),
     owed: countOf(stored?.owed),
   };
 }
@@ -2203,13 +2215,15 @@ export class MessagingService {
     const withdrawing = await this.withdrawalsAtStake(network);
     // What wasn't kept, apart (the 1.10.0 gate's f5): messages there was no room for, which deleting a conversation
     // makes room for; and the key's envelopes dropped unopened, which may be anyone's, and which nothing brings back.
-    const dropped = (inbox.dropped ?? 0) + takes.noRoom;
+    // Less what the user has dismissed (56e).
+    const dropped = Math.max(0, (inbox.dropped ?? 0) + takes.noRoom - takes.keptSeen);
     // The key's envelopes dropped unopened, less what the user has seen counted (round 4's review, #6).
     const droppedUnread = Math.max(0, takes.unopened + this.pendingUnopened(network) - takes.seen);
     const gapAt = read.gapAt;
     // How far this device's clock is off the relay's, in hours, as the last fresh post measured it (W14): said only past
     // half an hour, where first messages start to go unread.
-    const off = read.clock?.off;
+    // Not once the user has dismissed this measure (56e).
+    const off = read.clock?.seen ? undefined : read.clock?.off;
     return {
       on,
       conversations,
@@ -2277,18 +2291,38 @@ export class MessagingService {
    * `droppedUnread`; round 4's review, #6): the overview says no more of them, only those dropped since. No request; a
    * write of the take record's counts alone, in its chain. Returns the overview. Throws if locked.
    */
-  async seenDropped(network: NetworkName, count: number): Promise<MessagingOverview> {
-    if (Number.isSafeInteger(count) && count > 0) {
+  async seenDropped(network: NetworkName, seen: { droppedUnread?: unknown; dropped?: unknown; clock?: boolean }): Promise<MessagingOverview> {
+    const count = (n: unknown) => (typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0);
+    const unread = count(seen.droppedUnread);
+    const kept = count(seen.dropped);
+    if (unread || kept || seen.clock) {
       await this.serial(async () => {
         const pin = phrasePin();
         await this.withKeys((keys) => pin(keys));
         await this.gate();
-        await this.onChain(this.takeWrites, network, async () => {
-          const held = await this.takesOf(network, pin);
-          // Only what the record has counted: reads dropped in memory and not counted yet are said again once they are.
-          const seen = Math.min(held.unopened, held.seen + count);
-          if (seen > held.seen) await this.writeTakes(network, held, { ...held, seen });
-        });
+        // What wasn't kept counts the inbox's too: read before the take record's chain, which never waits on it.
+        const inbox = kept ? await this.inbox(network) : undefined;
+        if (unread || kept) {
+          await this.onChain(this.takeWrites, network, async () => {
+            const held = await this.takesOf(network, pin);
+            // Only what the record has counted: reads dropped in memory and not counted yet are said again once they are.
+            const next = {
+              ...held,
+              seen: Math.min(held.unopened, held.seen + unread),
+              keptSeen: Math.min((inbox?.dropped ?? 0) + held.noRoom, held.keptSeen + kept),
+            };
+            if (next.seen > held.seen || next.keptSeen > held.keptSeen) await this.writeTakes(network, held, next);
+          });
+        }
+        // The clock's notice dismissed (56e): its measure kept, marked seen, until a fresh post measures it again.
+        if (seen.clock) {
+          const read = await this.readHeld(network, pin);
+          if (read.clock && !read.clock.seen) {
+            read.clock = { ...read.clock, seen: true };
+            read.dirty = true;
+            await this.writeRead(network, read, true);
+          }
+        }
       });
       this.notify(network);
     }
@@ -6370,7 +6404,9 @@ export class MessagingService {
       return clock;
     });
     if (clock) {
-      const held = this.readRecords.get(network);
+      // Read first in a worker that hasn't yet (a post before any sync since it started, 56e): the measure is kept, so
+      // the clock's notice, dismissed or never said, says again what a later fresh post finds.
+      const held = this.readRecords.get(network) ?? (await this.readFor(network, done.pin, true));
       if (held) {
         held.clock = clock;
         held.dirty = true;
@@ -8295,7 +8331,16 @@ export class MessagingService {
     const stored = takesToStored(next);
     const bytes = sizeOf(stored);
     await this.put(network, takeRecord(network), stored, "take", held.stored ? bytes - held.bytes : bytes, { network, takes: bytes });
-    this.takes.set(network, { batches: next.batches, unopened: next.unopened, noRoom: next.noRoom, seen: next.seen, at: held.at, stored: true, bytes });
+    this.takes.set(network, {
+      batches: next.batches,
+      unopened: next.unopened,
+      noRoom: next.noRoom,
+      seen: next.seen,
+      keptSeen: next.keptSeen,
+      at: held.at,
+      stored: true,
+      bytes,
+    });
   }
 
   /** A conversation's record, or undefined when there's none or it won't open: for what runs by itself. */

@@ -309,6 +309,17 @@ describe("the runner keeps off the lanes and the ticks (round 5, fix item 5)", {
     await x.a.messaging.send("preprod", cid, "the user's own");
     await x.a.messaging.whenIdle();
     expect((await fileOf(x.a, cid))!.history.at(-1)!.text).toBe("the user's own");
+    // Dismissed, the count goes, a worker started again too (56e); more not kept says the new ones alone.
+    expect((await x.a.messaging.seenDropped("preprod", { dropped: 1 })).dropped).toBeUndefined();
+    expect((await x.a.restart().overview("preprod")).dropped).toBeUndefined();
+    await writing(x, () => x.w.messaging.send("preprod", cid, "no room again"));
+    await synced(x.a);
+    expect((await x.a.messaging.overview("preprod")).dropped).toBe(1);
+    // A count past what there is dismisses no more than there is.
+    expect((await x.a.messaging.seenDropped("preprod", { dropped: 99 })).dropped).toBeUndefined();
+    await writing(x, () => x.w.messaging.send("preprod", cid, "and again"));
+    await synced(x.a);
+    expect((await x.a.messaging.overview("preprod")).dropped).toBe(1);
   });
 });
 
