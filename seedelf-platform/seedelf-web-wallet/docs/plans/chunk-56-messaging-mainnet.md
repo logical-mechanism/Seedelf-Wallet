@@ -1,8 +1,40 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **🚧 56b, the isolation argued** (`web-wallet/messaging-mainnet-isolation-argument`, from `main` at 3638de9f, 2026-11-29). Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. It started once 1.10.0 was out with Messages on preprod. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below). **Next: one docs PR that says so, then 56f, 56e, the light 56h and 56i.** Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
+
+**The isolation is stopped (2026-11-29): START HERE.** A side session of the owner's (Fable 5.2) checked whether chunk 56 solves anything, with no code written and no audit, and found the split guards almost nothing. The lead checked its key claim against the code and agrees. The owner: "only real risk counts", and the owner asked for the plans to follow it.
+- **Why:**
+  - **The funds key already meets strangers' bytes in blst, and would after the split.** Every register at the wallet contract is 96 bytes a stranger chose. The funds scan decodes each with blst and multiplies it by x itself (`Register::is_owned`, seedelf-crypto/src/register.rs:185, through `G1Affine::from_compressed`, called for every contract UTxO from balances.ts:552 and contract-scan.ts). Anyone can post one for a minimum-ADA output, and it reaches every wallet, Messages on or off. So a blst bug of the kind the split feared reaches x through the chain, split or no split. 56b and 56c's reasoning missed it: the chain scan does the same decode and multiply, with the funds key.
+  - **Little else is left to guard.** seedelf-messaging forbids `unsafe` (`#![forbid(unsafe_code)]`, src/lib.rs:33), and blst is the only C in the module. What Messages alone feeds to unsafe code is blst's hash-to-curve over one short, bounded message (`Seedelf::base`), scalar parsing, and a few `unsafe` lines in the AES crates. Messages has no complex decoder like those the iMessage attacks hit: its layout is parsed in safe Rust, and the C gets fixed-size numbers.
+  - **A trap is contained already:** a trapped envelope locks the wallet once, then the network stops until Try again steps over it (W9).
+  - **The split would add risk of its own:** x_m's bytes leaving WebAssembly at every unlock, a second wipe sequence, and changed trap handling. With no audit, those new parts around the keys are likelier to go wrong than the bug they guard against.
+- **The next session's steps, in order:**
+  1. **Park all of 56c's work, and land none of it.** That's step 1's commit `7a4a8a95` (local, unpushed: with no split, `messagingKeyBytes` exports x_m's bytes with no user), and everything uncommitted on `web-wallet/messaging-mainnet-isolation`:
+     - the messaging.ts seams;
+     - the contract, adapters, worker, document, proxy and tests;
+     - the manifest's `offscreen`, Vite's changes, the store row and the two strings;
+     - the stopped agent's `messaging-gates.ts`, `messaging-server.ts`, their tests and its `private-store.ts` changes, which are unreviewed.
+
+     Commit them there as one record, with the owner's OK. Nothing is deleted.
+  2. **One docs PR from `main`** (branch `web-wallet/messaging-mainnet-no-isolation`): take this plan's text from the parked branch, then correct what #427 put on main as coming:
+     - joint-security.md §4.4 (where the keys live: one instance holds both), §5.4's "by instance" line, §8's memory bullet, §2's preprod line and §10's §4.4 tests;
+     - architecture.md's *Messages' own context*.
+
+     They say one instance holds both keys, why the split was dropped (the chain scan above), and the limit: a blst bug reaches x through the funds scan, with or without Messages. The kit's `isolation.md` lens and its README row are marked retired. The goal line and the gate list (below) are already changed here.
+  3. **Then the rest of the chunk, without the isolation,** in this order:
+     - **56f,** the relay on mainnet: do. These are what real users would meet: a certificate dropped on one absent view, memory at the caps, the traffic ceiling, the off switch.
+     - **56e,** the worker's leftover bugs: do, as scoped. The bigger list copy waits: the 256 KiB copy holds about 600 certificates, so it matters only near that many listed Seedelfs.
+     - **56h, the light part:** do. That's the review of what changed, `cargo-deny`'s advisories in CI, and the live runs. The heavy model runs and the written arguments don't hold the opening.
+     - **56i,** the opening: do.
+     - **56a and 56g:** only if feedback exists.
+- **The owner's calls this leaves open:**
+  - **56d (derive c₂, z₂ and the salt):** the side session recommends the backlog. It's insurance against the browser's random source failing, costs deniability or one message and never a key (joint-security.md §9), and changes no reader, so it can land after the freeze.
+  - **Call 3, certificates that expire and renew:** still to decide **before 56i**. Unlike 56d it changes a format, so it lands before the freeze or becomes a later version.
+  - **Optional, in 56h: fuzz the byte readers once under a memory checker.** That's Messages' readers and the chain scan's, blst included. It's the one step that hunts the feared bug directly, and it covers the chain scan, which guards funds today. State its GB, cores and hours before it starts.
+- **Still true:** the main tree's `dist/` holds the half-built dev build from 56c. Rebuild from `main` before reloading.
+
 
 **What the owner asked (2026-11-29):** "Get an agent to write a chunk 56 that focuses on the mainnet release of the messaging feature. Because closing 55 should close 54 for the preprod only testing. Then 1.10.0 will be released when we are done with 55. Then 56 can be the ok fix the things related to user feedback if it exists and do any remaining parts to get this mainnet ready. We can include that chunk on this branch."
 
@@ -24,7 +56,7 @@
 ## The goal
 
 - **Messages opens on mainnet,** as on preprod: a switch for each network, off by default, and a Seedelf listed only when its user turns it on (55h, the owner 2026-11-29).
-- **A flaw in Messages can't reach funds, memory included.** x and x_m live in separate WebAssembly instances, and Messages' JavaScript runs in a context of its own. x never leaves the spending side. What's left:
+- **A flaw in Messages' cryptography can't spend funds** (chunk 55's two keys). The memory-level isolation planned here was dropped (2026-11-29, above): x meets strangers' bytes in blst through the funds scan anyway, so a wall around Messages wouldn't remove that risk. It's stated as a limit in the docs, and fuzzing the byte readers under a memory checker is offered in 56h.
   - the certificate, which the spending side makes for a Seedelf the request names, and nothing more;
   - the browser's own process: malware, a compromised browser, and Spectre-style reads inside the extension's process, which the split doesn't reach (said when the owner took it, 2026-11-28).
 - **Every item chunks 54 and 55 left for mainnet** is done, or stated as a limit in the docs.
@@ -90,7 +122,7 @@
 Every item chunks 54 and 55 and 55h's review left for mainnet, by area, with the step that takes it. Later sections say how.
 
 ### Keys and memory
-- **Two instances, and Messages' own context** (the owner, 2026-11-28; *Steps*): **56b, 56c**.
+- ~~**Two instances, and Messages' own context**~~: dropped (2026-11-29, *The isolation is stopped*). The docs say why, in the docs PR.
 - **joint-security.md §10's missing test:** a payment to a register of x_m that the funds scan doesn't find: **56c**.
 - **x_m's timing,** which joint-security.md §8 says is "to be measured again with x_m", and chunk 54's fuller check (Chrome's worker, the engine's compiled code, the Rust side's SHA-2, HMAC, HKDF and AES-GCM): **56h**.
 - **Messages' decrypted lists cleared at a lock** (chunk 54): this goes by construction once Messages' context closes at a lock, with a test: **56c**.
@@ -170,7 +202,7 @@ From 1.10.0's release to the opening, beside the other steps.
 - **Branches:** one for each fix, `web-wallet/messaging-mainnet-fix-<topic>`.
 - **Measured from real use** [measure], for 56e and 56f: the list's size, the relay's traffic (`/health`'s messaging egress), how often a press reads the list past its copy, and what the scan costs on real devices.
 
-### 56b ⬜ The isolation, argued
+### 56b ✅ The isolation, argued (#427), then dropped
 
 The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainnet-isolation-argument`.
 
@@ -255,7 +287,9 @@ The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainn
 
   Its report is in the session's scratchpad, not in the repository.
 
-### 56c ⬜ The isolation, built
+### 56c ⛔ The isolation, built: stopped (2026-11-29)
+
+**Stopped:** see *The isolation is stopped* at this plan's head. What follows is the record of what was built before the stop, all of it to be parked.
 
 Branch `web-wallet/messaging-mainnet-isolation`.
 
@@ -337,6 +371,96 @@ Branch `web-wallet/messaging-mainnet-isolation`.
   - the chain reads, the alarm, the ticks, `changed`, `bytesInUse`, and `bytesOf` for Messages' keys alone;
   - `owedDone`, and `trapped`.
 - **In the worker:** its `admit` checks run locally before each request is sent. The round-5 gate kept Messages' calls off the spending side's ticks inside one thread, and that thread is no longer Messages'. The token, checked in the queue turn, covers locks.
+
+**SUPERSEDED the same day by *The isolation is stopped* (this plan's head):** **DECISION (2026-11-29, later the same session): the smaller design, and the offscreen document parked.** The owner, asked whether the full split is worth it: "My goal here is mainnet safety and I was trusting your choices since I never have done this specific thing before." The lead's call, on mainnet safety:
+- **What it builds:** Messages' cryptography in WebAssembly instances of its own, inside the service worker. There's no offscreen document, channel, proxy or per-network worker.
+- **Why it's the safer one:**
+  - **The memory-unsafe code is all in the WebAssembly** (blst's C, reading strangers' envelopes). JavaScript is memory-safe, so a memory bug in Messages' JavaScript would be a bug in Chrome itself.
+  - **Moving the JavaScript gains little:** the service worker, the document and its workers share the extension's one process, so a Chrome-level bug reaches all of them alike.
+  - **The full split costs more risk than it removes:** a large new cross-context system (channel, proxy, server, gates, migration, lives), whose own bugs would be the likeliest new risk, with no audit.
+  - **The seams already built keep Messages' code from being handed x's object,** which covers most of the "can't touch x by mistake" guarantee.
+  - **It's the owner's own call of 2026-11-28:** "Separate them, spending wasm and the messaging wasm."
+- **The new route for 56c:**
+  1. **Park the full split's work** on a branch of its own, `web-wallet/messaging-mainnet-isolation-full` (asked of the owner; nothing is deleted). That's everything uncommitted but the plan and messaging.ts's seams:
+     - the lead's contract, adapters, worker, document, proxy and tests;
+     - the manifest's `offscreen`, Vite's changes, the store row and the two strings;
+     - the agent's `messaging-gates.ts`, `messaging-server.ts`, their tests and its `private-store.ts` changes. **The agent was stopped mid-run, so these are unreviewed:** check them for leftover mutations before any reuse.
+  2. **Keep on 56c's branch:** step 1's bindings (committed), and messaging.ts's seams (`certify`, `minted`, `certificates()` and the four minted-by helpers).
+  3. **joint-security.md §4.4 and architecture.md's *Messages' own context*, rewritten for the smaller design first,** then one fresh-context review (Opus) before code. 56b's findings that still apply: the export as a function (done); a certificate by name from the kept view; the mint's records by narrow request, names never who paid; no pin of the wallet's keys handed to Messages. The rest concerned the document, the channel and the per-network gates, and lapse with them, said so in the review record.
+  4. **The design to write and build:**
+     - **The spending instance** keeps x, the Cardano and one-time keys, and each network's x_m for certificates and to hand over.
+     - **A messaging instance** comes from a second copy of the wasm-bindgen glue (build.sh copies `seedelf_wasm.js`, and an alias imports it statically: a service worker can't `import()`), instantiating the same compiled module, so it compiles once and has two memories. It holds x_m alone, from `fromBytes`.
+     - **One instance for both networks,** or one per network if the key-to-instance routing in messaging.ts is cheap (a key object belongs to its instance: the glue refuses another's). The lead leans to one for a start: a preprod flaw then costs mainnet messages, never funds.
+     - **Messages' dependencies:** `wasm` is the messaging instance's glue. `wallet` is an adapter giving the messaging instance's keys and a pin that isn't a one-time key hash. `certify` runs on the spending side, with `keys.seedelf` and the spending instance's x_m. `minted` is narrow.
+     - **A lock** frees and renews both instances. A trap in the messaging instance renews it alone, and the wallet stays unlocked.
+  5. **Tests:**
+     - free_wipes_key and rule 8 by instance: no run of x in the messaging instance's memory;
+     - the spending instance calls no `messaging*` export but `messagingCertificate`;
+     - the receiver check;
+     - today's Messages tests, unchanged where they can be.
+
+  **Then** the docs moved here (keys-and-accounts.md, both CLAUDE.md lines), a review, and the PR. privacy.md's timing line stays as it is: the work stays on the worker's thread.
+- **What's set aside, with its reason:** Messages' JavaScript in a context of its own. Revisit it if Chrome ever runs an extension's contexts in separate processes, or if a JavaScript-level path to x is found.
+
+**HANDOFF (2026-11-29, mid-56c; the session's context ran low).** Read the DECISION above first: what follows describes the full split's work, now to be parked. Then the files it names.
+- **Where it is:**
+  - branch `web-wallet/messaging-mainnet-isolation`, in the main folder;
+  - step 1 committed as `7a4a8a95`, local, not pushed;
+  - everything below is uncommitted in the working tree (`git status`).
+- **Built and tested by the lead (uncommitted):**
+  - `src/background/messaging-channel.ts`, the contract: `ToDocument`, `ToWorker`, `FromWorker`, `SERVICE_METHODS`, `ChannelOps` with every request and answer, the storage families, the session rules, `CrossedError` and `checkRequest`.
+  - messaging.ts's seams:
+    - the optional deps `certify(network, pair)` and `minted { at, names, remember, clearRemoved }`;
+    - one helper, `certificates(network, pin, pairs, strict)`, for the three `made` sites;
+    - four minted-by helpers (`madeAt`, `mintedNames`, `rememberHere`, `clearRemovedHere`).
+
+    With both deps absent, it's 1.10.0's behaviour: 70 Messages test files, 609 tests, unchanged.
+  - `src/background/messaging-remote.ts`: the worker's adapters (`Channel`, `remoteDeps`, `fromCrossed`, `toCrossed`), each refusing the other network.
+  - `src/messaging/worker-host.ts` (`workerHost(post, { load, renew })`), with `worker.ts` as its shell. `src/messaging/document.ts` is the relay, built standalone by vite.config.ts's `standaloneScripts` (renamed from `contentScripts`, and now following `--outDir`), and loaded by `public/offscreen.html`.
+  - `src/background/messaging-proxy.ts` (`MessagingProxy`): the public methods, the life (`SESSION_LIFE` = `seedelf.gate.life`, its token, one worker per network, keys only where `gates.mayCross`), `received(data, sourceUrl)`, `locked()` bounded by `WIPE_WAIT_MS`, a trap's `end`, and `restore()`. Its interfaces `ProxyGates`, `ProxyServer` and `ProxyHost` are the lead's guesses at the agent's API, still to reconcile.
+  - The manifest's `offscreen` (manifest.test.ts follows), its row in store/README.md, and Vite's `messaging-worker` input with the fixed name `messaging-worker.js`.
+  - Two new strings, `worker.messaging.contextGone` and `workerStopped`, in en, es and ja, with "machine" provenance.
+  - Tests: messaging-document.test.ts (7), messaging-remote.test.ts (10), messaging-proxy.test.ts (10), all green; i18n and manifest green; tsc clean.
+  - Checked in Chromium on a scratch build: the built worker loads without `chrome`, makes its key from transferred bytes (the sender's buffer detached), and answers through a real `MessagingService`.
+- **Delegated to an Opus agent:** the spending side's gates and server.
+  - Files: `src/background/messaging-gates.ts`, `src/background/messaging-server.ts`, `PrivateStore.openText`/`setText`, and tests.
+  - Its brief, and the refinement sent after: `pressSwitch(network, on)` holds a pending press in memory; `switchEcho` writes the preference where it matches that press, or accepts the value already written, else refuses; `mayCross` counts a pending on-press.
+  - Its result is under *The agent's report* below.
+- **Next, in order:**
+  1. **Reconcile the proxy's interfaces with the server's real API:** `migrate`, `mayCross`, `pressSwitch`, `turnOn`, `removed`; `setToken`, `serve`, and the error helper.
+  2. **Wire sw.ts:**
+     - build the gates, the server and `MessagingProxy` in place of `MessagingService` (handlers.ts' `Context.messaging` type follows; withdraw.ts calls `seedelfRemoved` through it);
+     - the host:
+       - `create`: `chrome.offscreen.createDocument({ url, reasons: [WORKERS], justification })`;
+       - `close`: `closeDocument`;
+       - `documents`: `chrome.runtime.getContexts` for `OFFSCREEN_DOCUMENT` URLs;
+       - `post`: `self.clients.matchAll({ includeUncontrolled: true, type: "window" })`, then the Client at `url`;
+       - `urlOf`: `chrome.runtime.getURL("offscreen.html?life=" + token)`;
+     - a top-level `self.addEventListener("message", e => e.waitUntil(...proxy.received(e.data, e.source?.url)))`;
+     - in the wallet's `changed`, `proxy.locked()` once the state isn't unlocked;
+     - `proxy.restore()` at the worker's start;
+     - the server's deps take over `ticks`, `bytesInUse`, `bytesOf`, `alarm`, `ownSeedelfs`, `seedelfRegister`, and a `revealedRegisters` that answers the whole read as a name-to-register map. `keepAlive` goes.
+  3. **Rework tests/worker-messaging-wiring.test.ts.** It captures `MessagingService`'s deps in sw.ts. Give it an in-process document: the proxy's `host.post` calls a `workerHost` per network, with the test's module and `renew: () => {}`, and the worker's posts go to `proxy.received`.
+  4. **The whole suite,** then an in-process-document variant of the main Messages flows, so a conversation runs across the channel: two wallets, first contact, reply, reveal, switch off with withdrawals.
+  5. **e2e:**
+     - e2e/relay.ts' `routeRelay` counts every request whose `request.serviceWorker()` is null as a stray. It must accept Messages' worker's requests and nothing else's: find how Playwright attributes a dedicated worker's requests in an offscreen document, and whether `context.route` intercepts them at all.
+     - Lifetime checks need Chromium with no debugger attached.
+  6. **joint-security.md §10's §4.4 tests and a mutation pass.** Then the docs moved here (keys-and-accounts.md, both CLAUDE.md lines, privacy.md's timing line after a measurement), a review, and the commit and PR when the owner asks.
+- **Gotchas:**
+  - **The main tree's `dist/` holds a half-built dev build** from 18:47 on 2026-11-29. Tell the owner to rebuild from `main` before reloading. Build only with `npx vite build --mode development --outDir <scratch> --emptyOutDir`.
+  - Playwright's debugger keeps the service worker running.
+  - A dedicated worker has no `navigator.serviceWorker`, so the document relays.
+  - A `MessagePort` dies with the service worker; a web post to `registration.active` wakes a stopped one.
+  - The i18n assembly test reads a template ending in "." before its backtick as a full stop, so use private-store's `conversationRecord(network, "")` for the prefix.
+  - New strings need "machine" provenance in docs/i18n/{es,ja}-provenance.json.
+  - Never let a test's `workerHost` renew the shared test module.
+  - The scratchpad probes (probe56b, probe56c/worker-load.mjs) go at a reboot. The method is: Playwright `launchPersistentContext` with `--load-extension`, a page at `chrome-extension://<id>/offscreen.html` starting `new Worker("messaging-worker.js", {type: "module"})`, and posted `start` and `call` messages.
+- **Risks the lead sees, to watch:**
+  - **Two `MessagingService` instances where there was one.** Its cross-network logic now spans two workers: `alarmAsNeeded` counts every network's withdrawals, the overview's line on the other network, and one 5 MB budget for both networks.
+  - **Its timing machinery** (`admitted`, lanes, ticks, margins) was built for one thread, and now spans two.
+  - **Two workers' storage writes,** serialized only by the server's queue.
+
+**The agent's report:** pending at the handoff; added when it lands.
 
 ### 56d ⬜ The protocol's last changes before the freeze
 

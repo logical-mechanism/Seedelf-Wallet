@@ -3216,6 +3216,8 @@
   "worker.messaging.waitForReply": "返信を待ってください。返信が来るまで、相手のウォレットはこの会話であなたのメッセージをこれ以上受け取りません。",
   "worker.messaging.full": "メッセージに保存する空きがありません。会話を削除してから、もう一度送信してください。",
   "worker.messaging.notOpenHere": "{{network}} ではまだメッセージをオンにできません。",
+  "worker.messaging.contextGone": "メッセージを開始できませんでした。少ししてからもう一度お試しください。",
+  "worker.messaging.workerStopped": "メッセージが停止しました。まもなく再開します。",
   "worker.messaging.noCertificate": "その Seedelf はメッセージを受け取りません。",
   "worker.messaging.warn.otherKey": "このウォレットにない鍵がこの Seedelf のメッセージを受け取るため、この Seedelf を表示できません。他の誰かがこの Seedelf の鍵を持っているおそれがあります。",
   "messages.warn.otherKey": "このウォレットにない鍵がこの Seedelf のメッセージを受け取ります。他の誰かがこの Seedelf の鍵を持っているおそれがあります。",

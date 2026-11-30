@@ -3594,6 +3594,8 @@
   "worker.messaging.waitForReply": "Espera una respuesta: hasta que llegue, su billetera no acepta más mensajes tuyos aquí.",
   "worker.messaging.full": "No hay espacio para él en Mensajes: elimina una conversación y vuelve a enviarlo.",
   "worker.messaging.notOpenHere": "Los Mensajes todavía no se pueden activar en {{network}}.",
+  "worker.messaging.contextGone": "Los Mensajes no pudieron iniciarse. Vuelve a intentarlo en un momento.",
+  "worker.messaging.workerStopped": "Los Mensajes se detuvieron y volverán a iniciarse en breve.",
   "worker.messaging.noCertificate": "Ese Seedelf no recibe mensajes.",
   "worker.messaging.warn.otherKey": "Una clave que no está en esta billetera recibe los mensajes de este Seedelf, así que no se puede mostrar este Seedelf: puede que otra persona tenga la clave de este Seedelf.",
   "messages.warn.otherKey": "Una clave que no está en esta billetera recibe los mensajes de este Seedelf: puede que otra persona tenga la clave de este Seedelf.",

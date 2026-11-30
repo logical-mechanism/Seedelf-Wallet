@@ -3589,6 +3589,8 @@
   "messages.warn.openOn": "machine",
   "messages.warn.testWallet": "machine",
   "worker.messaging.notOpenHere": "machine",
+  "worker.messaging.contextGone": "machine",
+  "worker.messaging.workerStopped": "machine",
   "worker.messaging.noCertificate": "machine",
   "worker.messaging.warn.otherKey": "machine",
   "messages.warn.otherKey": "machine",

@@ -80,8 +80,10 @@ export function buildManifest({ version, mainnetEnabled, storeBuild, dataOrigin 
     // storage: the vault and the unlocked session; alarms: auto-lock;
     // sidePanel: the wallet in Chrome's side panel, when the user chooses it;
     // scripting: the dApp connector's content scripts, registered only while
-    // the user has it on (shared/dapp.ts).
-    permissions: ["storage", "alarms", "sidePanel", "scripting"],
+    // the user has it on (shared/dapp.ts); offscreen: Seedelf Messaging's own
+    // document, whose workers hold its key apart from the wallet's (chunk 56,
+    // background/messaging-proxy.ts). Chrome shows no warning for it.
+    permissions: ["storage", "alarms", "sidePanel", "scripting", "offscreen"],
     // runtime.getContexts, which finds the wallet's open tab.
     minimum_chrome_version: "116",
     host_permissions: serviceHosts(networks),

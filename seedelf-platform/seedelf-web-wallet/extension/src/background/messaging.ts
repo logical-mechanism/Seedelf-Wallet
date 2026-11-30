@@ -204,7 +204,7 @@ import {
 } from "../shared/rpc";
 import { registerOf, type RegisterHex } from "./chain";
 import type { ContractView } from "./contract-scan";
-import { clearRemoved, mintedAt, mintedBy, rememberRegister, removedHere } from "./minted-by";
+import { clearRemoved, mintedAt, mintedBy, type MintedAt, rememberRegister, removedHere } from "./minted-by";
 import type { PreferencesService } from "./preferences";
 import {
   conversationRecord,
@@ -729,6 +729,24 @@ export interface MessagingDeps {
   keepAlive?: () => Promise<void>;
   /** Tells open pages a network's messages changed. */
   changed?: (network: NetworkName) => void;
+  /**
+   * A certificate of the wallet's own Seedelf `pair` on `network`, made by the spending side (chunk 56's 56c;
+   * joint-security.md §4.4): asked by name, from the spending side's own view and turn-ons, and taken only where the
+   * register it certified is the pair's. Undefined where it refuses. Without it, the certificate is made here, with the
+   * Seedelf key in the wallet's queue (`made`), as before Messages had a worker of its own.
+   */
+  certify?: (network: NetworkName, pair: { name: string; register: RegisterHex }) => Promise<string | undefined>;
+  /**
+   * minted-by.ts's records as Messages reads and writes them, through the spending side's narrow requests (56c): which
+   * Seedelfs this browser minted and under which register, the names with a who-paid record (never who paid), and the
+   * two writes. Without it, minted-by.ts on the private store, as before.
+   */
+  minted?: {
+    at(network: NetworkName): Promise<MintedAt>;
+    names(network: NetworkName): Promise<string[]>;
+    remember(network: NetworkName, name: string, register: RegisterHex): Promise<void>;
+    clearRemoved(network: NetworkName, name: string): Promise<void>;
+  };
   /**
    * The first-contact stamp's work, solved and asked, for tests only: the worker never sets it, and the protocol's 24
    * bits (`messagingConstants`) hold. A reader asking less takes cheaper first messages from strangers.
@@ -2061,6 +2079,37 @@ export class MessagingService {
     } as unknown as PrivateStore;
   }
 
+  // minted-by.ts's records as Messages uses them: the spending side's, by its narrow requests, where Messages has a
+  // worker of its own (`deps.minted`, chunk 56's 56c); otherwise minted-by.ts on the private store, as before.
+
+  /** Which Seedelfs this browser minted on `network` and under which registers, with removals' marks. `gated`: through Messages' gate. */
+  private madeAt(network: NetworkName, gated = true): Promise<MintedAt> {
+    const minted = this.deps.minted;
+    if (minted) return gated ? this.admitted(() => minted.at(network)) : minted.at(network);
+    return mintedAt(gated ? this.gatedStore : this.deps.store, network);
+  }
+
+  /** The names of the Seedelfs on `network` whose mint kept who paid: never who paid. */
+  private async mintedNames(network: NetworkName): Promise<string[]> {
+    const minted = this.deps.minted;
+    if (minted) return this.admitted(() => minted.names(network));
+    return Object.keys(await mintedBy(this.gatedStore, network));
+  }
+
+  /** Keeps `register` as one the Seedelf `name` was minted under here (minted-by.ts `rememberRegister`). */
+  private rememberHere(network: NetworkName, name: string, register: RegisterHex): Promise<void> {
+    const minted = this.deps.minted;
+    if (minted) return this.admitted(() => minted.remember(network, name, register));
+    return rememberRegister(this.gatedStore, network, name, register);
+  }
+
+  /** Lifts a Remove's mark on the Seedelf `name` (minted-by.ts `clearRemoved`), as the user turns it on again. */
+  private clearRemovedHere(network: NetworkName, name: string): Promise<void> {
+    const minted = this.deps.minted;
+    if (minted) return this.admitted(() => minted.clearRemoved(network, name));
+    return clearRemoved(this.gatedStore, network, name);
+  }
+
   // -------------------------------------------------------------------------
   // What the screens ask
   // -------------------------------------------------------------------------
@@ -2880,7 +2929,7 @@ export class MessagingService {
         const view = await this.keptView(network);
         if (!view?.some((s) => s.name === name && sameRegister(s.register, pair))) throw new Error(t("worker.messaging.notYourSeedelf"));
         // The user's own press lifts a removal's mark (a Remove that never landed) and a pair a view dropped (f6).
-        await clearRemoved(this.gatedStore, network, name).catch((e: unknown) => {
+        await this.clearRemovedHere(network, name).catch((e: unknown) => {
           if (!(e instanceof UnreadableRecordError)) throw e;
         });
         if (inbox.gone) inbox.gone = inbox.gone.filter((k) => k !== pairKey(name, pair));
@@ -4833,12 +4882,7 @@ export class MessagingService {
         changed = true;
       }
       if (make.length) {
-        const made = await this.withKeys((keys) => {
-          pin(keys);
-          const key = keys.messaging[network];
-          if (!key) throw new Error(t("worker.messaging.notOpenHere", { network: NETWORKS[network].label }));
-          return make.map((pair) => this.made(keys.seedelf, key, network, pair));
-        });
+        const made = await this.certificates(network, pin, make, true);
         made.forEach((certificate, i) => {
           if (certificate === undefined) return;
           const pair = make[i]!;
@@ -4879,6 +4923,43 @@ export class MessagingService {
   /** `confirmed`'s key: a network, a pair and an m_S. */
   private confirmedKey(network: NetworkName, pair: { name: string; register: RegisterHex }, mine: string): string {
     return `${network}:${pairKey(pair.name, pair.register)}:${mine}`;
+  }
+
+  /**
+   * Certificates of the wallet's own Seedelfs `pairs` on `network`, one each, undefined where none is made: under the
+   * phrase `pin`, with the network's messaging key there (`strict`: its absence throws, as a closed network refuses;
+   * otherwise each is undefined). With Messages' own worker (chunk 56's 56c), the spending side makes each, asked by
+   * name (`deps.certify`), after the pin and the key are looked at in one short task, since a task never awaits;
+   * otherwise each is made here, in that task (`made`).
+   */
+  private async certificates(
+    network: NetworkName,
+    pin: PhrasePin,
+    pairs: Array<{ name: string; register: RegisterHex }>,
+    strict = false,
+  ): Promise<Array<string | undefined>> {
+    const certify = this.deps.certify;
+    if (certify) {
+      const keyed = await this.withKeys((keys) => {
+        pin(keys);
+        if (keys.messaging[network]) return true;
+        if (strict) throw new Error(t("worker.messaging.notOpenHere", { network: NETWORKS[network].label }));
+        return false;
+      });
+      if (!keyed) return pairs.map(() => undefined);
+      const made: Array<string | undefined> = [];
+      for (const pair of pairs) made.push(await certify(network, pair));
+      return made;
+    }
+    return this.withKeys((keys) => {
+      pin(keys);
+      const key = keys.messaging[network];
+      if (!key) {
+        if (strict) throw new Error(t("worker.messaging.notOpenHere", { network: NETWORKS[network].label }));
+        return pairs.map(() => undefined);
+      }
+      return pairs.map((pair) => this.made(keys.seedelf, key, network, pair));
+    });
   }
 
   /**
@@ -5744,11 +5825,7 @@ export class MessagingService {
       const queued = this.queuedFor(held, pair, mine);
       // Listed, its bytes not on the copy yet (F10): the reveal carries a certificate of the same pair and m_S.
       if (this.confirmed.has(this.confirmedKey(network, pair, mine))) {
-        const certificate = queued?.certificate ?? (await this.withKeys((keys) => {
-          pin(keys);
-          const key = keys.messaging[network];
-          return key ? this.made(keys.seedelf, key, network, pair) : undefined;
-        }));
+        const certificate = queued?.certificate ?? (await this.certificates(network, pin, [pair]))[0];
         if (certificate === undefined) throw new Error(t("worker.messaging.notYourSeedelf"));
         return { certificate, post: false, mine };
       }
@@ -5764,11 +5841,7 @@ export class MessagingService {
         // Only for a Seedelf that takes first messages: one turned off had its certificate withdrawn, and takes none.
         const { handles } = await this.handlesNow(network, await this.inbox(network));
         if (!handles[name]?.some((r) => sameRegister(r, register))) throw new NoCertificate();
-        const certificate = await this.withKeys((keys) => {
-          pin(keys);
-          const key = keys.messaging[network];
-          return key ? this.made(keys.seedelf, key, network, pair) : undefined;
-        });
+        const [certificate] = await this.certificates(network, pin, [pair]);
         if (certificate === undefined) throw new Error(t("worker.messaging.notYourSeedelf"));
         held.queue = [{ certificate, after: at, set: now }, ...held.queue];
       }
@@ -6902,13 +6975,13 @@ export class MessagingService {
     if (inbox.adopted) return false;
     const view = await this.keptView(network);
     if (!view) return false;
-    const [paid, made] = await Promise.all([mintedBy(this.gatedStore, network), mintedAt(this.gatedStore, network)]);
-    for (const name of Object.keys(paid)) {
+    const [paid, made] = await Promise.all([this.mintedNames(network), this.madeAt(network)]);
+    for (const name of paid) {
       if (made[name] !== undefined) continue;
       const at = view.find((s) => s.name === name);
       // One that couldn't be written now is left off, and isn't tried again: the user can turn it on.
       if (at) {
-        await rememberRegister(this.gatedStore, network, name, at.register).catch((e: unknown) => {
+        await this.rememberHere(network, name, at.register).catch((e: unknown) => {
           if (e instanceof WalletLocked) throw e;
         });
       }
@@ -6932,7 +7005,7 @@ export class MessagingService {
     network: NetworkName,
     inbox: Inbox,
   ): Promise<{ handles: Record<string, RegisterHex[]>; shown: string[]; pairs: Array<{ name: string; register: RegisterHex }>; seen: string[]; gone: string[] }> {
-    const [made, view] = await Promise.all([mintedAt(this.gatedStore, network), this.keptView(network)]);
+    const [made, view] = await Promise.all([this.madeAt(network), this.keptView(network)]);
     const seen = new Set(inbox.seen ?? []);
     const gone = new Set(inbox.gone ?? []);
     const holds = (name: string, register: RegisterHex) => view?.some((s) => s.name === name && sameRegister(s.register, register)) ?? false;
@@ -6980,7 +7053,7 @@ export class MessagingService {
    * turned it on, since any removal here or drop by a view (f6). Never a name alone.
    */
   private async showsAt(network: NetworkName, inbox: Inbox, name: string, register: RegisterHex): Promise<boolean> {
-    const made = await mintedAt(this.gatedStore, network);
+    const made = await this.madeAt(network);
     if (made[name]?.some((r) => sameRegister(r, register))) return true;
     if (removedHere(made, name) || (inbox.gone ?? []).includes(pairKey(name, register))) return false;
     return choiceOf(inbox, name, register)?.on === true;
@@ -6994,7 +7067,7 @@ export class MessagingService {
   private async seedelfsOf(network: NetworkName, inbox: Inbox, at: number): Promise<MessagingSeedelf[]> {
     const view = await this.deps.ownSeedelfs(network, false);
     if (!view?.length) return [];
-    const made = await mintedAt(this.deps.store, network);
+    const made = await this.madeAt(network, false);
     const gone = new Set(inbox.gone ?? []);
     // Its good certificate on the list names another key's m_S (protocol.md §21.8): another key takes its messages. Or
     // the relay wouldn't list it again (check 3″), for a while (W9). Or, off here, its own certificate is

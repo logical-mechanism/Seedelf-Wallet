@@ -88,6 +88,17 @@ export const PRIVATE_RECORDS = [
   // key since the trap has just locked the wallet (messaging.ts `noteTrap`). Listed so Remove wallet deletes it.
   "messagingTrap.preprod",
   "messagingTrap.mainnet",
+  // The spending side's own gates on Seedelf Messaging (messaging-gates.ts, chunk 56's 56c), named outside Messages'
+  // families so that no request of Messages' worker reaches them: the Seedelfs the user turned on, each at its register.
+  "gateTurnedOn.preprod",
+  "gateTurnedOn.mainnet",
+  // Not sealed, and no record: a mark that a network's withdrawals are owed, so its messaging key crosses to its worker
+  // with the switch off, until that worker says its queue is empty (messaging-gates.ts). Listed so Remove wallet deletes it.
+  "gateOwed.preprod",
+  "gateOwed.mainnet",
+  // Not sealed, and no record: a mark that the gates adopted, once, what 1.10.x's Messages kept (messaging-gates.ts
+  // `migrate`). Listed so Remove wallet deletes it: a wallet made after it adopts from records Remove deleted too.
+  "gateMigrated",
 ] as const;
 
 /**
@@ -143,7 +154,12 @@ export const PAD_MIN_BYTES = 1024;
  * read the same.
  */
 function padded(value: unknown): Uint8Array {
-  const json = new TextEncoder().encode(JSON.stringify(value));
+  return paddedText(JSON.stringify(value));
+}
+
+/** `json`, a record's JSON as text, padded as `padded` pads a value's: what `setText` seals. */
+function paddedText(text: string): Uint8Array {
+  const json = new TextEncoder().encode(text);
   let size = PAD_MIN_BYTES;
   while (size < json.length) size *= 2;
   const plain = new Uint8Array(size).fill(0x20);
@@ -153,6 +169,25 @@ function padded(value: unknown): Uint8Array {
 
 /** The record's name is bound in as associated data, so records can't be swapped. */
 const aad = (name: RecordName) => new TextEncoder().encode(PRIVATE_PREFIX + name);
+
+/**
+ * `stored` unsealed under `key` as `name`'s, as text: its JSON as sealed, the padding's spaces after it dropped (JSON
+ * ignores them, so the text parses as the value did). Undefined for none; UnreadableRecordError for one that won't open,
+ * or whose bytes aren't UTF-8.
+ */
+function openedText(key: Uint8Array, name: RecordName, stored: unknown): string | undefined {
+  const sealed = stored as Sealed | undefined;
+  if (!sealed) return undefined;
+  try {
+    const plain = xchacha20poly1305(key, fromBase64(sealed.nonce), aad(name)).decrypt(fromBase64(sealed.data));
+    // The padding's spaces, from the end, byte by byte: a pattern's search would take quadratic time on a long run.
+    let end = plain.length;
+    while (end > 0 && plain[end - 1] === 0x20) end--;
+    return new TextDecoder("utf-8", { fatal: true }).decode(plain.subarray(0, end));
+  } catch {
+    throw new UnreadableRecordError(name);
+  }
+}
 
 /** What each record keeps, in the wallet's words. */
 const WHAT: Record<(typeof PRIVATE_RECORDS)[number], I18nKey> = {
@@ -196,6 +231,11 @@ const WHAT: Record<(typeof PRIVATE_RECORDS)[number], I18nKey> = {
   "messagingWithdraw.mainnet": "worker.record.messaging",
   "messagingTrap.preprod": "worker.record.messaging",
   "messagingTrap.mainnet": "worker.record.messaging",
+  "gateTurnedOn.preprod": "worker.record.messaging",
+  "gateTurnedOn.mainnet": "worker.record.messaging",
+  "gateOwed.preprod": "worker.record.messaging",
+  "gateOwed.mainnet": "worker.record.messaging",
+  gateMigrated: "worker.record.messaging",
 };
 
 const what = (name: RecordName): I18nKey =>
@@ -269,6 +309,45 @@ export class PrivateStore {
     }, admit);
     await this.deps.local.set(PRIVATE_PREFIX + name, sealed);
     this.nonces.set(name, sealed.nonce);
+  }
+
+  /**
+   * The record's JSON as text, with the nonce it was sealed under, or undefined when there's none: `get` with no parse,
+   * for what the spending side seals for Messages' worker and never reads (messaging-server.ts). The area is read inside
+   * the turn of the wallet's queue the unseal runs in, after `admit`'s last look, so a call turned away reads nothing.
+   * Throws as `get` does.
+   */
+  async getText(name: RecordName, admit?: Admit): Promise<{ text: string; nonce: string } | undefined> {
+    return this.deps.wallet.withStoreKey(async (key) => {
+      const stored = await this.deps.local.get<Sealed>(PRIVATE_PREFIX + name);
+      const text = openedText(key, name, stored);
+      return text === undefined ? undefined : { text, nonce: stored!.nonce };
+    }, admit);
+  }
+
+  /** What `sealed` gave for `name`, unsealed as text (`getText`): `open` with no parse. Throws as `open` does. */
+  async openText(name: RecordName, stored: unknown, admit?: Admit): Promise<string | undefined> {
+    return this.deps.wallet.withStoreKey((key) => openedText(key, name, stored), admit);
+  }
+
+  /**
+   * Seals `json`, a record's JSON as text, as `set` seals a value: padded the same, under the same associated data, in
+   * the same form, so either reads what the other wrote. The spending side never parses it (messaging-server.ts). Unlike
+   * `set`, the write is made inside the turn of the wallet's queue the seal runs in, so no lock, and no Remove wallet,
+   * comes between `admit`'s look and the write. `fits`: handed the record as it would be stored, in that turn, before
+   * it's written: it throws to refuse the write. Returns the nonce it was sealed under.
+   */
+  async setText(name: RecordName, json: string, admit?: Admit, fits?: (stored: unknown) => void | Promise<void>): Promise<string> {
+    const nonce = await this.deps.wallet.withStoreKey(async (key) => {
+      const draw = randomBytes(24);
+      const data = xchacha20poly1305(key, draw, aad(name)).encrypt(paddedText(json));
+      const sealed: Sealed = { v: 1, nonce: toBase64(draw), data: toBase64(data) };
+      await fits?.(sealed);
+      await this.deps.local.set(PRIVATE_PREFIX + name, sealed);
+      return sealed.nonce;
+    }, admit);
+    this.nonces.set(name, nonce);
+    return nonce;
   }
 
   /**

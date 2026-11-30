@@ -54,12 +54,26 @@ function workerAlone(): Plugin {
  * each one file with nothing imported at run time, wrapped so nothing but
  * `window.cardano.seedelf` reaches the page. Chrome runs content scripts as
  * classic scripts, which the main build's module chunks can't be.
+ *
+ * And Seedelf Messaging's offscreen relay (src/messaging/document.ts, chunk
+ * 56's 56c) the same way: its document is the spending side's and must run
+ * nothing but the relay, where the main build's chunk imports the shared
+ * bundle (tests/messaging-document.test.ts holds it).
  */
-function contentScripts(mode: string): Plugin {
-  const scripts = { "cip30-page": "src/content/page.ts", "cip30-bridge": "src/content/bridge.ts" };
+function standaloneScripts(mode: string): Plugin {
+  const scripts = {
+    "cip30-page": "src/content/page.ts",
+    "cip30-bridge": "src/content/bridge.ts",
+    offscreen: "src/messaging/document.ts",
+  };
+  // The main build's own output folder, so a build with another --outDir puts these beside it.
+  let outDir = "dist";
   return {
-    name: "seedelf-content-scripts",
+    name: "seedelf-standalone-scripts",
     apply: "build",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
     async closeBundle() {
       for (const [name, entry] of Object.entries(scripts)) {
         await build({
@@ -67,7 +81,7 @@ function contentScripts(mode: string): Plugin {
           logLevel: "warn",
           mode,
           build: {
-            outDir: "dist",
+            outDir,
             emptyOutDir: false,
             target: "es2022",
             minify: mode !== "development",
@@ -105,7 +119,7 @@ export default defineConfig(({ mode }) => {
       react(),
       manifest({ version: pkg.version, mainnetEnabled, storeBuild, dataOrigin }),
       workerAlone(),
-      contentScripts(mode),
+      standaloneScripts(mode),
     ],
     define: {
       __MAINNET_ENABLED__: JSON.stringify(mainnetEnabled),
@@ -128,10 +142,15 @@ export default defineConfig(({ mode }) => {
         input: {
           index: fileURLToPath(new URL("index.html", import.meta.url)),
           sw: fileURLToPath(new URL("src/background/sw.ts", import.meta.url)),
+          // The worker Seedelf Messaging's own document starts, one a network (chunk 56's 56c). The document's
+          // relay is built apart, with nothing imported (`standaloneScripts`), and public/offscreen.html loads it.
+          "messaging-worker": fileURLToPath(new URL("src/messaging/worker.ts", import.meta.url)),
         },
         output: {
-          // The manifest points at sw.js, so the worker keeps a fixed name.
-          entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : "assets/[name]-[hash].js"),
+          // The manifest points at sw.js, so the worker keeps a fixed name; the
+          // offscreen document starts messaging-worker.js by its name too.
+          entryFileNames: (chunk) =>
+            chunk.name === "sw" ? "sw.js" : chunk.name === "messaging-worker" ? "messaging-worker.js" : "assets/[name]-[hash].js",
           // What the pages and the worker share goes in a chunk of its own,
           // and Rolldown's helpers then do too. Left to itself, Rolldown put
           // its helpers in sw.js, and the pages imported them from there

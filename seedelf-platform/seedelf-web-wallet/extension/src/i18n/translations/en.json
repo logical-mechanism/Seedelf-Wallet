@@ -3405,6 +3405,8 @@
   "worker.messaging.waitForReply": "Wait for a reply: until one comes, their wallet takes no more messages from you here.",
   "worker.messaging.full": "There is no room for it in Messages: delete a conversation, then send it again.",
   "worker.messaging.notOpenHere": "Messages can't be turned on for {{network}} yet.",
+  "worker.messaging.contextGone": "Messages couldn't start. Try again in a moment.",
+  "worker.messaging.workerStopped": "Messages stopped, and will start again shortly.",
   "worker.messaging.noCertificate": "That Seedelf doesn't take messages.",
   "worker.messaging.warn.otherKey": "A key not in this wallet takes this Seedelf's messages, so it can't be shown: someone else may hold its key.",
   "messages.warn.otherKey": "A key not in this wallet takes its messages: someone else may hold this Seedelf's key.",
