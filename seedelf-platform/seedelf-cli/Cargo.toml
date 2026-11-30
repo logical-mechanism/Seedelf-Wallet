@@ -14,7 +14,6 @@ anyhow = "1.0.98"
 argon2 = "0.5.3"
 base64 = "0.22.1"
 blstrs = "0.7.1"
-chrono = "0.4.40"
 clap = { version = "4.5.26", features = ["derive"] }
 colored = "3.0.0"
 dirs = "6.0.0"

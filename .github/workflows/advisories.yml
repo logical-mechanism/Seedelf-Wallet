@@ -1,0 +1,64 @@
+name: Advisories
+
+# cargo-deny's advisories check (web wallet chunk 56's 56h) on both lockfiles: seedelf-platform's, the CLI's and the
+# web wallet's WebAssembly, and seedelf-data's, the data layer's and Messages' relay. Each workspace's deny.toml says
+# what it ignores and why.
+#
+# A pull request runs it only when it changes what the check reads: a lockfile, a manifest, a deny.toml or this file.
+# The advisory database grows every day, so a new advisory would otherwise fail whichever pull request ran next, a
+# docs one too: the weekly run finds it instead, and a pull request that changes no dependency never waits on it.
+# Never make it a required check: a workflow a path filter skips never reports, and a required check that never
+# reports holds the pull request for good (web-wallet.yml).
+on:
+  pull_request:
+    paths:
+      - "seedelf-platform/Cargo.lock"
+      - "seedelf-platform/**/Cargo.toml"
+      - "seedelf-platform/deny.toml"
+      - "seedelf-data/Cargo.lock"
+      - "seedelf-data/**/Cargo.toml"
+      - "seedelf-data/deny.toml"
+      - ".github/workflows/advisories.yml"
+  schedule:
+    # Mondays, 06:17 UTC, on main.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [seedelf-platform, seedelf-data]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ matrix.workspace }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # cargo-deny reads the graph with `cargo metadata`: the toolchain both rust-toolchain.toml files pin.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: 1.98.1
+
+      # cargo-deny's own release, held to its hash: seconds, where `cargo install` builds it for minutes.
+      - name: cargo-deny 0.19.4
+        working-directory: ${{ runner.temp }}
+        env:
+          URL: https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.4/cargo-deny-0.19.4-x86_64-unknown-linux-musl.tar.gz
+          SHA256: 3bd58b784e83715b86ddbc9deac591890372ec77fda5741bb0826970b958506f
+        run: |
+          curl -sSfL "$URL" -o cargo-deny.tar.gz
+          echo "$SHA256  cargo-deny.tar.gz" | sha256sum -c -
+          tar xzf cargo-deny.tar.gz --strip-components=1 cargo-deny-0.19.4-x86_64-unknown-linux-musl/cargo-deny
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # --locked: the graph Cargo.lock records, or the step fails.
+      - name: Advisories
+        run: cargo deny --locked check advisories

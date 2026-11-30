@@ -1,10 +1,10 @@
 use anyhow::{Result, bail};
-use chrono::Utc;
 use clap::Args;
 use colored::Colorize;
 use seedelf_core::constants::{Config, get_config};
 use seedelf_display::display;
 use seedelf_koios::koios::{History, asset_history};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Struct to hold command-specific arguments
 #[derive(Args)]
@@ -79,7 +79,7 @@ pub(crate) async fn run(args: AgeArgs, network_flag: bool, variant: u64) -> Resu
     }
 
     let time_stamp: i64 = seedelf_history[0].block_time;
-    let current_time: i64 = Utc::now().timestamp();
+    let current_time = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
     let time_diff: i64 = current_time - time_stamp;
 
     println!(

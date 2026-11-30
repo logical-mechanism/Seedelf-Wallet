@@ -1,0 +1,12 @@
+# cargo-deny's advisories for the data layer's Cargo.lock: `cargo deny check advisories`, which
+# .github/workflows/advisories.yml runs (web wallet chunk 56's 56h). Only that check is run here.
+#
+# A fix goes in Cargo.lock: `cargo update -p <crate> --precise <version>`, never a bare `cargo update`. A change to
+# Cargo.lock changes the relay's binary, so it reaches the VPS only through a deploy (deploy/README.md). An advisory
+# is ignored only when no release we can take fixes it, with what reaches the crate and why no secret or stranger's
+# input does, as seedelf-platform/deny.toml does. None is today.
+
+[advisories]
+# A yanked crate fails the check too: a yank is often a fix's other half.
+yanked = "deny"
+ignore = []
