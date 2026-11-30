@@ -574,7 +574,7 @@ function ListPane({
         {overview?.dropped !== undefined && overview.dropped > 0 && (
           <Callout tone="warn" testId="messages-dropped">
             <span className="callout__row">
-              <span>{t("messages.warn.dropped", { count: overview.dropped })}</span>
+              <span data-testid="messages-dropped-text">{t("messages.warn.dropped", { count: overview.dropped })}</span>
               <button
                 type="button"
                 className="link callout__dismiss"
@@ -611,7 +611,9 @@ function ListPane({
         {overview?.clockOff !== undefined && (
           <Callout tone="warn" testId="messages-clock">
             <span className="callout__row">
-              <span>{t(overview.clockOff > 0 ? "messages.warn.clockAhead" : "messages.warn.clockBehind", { hours: clockHoursOf(overview.clockOff) })}</span>
+              <span data-testid="messages-clock-text">
+                {t(overview.clockOff > 0 ? "messages.warn.clockAhead" : "messages.warn.clockBehind", { hours: clockHoursOf(overview.clockOff) })}
+              </span>
               <button
                 type="button"
                 className="link callout__dismiss"

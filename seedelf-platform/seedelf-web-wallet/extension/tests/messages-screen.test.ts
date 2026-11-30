@@ -606,8 +606,8 @@ describe("the list's states (S4)", () => {
     );
     expect(one(container, "messages-paused").textContent).toBe("Messages are paused. An update of Seedelf Wallet is on its way.");
     expect(one(container, "messages-full").textContent).toBe("Messages are full. Delete a conversation to get new ones.");
-    expect(one(container, "messages-dropped").textContent).toBe("3 messages couldn't be kept. Deleting a conversation makes room.");
-    expect(one(container, "messages-clock").textContent).toBe(
+    expect(one(container, "messages-dropped-text").textContent).toBe("3 messages couldn't be kept. Deleting a conversation makes room.");
+    expect(one(container, "messages-clock-text").textContent).toBe(
       "This device's clock is about 2.5 h ahead of the server's: people may not get your first messages. Check its date and time.",
     );
     expect(one(container, "messages-also-on").textContent).toContain("Messages are also on for Mainnet.");
@@ -622,7 +622,7 @@ describe("the list's states (S4)", () => {
 
   it("says a clock behind the other way", async () => {
     const { container, root } = await mount(overviewOf([], { clockOff: -0.6 }));
-    expect(one(container, "messages-clock").textContent).toBe(
+    expect(one(container, "messages-clock-text").textContent).toBe(
       "This device's clock is about 0.6 h behind the server's: you may not get first messages written to you. Check its date and time.",
     );
     act(() => root.unmount());
@@ -632,7 +632,7 @@ describe("the list's states (S4)", () => {
   // it back, so it's said apart from what had no room, in words of its own.
   it("says messages dropped before they could be read in a line of their own, never that deleting makes room (f5)", async () => {
     const both = await mount(overviewOf([], { dropped: 2, droppedUnread: 5 }));
-    expect(one(both.container, "messages-dropped").textContent).toBe("2 messages couldn't be kept. Deleting a conversation makes room.");
+    expect(one(both.container, "messages-dropped-text").textContent).toBe("2 messages couldn't be kept. Deleting a conversation makes room.");
     expect(one(both.container, "messages-dropped-unread-text").textContent).toBe("5 messages were dropped before they could be read.");
     expect(classes(one(both.container, "messages-dropped-unread"))).toContain("callout--warn");
     act(() => both.root.unmount());
@@ -1361,7 +1361,7 @@ describe("round 5: the list's lines and their presses (fix A, fix B, round 4's #
 
   it("dismisses what couldn't be kept, and the clock's warning, at the press alone, each telling the worker what it shows (56e)", async () => {
     const { container, root, setOverview } = await mount(overviewOf([], { dropped: 3, clockOff: 2 }));
-    expect(one(container, "messages-dropped").textContent).toContain("3 messages couldn't be kept.");
+    expect(one(container, "messages-dropped-text").textContent).toContain("3 messages couldn't be kept.");
     expect(one(container, "messages-dropped-dismiss").textContent).toBe("Dismiss");
     expect(one(container, "messages-clock-dismiss").textContent).toBe("Dismiss");
     expect(pending()).toEqual([]);
