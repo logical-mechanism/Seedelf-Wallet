@@ -1,6 +1,6 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **Next: 56f, then 56e, the light 56h and 56i.** Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **🚧 56f** built (2026-11-30, `web-wallet/messaging-mainnet-relay`): its deploy, live test and drill are the owner's. **Next: 56e, the light 56h and 56i.** Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
 
@@ -333,9 +333,32 @@ Branch `web-wallet/messaging-mainnet-worker`.
 - **Chunk 55's leftovers:** each checked again after 55h's W8. Fixed where a mainnet user would meet it, else a backlog line.
 - **Done means:** the whole suite, the e2e tests under a 2-CPU taskset, and a review of the step's diff.
 
-### 56f ⬜ The relay and the data layer on mainnet
+### 56f 🚧 The relay and the data layer on mainnet
 
 Branch `web-wallet/messaging-mainnet-relay`, seedelf-data's own PR, deployed through the workflow before the wallet's upload.
+
+**What 56f did (2026-11-30):**
+- **The sweep drops on two views in a row** (list.rs `sweep`, `judged`): the first view that finds a listed Seedelf away only doubts it, and a later one at a newer tip drops it. A view whose tip is behind the newest a sweep has read counts nothing, absent or there (the names answer's tip slot, view.rs `Registers::slot`), and a view that finds the Seedelf there, or a post's chain check, ends the doubt. Preprod's re-check, which asks twice already, drops at once as before. Tests: messaging_chain.rs `mainnets_sweep_drops_only_on_two_views_in_a_row_and_none_behind` and list.rs `a_doubt_ends_at_a_view_that_holds_the_seedelf_or_a_listing`; four mutants killed (no behind skip, no doubt, a presence keeping it, a listing keeping it).
+- **Withdrawn digests in a file of their own,** `messaging-<pool>.withdrawn` (mod.rs `save_withdrawn`, `load_withdrawn`; list.rs `Withdrawals`, `List::adopt`). A withdrawal writes and syncs it before its 200, and no longer the list's whole file, which waits for the minute's save, which writes both. A start takes in every digest it holds, and a certificate the list's file still lists under one goes for a removal. So a withdrawal stands once either file holds it, and a list file that won't read keeps its digests; a withdrawn file that won't read is set aside and written again from the list's. Tests: messaging_withdrawals.rs's save tests now break the new file (a folder, a FIFO), two new ones (the list's file untouched by a withdrawal and outlasted; a broken withdrawn file set aside), and list.rs's round trip with every refusal; three mutants killed. A rollback past it loses nothing: a clean stop writes the list whole (the runbook).
+- **The live test** of the chain check, tests/live_messaging.rs, `#[ignore]`d: every Seedelf's register in the relay's view against db-sync's and Kupo's own rows, and a made-up register under a real Seedelf's name refused, 409, through the route. **The owner's to run** (home's db-sync).
+- **The preprod 429 at the ask** (chunk 55's review 4): messaging_chain.rs `a_window_filled_while_a_post_waits_for_koios_is_a_429_at_the_ask`, two posts of one address waiting for Koios's four places; the mutant without the ask's charge fails it.
+- **Measured** (README, *The list of certificates* and the load test):
+  - at mainnet's cap, 243,148 certificates: 197 MiB resident (852 bytes each); a sweep holds the list's lock 124 ms; the minute's save holds it 12 ms, then encodes 66 MiB in 24 ms and writes it in 18 ms; a withdrawn file of 2,000 is 220 KB, written in under a millisecond. Both of mainnet's caps full: about 450 MiB at most, under `MemoryMax=3G`.
+  - on two cores: about 2,000 certificate posts a second (p50 31 ms, p99 54 ms), and whole-list reads at 80 MB/s.
+  - The withdrawal's 64 MiB rewrite is gone with the withdrawn file.
+- **`DATA_MESSAGING_GB_MONTH`** is set: `/health` says `"ceiling": true` (2026-11-30). The runbook now says what pauses when it's spent: Messages for every wallet, both networks, until the month turns, never the wallet's reads.
+- **IPv6:** the API's name has no AAAA record, so every client is an IPv4 address, counted one by one, and the /56 counting meets nothing. Turning IPv6 on is a decision of its own (the runbook).
+- **The price and the window,** looked at with preprod's figures: on 2026-11-30 its list held 2 certificates and 3 withdrawn digests, and its pool 9 envelopes. Too little use to tune anything by, so both stay as they are.
+- **Preprod's per-Seedelf Koios lookup** stays (the owner's call of 2026-11-26): with that little use it's far inside Koios's day.
+- **The review** (2026-11-30): one fresh-context reviewer (Opus), on the commit and the code, with offline tests alone. Five findings, each reproduced, all fixed with a test that fails without its fix (five mutants killed):
+  - **high:** with the list's own saves failing, a withdrawal's 200 rested on the withdrawn file, and a forget by the sweep then took the record out of it while the list's file on disk still listed the certificate, so a crash brought it back. Now a forgotten record stays in the withdrawn file until a write of the list's own file holds the forget (`forgotten_records`, `list_saved`);
+  - **medium:** the newest tip was only the sweep's own, so a post checked on Kupo's tip and two sweeps on a db-sync behind it dropped a good certificate; and a doubt ended in a drop on the same tip read again. Now any read of the index raises the newest tip (view.rs `newest`, list.rs `saw`), and a drop needs a newer slot than the doubt's;
+  - **low:** a withdrawn file whose write failed at a save wasn't written again until the list changed (now `withdrawn_owed`); one test passed for another reason (now it asserts the doubt's map itself); the README said a broken withdrawn file alone forgets nothing, which a crash before the list's save contradicts.
+  - Not taken: a list save as the fallback when the withdrawn file alone can't be written, since a disk that refuses the small file refuses the 66 MiB one too.
+- **Left, the owner's:**
+  - the PR's merge, then a `deploy` and a `status` run;
+  - the live test, from `seedelf-data/` on the dev box: `cargo test --test live_messaging -- --ignored --test-threads=1`;
+  - the off switch drilled on mainnet's pool (`messaging-off-mainnet`, then `messaging-on-mainnet`), with a development build with mainnet open watching it pause and go again.
 
 - **The sweep drops on two absent views,** each on a tip that changed, as preprod's re-check asks twice [choice]. So db-sync and Kupo trading places, or a source behind, never drops a good certificate or spends a name's 16.
 - **Withdrawn digests in a file of their own,** written and synced with each withdrawal [choice], so one list file that won't read doesn't forget them. A minute's listing lost to a crash stays a stated limit.

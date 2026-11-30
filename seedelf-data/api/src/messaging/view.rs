@@ -49,7 +49,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -113,6 +113,7 @@ impl View {
         View::Index(Index {
             state,
             read: tokio::sync::Mutex::new(None),
+            newest: AtomicI64::new(i64::MIN),
         })
     }
 
@@ -167,6 +168,16 @@ impl View {
         }
     }
 
+    /// The newest tip's slot the index's view has read, for a post's chain
+    /// check or a sweep: the index's alone. A sweep's view behind it counts
+    /// nothing (`List::saw`).
+    pub fn newest(&self) -> Option<i64> {
+        match self {
+            View::Index(index) => Some(index.newest.load(Ordering::Relaxed)),
+            View::Nowhere | View::Koios(_) => None,
+        }
+    }
+
     /// Every Seedelf's register now, for the sweep: the index's alone.
     pub async fn every(&self) -> Option<Result<Arc<Registers>, Unreadable>> {
         match self {
@@ -183,12 +194,20 @@ pub struct Registers {
     by_name: HashMap<Vec<u8>, Option<Register>>,
     /// This view's number: the next at each names answer read.
     view: u64,
+    /// The slot of the tip the answer was made at: the sweep counts nothing
+    /// on a view behind one it has read (`List::sweep`).
+    slot: i64,
 }
 
 impl Registers {
     /// Its view's number (`List::sweep`'s `view`).
     pub fn view(&self) -> u64 {
         self.view
+    }
+
+    /// Its tip's slot.
+    pub fn slot(&self) -> i64 {
+        self.slot
     }
 
     /// The register `name` is at.
@@ -213,11 +232,17 @@ impl Registers {
     /// Every Seedelf token under the Seedelf policy in the names answer's
     /// rows (`private::names`), each with its row's inline datum read as a
     /// register. Every asset of a row is read, not only the name it's
-    /// listed under. Nothing if the JSON isn't a names answer.
+    /// listed under. Nothing if the JSON isn't a names answer, its tip
+    /// included.
     pub fn from_names(json: &[u8]) -> Option<Self> {
         #[derive(Deserialize)]
         struct Names {
+            tip: Tip,
             names: Vec<Name>,
+        }
+        #[derive(Deserialize)]
+        struct Tip {
+            slot: i64,
         }
         #[derive(Deserialize)]
         struct Name {
@@ -234,6 +259,7 @@ impl Registers {
         let mut registers = Registers {
             by_name: HashMap::new(),
             view: new_view(),
+            slot: names.tip.slot,
         };
         for Name { row } in names.names {
             let register = row
@@ -265,6 +291,8 @@ pub struct Index {
     /// The answer last read, and its registers: the same answer (its tip's,
     /// kept in the state's cache) is the same registers.
     read: tokio::sync::Mutex<Option<(Bytes, Arc<Registers>)>>,
+    /// The newest tip's slot of any answer read.
+    newest: AtomicI64,
 }
 
 impl Index {
@@ -285,6 +313,7 @@ impl Index {
             return Ok(registers.clone());
         }
         let registers = Arc::new(Registers::from_names(&answer).ok_or(Unreadable::NOW)?);
+        self.newest.fetch_max(registers.slot(), Ordering::Relaxed);
         *read = Some((answer, registers.clone()));
         Ok(registers)
     }
@@ -1027,6 +1056,11 @@ mod tests {
         assert_eq!(registers.of(&name("5eed0004")), None);
         assert_eq!(registers.of(&name("5eed0001")), None);
         assert_eq!(registers.len(), 4);
+        assert_eq!(registers.slot(), 1);
         assert!(Registers::from_names(b"[]").is_none());
+        // No tip, no answer.
+        let mut tipless = json.clone();
+        tipless.as_object_mut().unwrap().remove("tip");
+        assert!(Registers::from_names(tipless.to_string().as_bytes()).is_none());
     }
 }
