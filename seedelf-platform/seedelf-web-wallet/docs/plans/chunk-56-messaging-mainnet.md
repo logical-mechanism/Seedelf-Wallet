@@ -1,6 +1,6 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **Next: 56e, then the light 56h and 56i:** the handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **🚧 56e** in two PRs: the first on `web-wallet/messaging-mainnet-worker` (seven items, below), the second for the rest. **Next: 56e's second PR, then the light 56h and 56i:** the handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
 
@@ -336,9 +336,22 @@ Branch `web-wallet/messaging-mainnet-protocol`. **❓ The owner's call** (this p
 - **A repeated start across networks:** a test with a source that repeats shows each network's start derives other keys and nonces. Then the item goes from the list.
 - **Done means:** the mutation passes kill every mutant of the new derivations, the vectors are re-recorded once, and 56h's clean room reproduces them.
 
-### 56e ⬜ The worker for mainnet
+### 56e 🚧 The worker for mainnet
 
-Branch `web-wallet/messaging-mainnet-worker`.
+Branch `web-wallet/messaging-mainnet-worker`, in two PRs (the owner, 2026-11-30): the items below as they're done, the rest in a second PR.
+
+**What 56e's first PR did (2026-11-30),** each item with a test that fails without its fix:
+- **A switch off with no kept view** (its own first item): the pass reads the contract itself, the same read Home makes, one at a time and no sooner than 5 minutes after one that kept no view (`readView`, `VIEW_AGAIN_MS`), then reads the list on and posts the first withdrawal. The harness's contract read now keeps the view it read, as contract-scan.ts's does.
+- **A slow lane can't shut the gate:** no relay request waits on the wallet's own rate limit (`RateLimit.takeNow`, `RelayHeldBack`): the lane ends there, a list read cut short is part of the list, and a press waits for the limit before its lane (`RelayClient.ready`). Where the last lane ends inside the margin before the pages' next tick, with the gate shut since the tick before, that tick is skipped (`skipNear`). Tests: an 8 s and an 18 s relay on the grid, a list held back mid-read, a press that waits, and the relay's no-sleep rule; fix E's pacing tests now say when a page is asked again rather than how long it waits.
+- **A guard for the runner's tidy-up:** a trap in the sweep's or the expiry's WebAssembly call on one of the wallet's own records is noted with no key (`messagingTidyTrap.<network>`), so it locks the wallet once, not at every unlock.
+- **Two counters that can wrap:** the ratchet's `lost` saturates, and the requests' number refuses one past its last (`ChainExhausted`), in the crate. No format changes.
+- **A Seedelf's `gone` mark lifted** by a kept view that holds the same (name, register) again; no view still keeps it dropped (f6).
+- **A mint's who-paid record** kept whatever the pair's write did. Since the 55h gate's W8, adopting a Seedelf this browser did mint takes no first message by itself.
+- **Two notices with no way out:** "N messages couldn't be kept" and the clock's warning each get a Dismiss, with the existing string (`messaging-seen`'s `dropped` and `clock`; the take record's `keptSeen`, the read record's `clock.seen`). A fresh post in a worker that hadn't read its read record yet now reads it, so the measure is kept.
+- **Also on the branch:** [chunk 57's plan](chunk-57-elf-images.md), the new elf images (the owner's ask, 2026-11-30), to land with it.
+- **Checked:** each item's own test files, and the full suite after the second item. The full suite, the e2e tests and the WebAssembly built from the changed crate run in CI on the draft PR (the owner, 2026-11-30: no local run that takes most of the cores without the owner's OK).
+
+**Left for the second PR:** chunk 54's `mintedAt` as one read, change and write, `repairRequests`' silent drop, a call taking another call's unlock, the five removals' unlock look, and marks kept in memory alone; chunk 55's leftovers; 56c's two (a payment to a register of x_m the funds scan doesn't find, and Messages' decrypted lists cleared at a lock); and the e2e tests under a 2-CPU taskset, with the owner's OK for the cores.
 
 - **A switch off with no kept view yet** (the 55h live run): after an unlock with the page left on Messages, "Still making sure your Seedelfs are off the list." stays until Home's reading of the contract lands, which may be long. Safe and true, but slow: let the pass ask for the kept view's reading itself, the same read whichever Seedelfs are the wallet's [choice].
 - **The list's copy holds the whole list** [choice]. **Waits** (this plan's head): 256 KiB holds about 600 certificates, so it matters only near that many listed Seedelfs. It's taken up once 56a's figures near it, else a backlog line at the chunk's end. Every entry is public, and reads stay whole and by cursor, never by name, so a writer reaches every listed Seedelf.
