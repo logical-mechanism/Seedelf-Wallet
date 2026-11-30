@@ -1,10 +1,10 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **✅ 56e** in two PRs, both merged on 2026-11-30 (#431, #433; each with its review, below). **Next: the light 56h, then 56i:** the handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **✅ 56e** in two PRs, both merged on 2026-11-30 (#431, #433; each with its review, below). **🚧 The light 56h:** steps 1 and 2 done (#435, the kit), step 3 next, the multicore runs last. **Then 56i.** The handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
 
-**HANDOFF (2026-11-30, after #433): START HERE.** For the session that takes the light 56h: this block, 56h's section and the files they name are all it needs.
+**HANDOFF (2026-11-30, after #433; step 3 put in phases with #435, the owner's ask): START HERE.** For the session that takes the light 56h: this block, 56h's section and the files they name are all it needs.
 - **Where it stands:**
   - `main` holds every step so far: #427 (56b), #428 (56c stopped), #429 and #430 (56f, the relay, deployed), #431 and #432 (56e's first PR and its handoff), and **#433, 56e's second PR** (merged 2026-11-30). 56e is done: each item in its section is fixed with a test that fails without its fix, shown moot, or a backlog line, and both reviews' findings are fixed. CI was green, and the e2e tests passed under a 2-CPU taskset on the dev and store builds.
   - seedelf-data hasn't changed since 56f's deploy (#429), so the relay that's running is `main`'s.
@@ -15,19 +15,43 @@
      - **Ignored, each traced in `deny.toml`:** `crypto-bigint` 0.5 under `uplc`'s `k256`, `h2` 0.3 under the CLI's `warp`, and `paste`. The other two unmaintained crates went: `chrono` from the CLI, and `pin-utils` with the `futures` crates 0.3.32.
      - **A bump in `seedelf-data/Cargo.lock` changes the relay's binary.** It needs a deploy through the workflow, the owner's to approve, before the live runs.
      - **When the job runs** [choice]: on a PR that changes what cargo-deny reads (a lockfile, a `Cargo.toml`, a `deny.toml`), and every Monday on `main`, where a new advisory shows first. A PR that changes only a `deny.toml` runs it alone.
-  2. **The review kit refreshed:** `Seedelf-Wallet-reviews/kit/`, beside the repository, not in git.
-     - Its COMMON.md still says one key reads and writes messages.
-     - 1.10.0's gate already wrote a two-key COMMON.md and a seams lens: `Seedelf-Wallet-reviews/1.10.0/gate55h/COMMON.md` and `seams.md`. Start from those.
-     - The kit lets each session take up to 10 cores. Lenses run side by side each need cores of their own, with two workers.
-  3. **The review of what changed:** `web-wallet/1.10.0` (04fa046a) to `main` after step 1, which is #427 to #433 and the deny PR.
+  2. **The review kit refreshed. ✅ Done (2026-11-30)** in `Seedelf-Wallet-reviews/kit/`, beside the repository, not in git:
+     - COMMON.md is on two keys in one instance, with a **This run** section the lead fills in before handing it out;
+     - the lenses are rewritten (`key.md`, `worker.md`, `relay.md`, `privacy-claims.md`, `wallet-regressions.md`), `seams.md` is new, and `certificate-funds.md` runs alone or after COMMON;
+     - `clean-room.md`, `arguments.md` and `timing.md` are still one-key: none of them is in the light part.
+  3. **The review of what changed:** `web-wallet/1.10.0` (04fa046a) to `main` after step 1, which is #427 to #433 and #435.
      - **The code:** the worker (9 files of `extension/src`, +693 −149), its tests (25 files), the crates and bindings (15 files) and seedelf-data (8 files, +1,490 −82). Also joint-security.md, architecture.md and the relay's README.
-     - **One fresh-context agent a lens,** with `model: "opus"` passed. The lenses: keys, the certificate and funds, the worker, the relay, privacy claims, wallet regressions and seams.
-     - **What each agent gets:** COMMON.md, its lens and the range. Never this plan, and never another lens's findings.
-     - **A finding counts only with a reproduction,** and the lead reproduces it again before fixing it.
-     - **Fixes:** on `web-wallet/messaging-mainnet-review` from `main`, each with a test that fails without it. Then a review of the merged fixes across areas.
-     - **The record** goes in `Seedelf-Wallet-reviews/`, in a `gate56h/` folder under the opening release's version, as 1.10.0's `gate55h/`.
-     - **Seven Opus agents:** tell the owner before starting. Use a Workflow only if the owner asks for one.
-  4. **The live runs,** once the fixes are merged and the relay is deployed wherever seedelf-data changed:
+     - **Four phases, light first and the multicore runs last** (the owner, 2026-11-30: the heavy tests go at the very end, in one batch the owner gives a night to).
+       - **Light** means no build and no test, or at most two cores: `taskset -c 10,11`, cargo `-j 2` (`CARGO_BUILD_JOBS=2` for `wasm/build.sh`), Vitest `--maxWorkers=2`, one command at a time.
+       - The owner keeps cores 0 to 9 for their own work through 3a to 3c.
+       - Nothing outside 3d runs a whole suite, the e2e tests, a whole-workspace `cargo test` or clippy, or any command on more than two cores.
+     - **3a. The lenses, read-only** (light: no build, no test):
+       - **Seven fresh-context agents side by side,** one a lens, each with `model: "opus"` passed: keys, the certificate and funds, the worker, the relay, privacy claims, wallet regressions and seams.
+       - **Tell the owner before starting:** seven Opus agents is a large token spend. Use a Workflow only if the owner asks for one.
+       - **What each gets:** the kit's COMMON.md with **This run** filled in, its lens and the range. Never this plan, and never another lens's findings.
+       - **This run says:**
+         - work in a worktree of the merge commit, made with `git worktree add --detach`, never the main folder;
+         - **run no cargo, npm, npx or node at all,** and no build: seven agents at even two cores each would take fourteen;
+         - write a reproduction as a new untracked file, `zz-gate56h-<lens>-*`, with the exact command that runs it and what it should print, and **never run it**. Where a lens's *Run* names a test, the agent names it instead.
+       - **The record:** `Seedelf-Wallet-reviews/1.11.0/gate56h/` (the opening release's version), as 1.10.0's `gate55h/`. COMMON and each lens as handed out, and each report as `<lens>-report.md`.
+     - **3b. The lead's checks and fixes** (light, one session):
+       - **One build at two cores,** in the review's worktree: `npm ci` in `extension/`, then the WebAssembly (`taskset -c 10,11 env CARGO_BUILD_JOBS=2 ../wasm/build.sh`).
+       - **Each reproduction alone, at two cores.** A finding counts only once its reproduction fails as its report says, or its trace holds when the lead reads it again.
+       - **Fixes** on `web-wallet/messaging-mainnet-review` from `main`, in a worktree of its own. Each has a targeted test that fails without it, run at two cores.
+     - **3c. A review of the merged fixes,** across areas: one fresh-context agent (Opus), read-only as 3a's, since fix rounds break where areas meet. Its findings go back to 3b.
+     - **3d. The overnight batch: the multicore runs, at the very end,** on the owner's word.
+       - **The lead writes it** as one script, `Seedelf-Wallet-reviews/1.11.0/gate56h/overnight.sh`, with every path written in. The owner gets one line to start it: `bash` and the script's path.
+       - **It runs** in the fixes' worktree, each step under a memory cap (`systemd-run --user --scope -q -p MemoryMax=40G -p MemorySwapMax=0`, as seedelf-verification's check.sh does). It goes on past a failure, with no `set -e`, and writes each step's exit code, time and failing tail to `overnight-summary.txt` beside it.
+       - **The steps, in order:**
+         1. the dev build: `npm ci`, then `npm run build`;
+         2. seedelf-platform: `cargo test --workspace --locked -j 8` and clippy as CI runs it, on `taskset -c 2-11`;
+         3. seedelf-data: `cargo test --locked -j 8` and its clippy, offline (never `--ignored`);
+         4. the extension's whole suite on `taskset -c 2-11` with `--maxWorkers=8`: `npm test`, then `VITE_ENABLE_MAINNET=false npm test`, as CI's two unit jobs;
+         5. the e2e tests under a 2-CPU taskset on the dev build: `taskset -c 0,1 nice npx playwright test --project=extension --workers=2`, then `taskset -c 0,1 nice npm run e2e:data -- --workers=2`;
+         6. the store build, `npm run build:store` (never `npm run package`, which writes the release zips), and step 5's extension run again on it.
+       - **About three hours** [measure: the first night says].
+       - **The next session reads the summary.** A failure goes back to 3b, and the batch runs again another night. When it passes, the fixes' PR goes ready, and CI runs it all again on its own runners.
+  4. **The live runs,** once 3d has passed, the fixes are merged, and the relay is deployed wherever seedelf-data changed:
      - **Preprod, two wallets:** the **Messages** item of development.md's *Preprod checklist before a release*.
        - Run it on a dev build of `main` built in a worktree. Its pinned ID is the one the relay's CORS takes; the store build loaded unpacked has none.
        - 1.10.0's harness may still be in `~/.cache/seedelf-gate-1.10.0/review2/live/`: `daemon.mjs`, `do.mjs`, and `notes.md`, which says how it ran. It has two wallets that each hold a preprod Seedelf, with B's phrase in `secrets/`, never printed.
@@ -36,7 +60,7 @@
        - Use a dev build of `main` with mainnet added to `MESSAGING_NETWORKS`, in a scratch worktree, never committed, and a fresh wallet with no Seedelf and no ADA.
        - With Messages on, it reads mainnet's pool and list with 200s and posts nothing.
        - 56f's drill did this before 56e's changes. The made-up certificate (56f's live test, 2 of 2) and the off switch need no repeat unless seedelf-data changes.
-     - **Call 1** decides whether a run between two of the owner's own mainnet wallets follows, on the opening's commit (56i). Ask it at 56h's start, in one plain line of who loses what.
+     - **Call 1** decides whether a run between two of the owner's own mainnet wallets follows, on the opening's commit (56i). Asked 2026-11-30, open.
 - **Not in the light part** (56h's section; none of it holds the opening): the clean room, the mutation passes, the written arguments, timing in Chrome's worker, the model's eight lemmas, and the optional fuzzing. Each states its GB, cores and hours before it starts.
 - **How:** chunk 54's rules hold:
   - every state change goes through Messages' one queue;
@@ -46,12 +70,12 @@
   - no keep-alive.
 
   The working rules:
-  - **While working, targeted tests alone:** `npx vitest run tests/<file> -t '<name>'`, with `--maxWorkers=2`.
-  - **Heavy runs need the owner's OK,** with their cores, memory and time said first. That's the whole suite, the e2e tests, and a whole-workspace `cargo test` or clippy. CI runs the suite on a draft PR.
-  - **The 2-CPU e2e run, when asked:** `taskset -c 0,1 nice npx playwright test --project=extension --workers=2`, then `--project=data-layer`. Run it from a worktree of its own, on the dev build and on the store build.
+  - **Light by default,** as step 3 says: at most two cores, one command at a time. Targeted tests: `taskset -c 10,11 npx vitest run tests/<file> -t '<name>' --maxWorkers=2`.
+  - **The multicore runs are 3d's overnight batch,** at the review's very end. Any other heavy run needs the owner's OK first, with its cores, memory and time: the whole suite, the e2e tests, a whole-workspace `cargo test` or clippy. CI runs the suite on a PR without the owner's cores.
   - **Done means:**
     - the deny job is green on both lockfiles, with every ignore argued in `deny.toml`;
     - each lens's findings are fixed or stated, and the merged fixes are reviewed;
+    - 3d's overnight batch passed, its summary in `gate56h/`;
     - the live runs passed and are recorded in 56h's section;
     - call 1 is decided.
 - **Gotchas** (56e's first, then the earlier ones still live):
@@ -498,7 +522,7 @@ Branch `web-wallet/messaging-mainnet-screens`.
 Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own record is kept beside the repository, in `Seedelf-Wallet-reviews/`. **Only the light part holds the opening** (this plan's head): the review of what changed, `cargo-deny`'s advisories in CI, and the live runs. The model runs and the written arguments go on after it.
 
 - **The review kit refreshed** for two keys in one instance. Its COMMON.md still describes one key, and only certificate-funds.md knows two. Its isolation lens (`kit/isolation.md`, from 56b) is retired with the design.
-- **Fresh-context lenses,** each on Opus or lower with its model passed. Each gets the code and the spec, never this plan or another lens's findings. A finding counts only with a reproduction. The lenses:
+- **Fresh-context lenses,** each on Opus or lower with its model passed. Each gets the code and the spec, never this plan or another lens's findings. A finding counts only with a reproduction. They run in the handoff's four phases (step 3): the lenses read-only, the lead's checks and fixes at two cores, a review of the fixes, then the multicore runs in one overnight batch at the very end. The lenses:
   - **keys:** x and x_m, in one instance;
   - **the certificate and funds;**
   - **the worker;**
