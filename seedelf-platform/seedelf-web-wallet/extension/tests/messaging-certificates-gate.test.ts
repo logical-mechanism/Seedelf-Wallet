@@ -13,7 +13,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RegisterHex } from "../src/background/chain";
-import { CERTIFICATE_SPACING_MS, SESSION_READ_AFTER, UNKNOWN_ANSWERS } from "../src/background/messaging";
+import { CERTIFICATE_SPACING_MS, SESSION_READ_AFTER, UNKNOWN_ANSWERS, VIEW_AGAIN_MS } from "../src/background/messaging";
 import { forgetRegisters, rememberRegister } from "../src/background/minted-by";
 import { loadTestWasm } from "./fakes";
 import {
@@ -278,7 +278,8 @@ describe("W3: Messages off withdraws all of the wallet's own (the owner, 2026-11
     expect(relay.certificatesIn("preprod")).not.toContain(there);
   });
 
-  it("isn't done with no kept view of the contract: its mark stays, it says so, and the listing goes once the view comes (G1)", async () => {
+  /** A wallet that listed BOB_SEEDELF, restored elsewhere, its switch on; then locked and unlocked, its view gone. */
+  async function viewless() {
     const relay = checkedRelay();
     const directory: Directory = new Map();
     const old = await party(24, relay, directory, BOB_SEEDELF);
@@ -289,28 +290,75 @@ describe("W3: Messages off withdraws all of the wallet's own (the owner, 2026-11
     restored.own.push({ name: BOB_SEEDELF, register });
     await restored.messaging.switch("preprod", true);
     await restored.messaging.whenIdle();
-    // A lock clears the kept view with the session; the unlock's reading of the contract hasn't kept one yet (Koios
-    // slow or down) as Messages are turned off.
+    // A lock clears the kept view with the session; the unlock's reading of the contract hasn't kept one yet (a page
+    // left on Messages, so Home hasn't read) as Messages are turned off.
     await restored.wallet.lock();
     await restored.wallet.unlock(PASSWORD);
     restored.keptView = false;
     restored.trace.length = 0;
+    return { relay, restored, there: there! };
+  }
+
+  const chainReads = (p: Party) => p.trace.filter((s) => s.startsWith("chain"));
+
+  it("with no kept view of the contract, the switch off's pass asks for the contract's reading itself, and the listing goes (G1; 56e)", async () => {
+    const { relay, restored, there } = await viewless();
     await restored.messaging.switch("preprod", false);
     await restored.messaging.whenIdle();
-    expect(relay.certificatesIn("preprod")).toContain(there);
-    expect(restored.local.data.has("seedelf.private.messagingWithdraw.preprod")).toBe(true);
-    expect(await restored.messaging.withdrawalsAtStake("preprod")).toEqual({ waiting: 0, checking: true });
-    // Runs of the alarm meanwhile: Messages read the contract for none of it.
-    await alarm(restored);
-    expect(restored.trace.filter((s) => s.startsWith("chain"))).toEqual([]);
-    expect(relay.certificatesIn("preprod")).toContain(there);
-    // The view back (Home's next reading): the next run withdraws it.
-    restored.keptView = true;
-    await alarm(restored);
+    // One read, the same Home makes, which keeps the view: the pass then finds the Seedelf of the wallet's own.
+    expect(chainReads(restored)).toEqual(["chain own"]);
+    expect(restored.keptView).toBe(true);
     await busyFor(CERTIFICATE_SPACING_MS.most, restored);
     await alarm(restored);
     expect(relay.certificatesIn("preprod")).not.toContain(there);
     expect(await restored.messaging.withdrawalsAtStake("preprod")).toEqual({ waiting: 0, checking: false });
+    expect(chainReads(restored)).toEqual(["chain own"]);
+  });
+
+  it("a reading that keeps no view leaves the mark and says so, and is asked again no sooner than VIEW_AGAIN_MS (G1; 56e)", async () => {
+    const { relay, restored, there } = await viewless();
+    restored.readFails = new Error("Koios is down");
+    await restored.messaging.switch("preprod", false);
+    await restored.messaging.whenIdle();
+    expect(chainReads(restored)).toEqual(["chain own"]);
+    expect(relay.certificatesIn("preprod")).toContain(there);
+    expect(restored.local.data.has("seedelf.private.messagingWithdraw.preprod")).toBe(true);
+    expect(await restored.messaging.withdrawalsAtStake("preprod")).toEqual({ waiting: 0, checking: true });
+    // Runs of the alarm before VIEW_AGAIN_MS is up: their passes find no view, and ask nothing.
+    for (let i = 0; i < 3; i++) {
+      await busyFor(60_000, restored);
+      await alarm(restored);
+    }
+    expect(chainReads(restored)).toEqual(["chain own"]);
+    // A read that answers but keeps nothing (the session full) counts as one that failed.
+    delete restored.readFails;
+    restored.readKeeps = false;
+    await busyFor(VIEW_AGAIN_MS, restored);
+    await alarm(restored);
+    expect(chainReads(restored)).toEqual(["chain own", "chain own"]);
+    expect(relay.certificatesIn("preprod")).toContain(there);
+    await alarm(restored);
+    expect(chainReads(restored)).toEqual(["chain own", "chain own"]);
+    // Then one that keeps it: the listing goes.
+    delete restored.readKeeps;
+    await busyFor(VIEW_AGAIN_MS, restored);
+    await alarm(restored);
+    expect(chainReads(restored)).toEqual(["chain own", "chain own", "chain own"]);
+    await busyFor(CERTIFICATE_SPACING_MS.most, restored);
+    await alarm(restored);
+    expect(relay.certificatesIn("preprod")).not.toContain(there);
+    expect(await restored.messaging.withdrawalsAtStake("preprod")).toEqual({ waiting: 0, checking: false });
+  });
+
+  it("asks for no reading with the switch on, nor once the view is kept (56e)", async () => {
+    const { restored } = await viewless();
+    await alarm(restored);
+    await restored.messaging.overview("preprod");
+    expect(chainReads(restored)).toEqual([]);
+    restored.keptView = true;
+    await restored.messaging.switch("preprod", false);
+    await restored.messaging.whenIdle();
+    expect(chainReads(restored)).toEqual([]);
   });
 
   it("holds what was so: the wallet's own m_S is worked out for its own Seedelfs alone, never one a stranger's certificate names", async () => {

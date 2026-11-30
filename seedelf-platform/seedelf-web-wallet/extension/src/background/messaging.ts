@@ -440,6 +440,12 @@ export const CERTIFICATE_SPACING_MS = { least: 2 * 60_000, most: 10 * 60_000 } a
  */
 export const TOO_OFTEN_HOLD_MS = 8 * 24 * 3600_000;
 
+/**
+ * How soon a withdrawals' pass with no kept view of the contract asks for its reading again, after one that didn't keep
+ * a view (chunk 56's 56e [choice]): the read failed, or kept nothing. One at a time, and no more often than this.
+ */
+export const VIEW_AGAIN_MS = 5 * 60_000;
+
 /** A certificate's network byte (protocol.md §21.2). */
 const NETWORK_BYTE: Record<NetworkName, number> = { preprod: 0x00, mainnet: 0x01 };
 
@@ -2043,6 +2049,8 @@ export class MessagingService {
   private withdrawnRemakes = new Map<string, { at: number | undefined; times: number }>();
   /** What each network's overview last read of its list record (`listShown`, L2), by unlock. */
   private shownList = new Map<NetworkName, { at: number; elsewhere: Set<string>; tooOften: Set<string>; listed: Set<string> }>();
+  /** The contract's reading a viewless withdrawals' pass asked for (`readView`), by network: its unlock, when, and whether it runs. */
+  private viewReads = new Map<NetworkName, { opened: number | undefined; at: number; running: boolean }>();
   /**
    * The private store as minted-by.ts reads and writes it outside a lane: each call admitted (`admitted`), so the
    * runner's and the presses' calls into the wallet's queue keep off the lanes and the ticks (round 5).
@@ -5468,9 +5476,10 @@ export class MessagingService {
       const kept = on ? undefined : await this.keptView(network);
       const view = (kept ?? []).filter((s) => isRegister(s.register));
       // Off with no kept view of the contract (after an unlock, before its reading lands; the merged review's G1): the
-      // pass doesn't know every Seedelf of the wallet's own, so it isn't full, and no read of the contract is made for
-      // it. The copy counts as part of the list (`behind`), so each run reads on and passes again, as for a copy a read
-      // left part way (W-A), until a pass with a view.
+      // pass doesn't know every Seedelf of the wallet's own, so it isn't full. The copy counts as part of the list
+      // (`behind`), so each run reads on and passes again, as for a copy a read left part way (W-A), until a pass with a
+      // view; and the pass asks for the contract's reading itself (`readView`, 56e), so a page left on Messages after an
+      // unlock doesn't wait for Home's.
       const off: Array<{ name: string; register: RegisterHex }> = [];
       for (const p of on ? turnedOff : [...pairs, ...turnedOff, ...view]) {
         const key = pairKey(p.name, p.register);
@@ -5498,6 +5507,7 @@ export class MessagingService {
         held.behind = true;
         changed = true;
       }
+      if (viewless) this.readView(network);
       // A turn-off whose choice the inbox now holds (or the switch off, which takes every one) is in the queue now; one
       // whose choice isn't written yet stays, for the pass after it.
       const intents = held.intents.filter((k) => on && taking.has(k));
@@ -5520,6 +5530,41 @@ export class MessagingService {
       await this.unmarkIfDone(network, held);
       return held.queue.some((q) => q.after <= now && q.parked === undefined && (q.withdraw || on));
     });
+  }
+
+  /**
+   * Asks for the reading of `network`'s contract, for a withdrawals' pass with the switch off and no kept view (chunk
+   * 56's 56e; the 55h live run, where a page left on Messages after an unlock said it was still making sure until Home's
+   * reading landed). The same read Home makes (`ownSeedelfs(read)`, contract-scan.ts `readContractView`): the whole
+   * contract, whichever Seedelfs are the wallet's, which keeps the view as Home's does. Only a mark of the wallet's own
+   * starts it, never an envelope (W1), and only with the switch off: on, nothing waits on a view. One at a time, once
+   * for each unlock it keeps a view in, and no sooner than VIEW_AGAIN_MS after one that didn't. Outside the service's
+   * queue, so it never holds a press up. Once it lands in the same unlock, the switch still off, the copy is read on to
+   * the list's end, whose pass then finds every Seedelf of the wallet's own (`listNow`), and the first withdrawal posted.
+   */
+  private readView(network: NetworkName): void {
+    const opened = this.opened();
+    const last = this.viewReads.get(network);
+    if (last && last.opened === opened && (last.running || this.mono() - last.at < VIEW_AGAIN_MS)) return;
+    const asked = { opened, at: this.mono(), running: true };
+    this.viewReads.set(network, asked);
+    this.behind(
+      (async () => {
+        try {
+          await this.deps.ownSeedelfs(network, true);
+        } catch (e) {
+          if (isTrap(e)) throw e;
+          return;
+        } finally {
+          asked.running = false;
+          asked.at = this.mono();
+        }
+        if (this.opened() !== opened || (await this.isOn(network))) return;
+        await this.readList(network).catch(quietly);
+        await this.postCertificates(network).catch(quietly);
+        this.notify(network);
+      })(),
+    );
   }
 
   /**

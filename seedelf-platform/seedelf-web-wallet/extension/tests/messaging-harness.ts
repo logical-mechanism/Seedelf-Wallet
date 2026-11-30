@@ -59,6 +59,8 @@ export interface Party {
   kept?: Array<{ name: string; register: RegisterHex }>;
   /** What a read of the contract does instead of answering: throw. */
   readFails?: unknown;
+  /** false: a read of the contract keeps no view (the session refused it); otherwise it keeps the one it read, as sw.ts's does. */
+  readKeeps?: boolean;
   /** What any look at the wallet's Seedelfs does instead of answering, kept view or read: throw. */
   ownFails?: unknown;
   /** What a read of the contract for reveals does instead of answering: throw. */
@@ -320,6 +322,11 @@ function service(p: Omit<Party, "messaging" | "restart">, relay: FakeRelay, dire
         p.freshReads++;
         p.trace.push("chain own");
         if (p.readFails) throw p.readFails;
+        // A read keeps the view it read, as contract-scan.ts's does, unless the test holds it back (`readKeeps`).
+        if (p.readKeeps !== false) {
+          p.keptView = true;
+          p.kept = undefined;
+        }
       }
       return read ? p.own : p.keptView ? (p.kept ?? p.own) : undefined;
     },
