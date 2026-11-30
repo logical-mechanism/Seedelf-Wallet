@@ -161,10 +161,10 @@ export class MintService {
    * the Seedelf under is kept first, sealed, read from its own bytes: the one
    * pair Seedelf Messaging shows as made here (minted-by.ts `mintedAt`, the
    * 1.10.0 gate's W8), listed only once its own switch is turned on (the 55h
-   * gate's W8). Then, once that's kept, who paid,
+   * gate's W8). Then who paid, whether or not the pair could be kept (56e),
    * naming the public account when one did, so removing the Seedelf defaults
    * to that side and warns if the wallet has since moved to another account
-   * (minted-by.ts); where the pair couldn't be kept, Remove asks (f6).
+   * (minted-by.ts).
    */
   async submit(network: NetworkName, txHash: string): Promise<PendingTx> {
     const { wallet, session, store } = this.deps;

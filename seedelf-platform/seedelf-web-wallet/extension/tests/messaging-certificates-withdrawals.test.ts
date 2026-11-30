@@ -1307,6 +1307,32 @@ describe("the wallet's own rate limit, which no lane waits on (chunk 54's *Befor
     delete relay.limit;
   });
 
+  it("one held back at its first page leaves a whole copy whole, and the next run reads it (56e's review)", async () => {
+    const relay = checkedRelay();
+    const bob = await party(24, relay, new Map(), BOB_SEEDELF);
+    await turnOn(bob);
+    const theirs = strangers(strange("7d00", 0)).certificates[0]!;
+    relay.putCertificate("preprod", theirs);
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    expect((await listOf(bob)).behind).toBe(false);
+    // One pool page a window: the list's first page would wait.
+    relay.limit = new RateLimit(PAGE_UNITS, 30_000, () => clock.now, async (ms) => {
+      clock.now += ms;
+    });
+    const listReads = () => bob.trace.filter((s) => s.startsWith(`GET ${CERTIFICATES}`)).length;
+    bob.trace.length = 0;
+    await alarm(bob);
+    expect(listReads()).toBe(0);
+    expect((await listOf(bob)).behind).toBe(false);
+    delete relay.limit;
+    clock.now += 30_000;
+    await bob.wallet.touch();
+    await alarm(bob);
+    expect(listReads()).toBeGreaterThan(0);
+    expect((await listOf(bob)).certificates).toContain(theirs);
+  });
+
   it("a press waits for the limit before its lane, then reads the list to its end", async () => {
     const relay = checkedRelay();
     const directory = new Map<string, RegisterHex>();

@@ -311,11 +311,11 @@ describe("one grid for every page (round 5, risk 3)", { timeout: 300_000 }, () =
 });
 
 describe("a slow lane can't shut the gate (chunk 54's *Before Messages opens on mainnet*; chunk 56's 56e)", { timeout: 300_000 }, () => {
-  // The lanes' starts, from the page shown: at 8 s a page, the first period had the gate open as the page was shown, so
-  // its tick is read; from then on each lane ends inside the next tick's margin with the gate shut since the tick before,
-  // and that tick is skipped. At 18 s, the tick in the lane's middle has no poll, and the one it ends near is skipped.
+  // The lanes' starts, from the page shown: at 8 s a page, each lane ends inside the next tick's margin with no lane's end
+  // since the tick before leaving the gate open, and that tick is skipped. At 18 s, the tick in the lane's middle has no
+  // poll, and the one it ends near is skipped.
   for (const [slow, lanes] of [
-    [8000, [0, 10_000, 30_000, 50_000, 70_000]],
+    [8000, [0, 20_000, 40_000, 60_000]],
     [18_000, [0, 30_000, 60_000]],
   ] as const) {
     it(`a relay that takes ${slow / 1000} s to answer a page: a tick skipped after each lane, the gate open between, the backlog taken`, async () => {

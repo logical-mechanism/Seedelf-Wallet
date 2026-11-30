@@ -391,12 +391,16 @@ describe("the take record's room, with its counts at their most (round 4's revie
     const saved = measured.writes.find((w) => (w.batches?.length ?? 0) > 0)!;
     expect(saved).toBeDefined();
     const length = new TextEncoder().encode(JSON.stringify(saved)).length;
-    const counts = ',"unopened":9007199254740991,"noRoom":9007199254740991,"seen":9007199254740991'.length;
+    const three = ',"unopened":9007199254740991,"noRoom":9007199254740991,"seen":9007199254740991'.length;
+    const counts = three + ',"keptSeen":9007199254740991'.length;
     // Room for the read with no counts: not saved, since a count added later would pad it past its room. Taken all the
     // same, from memory.
     const tight = await oneRead(length);
     expect(tight.writes.every((w) => (w.batches?.length ?? 0) === 0)).toBe(true);
     expect(tight.texts.at(-1)).toBe("in:one more");
+    // Room for all but `keptSeen` at its most (56e's Dismiss of what couldn't be kept): not saved either (56e's review).
+    const short = await oneRead(length + three);
+    expect(short.writes.every((w) => (w.batches?.length ?? 0) === 0)).toBe(true);
     // Room for it with every count at its most: saved.
     const roomy = await oneRead(length + counts);
     expect(roomy.writes.some((w) => (w.batches?.length ?? 0) > 0)).toBe(true);

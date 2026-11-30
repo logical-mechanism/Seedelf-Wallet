@@ -222,6 +222,7 @@ import {
   DAY_READ_MAX_MS,
   LIST_PAGE_UNITS,
   PAGES_A_SYNC,
+  POST_UNITS,
   POST_WAIT_MAX_MS,
   type PostAnswer,
   relayAnswered,
@@ -713,7 +714,8 @@ export interface MessagingDeps {
   /**
    * The Seedelfs under the wallet's key on `network`, each with its register now. `read`: the contract read now,
    * what's new in it, which throws if it can't be; otherwise only the view the last reading kept, with no request,
-   * undefined when none is kept. No sync ever reads (W1): only a press of the user's does (`reveal`). `admit`: the kept
+   * undefined when none is kept. No sync ever reads (W1): a press of the user's does (`reveal`), and so does a switch-off
+   * pass with no kept view, which a mark of the wallet's own starts, never an envelope (`readView`, 56e). `admit`: the kept
    * view's call into the wallet's queue takes it as `Wallet.withKeys`'s (round 5).
    */
   ownSeedelfs: (network: NetworkName, read: boolean, admit?: Admit) => Promise<Array<{ name: string; register: RegisterHex }> | undefined>;
@@ -1879,8 +1881,12 @@ export class MessagingService {
    * the margin of (`skipNear`, chunk 56's 56e), which no poll reads at and the gate doesn't wait for.
    */
   private grid?: { at: number; served: number; skip?: number };
-  /** When the gate last opened (monotonic ms): what `skipNear` asks of the period before a tick. */
-  private gateOpenedAt = Number.NEGATIVE_INFINITY;
+  /**
+   * When the gate last opened by the lanes and the pages' grid alone (monotonic ms): the last lane running ended with no
+   * tick of the grid within the margin (`skipNear`). Never set by who passes the gate, which the runner does more often
+   * when it has something to take (56e's review).
+   */
+  private laneOpenAt = Number.NEGATIVE_INFINITY;
   /** The alarms' next ticks (monotonic ms) as last read (`ticks`), and when they were read. */
   private alarmTicks?: { ticks: Tick[]; read: number };
   /** Change notices held while a lane runs or a tick is near (`notify`), by network: sent once the gate opens. */
@@ -4301,7 +4307,7 @@ export class MessagingService {
       throw e;
     }
     // Nothing read until the wallet's own Seedelfs on this network are known from its view of the contract, kept by the
-    // wallet's own reads of it (Messages never reads it, W1), once for this copy (review 4's #5): so the room never lets
+    // wallet's own reads of it (Messages reads it only at a press, or for a switch-off pass with no view: `readView`, W1), once for this copy (review 4's #5): so the room never lets
     // one go unknown, and no read is ever made again for one. Asked again at the next sync.
     if (!held.viewed) {
       await this.askList(network);
@@ -4313,6 +4319,8 @@ export class MessagingService {
       held.fromTop = true;
       changed = true;
     }
+    /** A page the wallet's own rate limit held back (56e): the read ends there, no part of the list for it alone. */
+    let heldBack = false;
     let read: ListRead = "failed";
     /** The Seedelfs the copy holds a certificate of, where the copy's room let some go by no name (`evictedAll`). */
     let present: Set<string> | undefined;
@@ -4324,10 +4332,12 @@ export class MessagingService {
         page = await relay.certificates(cursor, () => (on ? this.mayAsk(network) : this.pinned(pin)));
       } catch (e) {
         await this.relayRefused(network, e);
-        // The wallet's own rate limit, which no lane waits on (56e): the read stops there, part of the list, and the
-        // next one reads on; a press says the list is still being read.
+        // The wallet's own rate limit, which no lane waits on (56e): the read stops there, and the next one reads on; a
+        // press says the list is still being read. Part of the list only where it moved: one held back at its first
+        // page leaves the copy as it was (56e's review).
         if (e instanceof RelayHeldBack) {
           read = "more";
+          heldBack = true;
           break;
         }
         if (e instanceof RelayDown) {
@@ -4391,7 +4401,7 @@ export class MessagingService {
     }
     // Where the read stopped with more to read, or failed after a page that said more follows, the copy is part of the
     // list; at its end, the whole of it.
-    const behind = read === "more" || (read === "failed" && moved) ? true : read === "ended" ? false : held.behind;
+    const behind = heldBack && !moved ? held.behind : read === "more" || (read === "failed" && moved) ? true : read === "ended" ? false : held.behind;
     const was = held.behind;
     if (behind !== held.behind) {
       held.behind = behind;
@@ -4410,7 +4420,7 @@ export class MessagingService {
     }
     // Part of the list: the next sync reads on, whatever this unlock read before (W-A). Whole again where a mark stands:
     // the withdrawals set right on the whole copy, as a pass on part of it left them (`reconcile`), and the first posted.
-    if (behind) await this.askList(network);
+    if (behind || heldBack) await this.askList(network);
     else if (was && (await this.markOf(network))) {
       this.behind(
         this.reconcile(network)
@@ -5597,7 +5607,7 @@ export class MessagingService {
    * contract, whichever Seedelfs are the wallet's, which keeps the view as Home's does. Only a mark of the wallet's own
    * starts it, never an envelope (W1), and only with the switch off: on, nothing waits on a view. One at a time, once
    * for each unlock it keeps a view in, and no sooner than VIEW_AGAIN_MS after one that didn't. Outside the service's
-   * queue, so it never holds a press up. Once it lands in the same unlock, the switch still off, the copy is read on to
+   * queue, so it never holds a press up, and once the gate opens. Once it lands in the same unlock, the switch still off, the copy is read on to
    * the list's end, whose pass then finds every Seedelf of the wallet's own (`listNow`), and the first withdrawal posted.
    */
   private readView(network: NetworkName): void {
@@ -5609,6 +5619,9 @@ export class MessagingService {
     this.behind(
       (async () => {
         try {
+          // Off the lanes and the ticks' margins, as every call of Messages' into the wallet's queue outside a lane is
+          // (56e's review): the read's own turns in it, a batch of the contract's rows each, start no sooner.
+          await this.gate();
           await this.deps.ownSeedelfs(network, true);
         } catch (e) {
           if (isTrap(e)) throw e;
@@ -5888,7 +5901,12 @@ export class MessagingService {
       throw new NotListedYet();
     }
     // Posted first, so the reader's check can find it; an answer that doesn't come leaves it waiting, for the next lane.
-    if (found.post) await this.postCertificates(network);
+    // The press waits for the rate limit before the post's lane, never in it (56e's review), so the limit never makes
+    // it say the Seedelf is still being listed.
+    if (found.post) {
+      await this.deps.relay(network).ready(POST_UNITS);
+      await this.postCertificates(network);
+    }
     const held = this.lists.get(network);
     const listed = held ? this.goodFor(network, held, name, register).get(found.mine) : undefined;
     if (listed) return listed;
@@ -6052,16 +6070,23 @@ export class MessagingService {
    * about 7 to 10 s, or 17 to 20 s, to answer a page ends every lane inside the next tick's margin, and the gate stays
    * shut for as long: no press taken, nothing taken in. With it, the pages read every other tick while the relay is that
    * slow, and every tick again once it isn't; a lane that ends near a tick in a period the gate opened in (a page shown
-   * just before it) skips nothing. What decides it is when lanes end, the grid and the gate, never what a lane found.
-   * The alarm's minute isn't skipped: it comes once a minute.
+   * just before it) skips nothing. What decides it is when lanes end and the grid's ticks alone (`laneOpenAt`), never
+   * what a lane found, nor whether the runner had anything to do after it: the runner passes the gate more often when it
+   * has the key's envelopes to take, so the gate's own passes would tell the relay that (56e's review). Nor the alarms'
+   * ticks, which the worker reads from Chrome only as the gate is passed. The alarm's minute isn't skipped: it comes once
+   * a minute.
    */
   private skipNear(): void {
     const grid = this.grid;
     if (!grid) return;
+    const now = this.mono();
     const next = this.pageTicks()[0];
-    if (next === undefined || next.at - this.mono() > this.margin()) return;
-    if (this.gateOpenedAt >= next.at - MESSAGING_SYNC_EVERY_MS) return;
-    grid.skip = Math.round((next.at - grid.at) / MESSAGING_SYNC_EVERY_MS);
+    if (next !== undefined && next.at - now <= this.margin() && this.laneOpenAt < next.at - MESSAGING_SYNC_EVERY_MS) {
+      grid.skip = Math.round((next.at - grid.at) / MESSAGING_SYNC_EVERY_MS);
+    }
+    // The gate opens here, by the grid: no lane runs, and its next tick (the one after a skipped one) isn't near.
+    const after = this.pageTicks()[0];
+    if (after === undefined || after.at - now > this.margin()) this.laneOpenAt = now;
   }
 
   /** Forgets each page not heard from for two periods and TICK_GRACE_MS (gone, or hidden), and the grid with the last. */
@@ -6170,7 +6195,6 @@ export class MessagingService {
       const now = this.mono();
       const near = ticks.filter((t) => t.at - now <= this.margin());
       if (!near.length) {
-        this.gateOpenedAt = now;
         this.deps.observe?.("gate");
         return;
       }
@@ -6681,9 +6705,15 @@ export class MessagingService {
         if (batch.epoch !== this.epochOf(network)) return;
         const held = await this.takesOf(network, batch.pin);
         const appended: Takes = { ...held, batches: [...held.batches, { ...(batch.to !== undefined ? { to: batch.to } : {}), envelopes: fresh }] };
-        // Within the room with both counts at their most digits (round 4's review, #3): the writes after this one only
-        // drop reads or add to a count, so none pads the record past its room while this read is still in it.
-        const most = { ...appended, unopened: Number.MAX_SAFE_INTEGER, noRoom: Number.MAX_SAFE_INTEGER, seen: Number.MAX_SAFE_INTEGER };
+        // Within the room with every count at its most digits (round 4's review, #3; 56e's `keptSeen` too): the writes after
+        // this one only drop reads or add to a count, so none pads the record past its room while this read is still in it.
+        const most = {
+          ...appended,
+          unopened: Number.MAX_SAFE_INTEGER,
+          noRoom: Number.MAX_SAFE_INTEGER,
+          seen: Number.MAX_SAFE_INTEGER,
+          keptSeen: Number.MAX_SAFE_INTEGER,
+        };
         if (takesJsonLength(most) > (this.deps.takeRoomBytes ?? TAKE_ROOM_BYTES)) return;
         try {
           await this.writeTakes(network, held, appended);
