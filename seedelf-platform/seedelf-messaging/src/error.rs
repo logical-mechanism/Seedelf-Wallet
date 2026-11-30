@@ -63,7 +63,7 @@ pub enum Error {
     UnexpectedMessage,
     /// Starting a conversation with a register of one's own key.
     OwnRegister,
-    /// A chain counter would pass `u32::MAX`.
+    /// A chain counter would pass `u32::MAX`, or the requests' number `u64::MAX`.
     ChainExhausted,
     /// Stored session state that doesn't parse or isn't consistent.
     InvalidState,

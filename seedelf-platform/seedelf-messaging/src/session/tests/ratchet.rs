@@ -412,3 +412,21 @@ fn counters_never_wrap() {
     assert_eq!(p.a.send_with(b"m", &mut p.draw), Err(Error::ChainExhausted));
     assert_eq!(p.a.to_bytes(), before);
 }
+
+/// The count of missing messages stops at its top and never wraps (chunk
+/// 56's 56e): the crate builds with no overflow checks in the wallet.
+#[test]
+fn the_lost_count_never_wraps() {
+    let mut p = pair("lost top");
+    // One skipped: its key waits.
+    p.a.send_with(b"early", &mut p.draw).unwrap();
+    let later = opened(&p.bob, &p.a.send_with(b"later", &mut p.draw).unwrap());
+    p.b.receive_with(&later, T, &mut p.draw).unwrap();
+    assert_eq!(p.b.ratchet.skipped.len(), 1);
+    p.b.ratchet.lost = u64::MAX;
+    assert_eq!(p.b.missing(), u64::MAX);
+    p.b.ratchet.expire(T + SKIPPED_KEY_LIFETIME + 1);
+    assert_eq!(p.b.ratchet.skipped.len(), 0);
+    assert_eq!(p.b.ratchet.lost, u64::MAX);
+    assert_eq!(p.b.missing(), u64::MAX);
+}

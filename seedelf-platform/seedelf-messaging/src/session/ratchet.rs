@@ -610,7 +610,8 @@ impl Ratchet {
         if self.skipped.len() > MAX_STORED_SKIPPED {
             let excess = self.skipped.len() - MAX_STORED_SKIPPED;
             self.skipped.drain(..excess);
-            self.lost += excess as u64;
+            // A count that stops at its top, never wraps (chunk 56's 56e): the crate builds with no overflow checks.
+            self.lost = self.lost.saturating_add(excess as u64);
         }
     }
 
@@ -619,6 +620,8 @@ impl Ratchet {
         let before = self.skipped.len();
         self.skipped
             .retain(|key| now <= key.stored_at.saturating_add(SKIPPED_KEY_LIFETIME));
-        self.lost += (before - self.skipped.len()) as u64;
+        self.lost = self
+            .lost
+            .saturating_add((before - self.skipped.len()) as u64);
     }
 }

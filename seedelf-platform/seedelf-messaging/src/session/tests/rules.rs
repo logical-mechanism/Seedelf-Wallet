@@ -399,3 +399,41 @@ fn only_a_side_can_continue() {
         Some(p.a.cid())
     );
 }
+
+/// The requests' numbers never wrap (chunk 56's 56e): at the last, a new
+/// request is refused and the record stays as it was.
+#[test]
+fn the_requests_number_never_wraps() {
+    let (alice, bob) = (key("alice"), key("bob"));
+    let mut draw = Seeded::new("seq top");
+    let mut a = start(&alice, &handle("bob", "h"), T, &mut draw);
+    let envelope = a.send_with(b"hi", &mut draw).unwrap();
+    let mut bytes = Requests::new().to_bytes();
+    bytes[1..9].copy_from_slice(&u64::MAX.to_be_bytes());
+    let mut inbox = Inbox::from_parts(
+        Vec::new(),
+        Requests::from_bytes(&bytes).unwrap(),
+        Tombstones::new(),
+    )
+    .unwrap();
+    inbox.set_first_contact_bits(test_inbox().first_contact_bits());
+    let before = inbox.requests().to_bytes();
+    assert_eq!(
+        inbox.receive(&bob, &own_handles(&bob), &envelope, T),
+        Err(Error::ChainExhausted)
+    );
+    assert_eq!(inbox.requests().to_bytes(), before);
+    // One below it still takes one in.
+    bytes[1..9].copy_from_slice(&(u64::MAX - 1).to_be_bytes());
+    let mut inbox = Inbox::from_parts(
+        Vec::new(),
+        Requests::from_bytes(&bytes).unwrap(),
+        Tombstones::new(),
+    )
+    .unwrap();
+    inbox.set_first_contact_bits(test_inbox().first_contact_bits());
+    assert!(matches!(
+        inbox.receive(&bob, &own_handles(&bob), &envelope, T),
+        Ok(Received::Request { new: true, .. })
+    ));
+}

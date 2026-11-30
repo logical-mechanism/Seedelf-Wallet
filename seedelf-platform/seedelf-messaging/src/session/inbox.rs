@@ -710,10 +710,16 @@ impl Inbox {
             }
             first.replaces.map(|old| self.judge(key, first, old))
         };
+        // The requests' numbers never wrap (chunk 56's 56e): one past the last refuses, leaving the record as it was.
+        let next_seq = self
+            .requests
+            .next_seq
+            .checked_add(1)
+            .ok_or(Error::ChainExhausted)?;
         let (_, mut results) = Conversation::accept_with(key, &[(opened, now)], draw)?;
         let plaintext = results.remove(0)?;
         let seq = self.requests.next_seq;
-        self.requests.next_seq += 1;
+        self.requests.next_seq = next_seq;
         self.requests.list.push(Request {
             seq,
             first: first.clone(),
