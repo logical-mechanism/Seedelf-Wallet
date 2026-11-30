@@ -8,7 +8,7 @@ A Seedelf wallet has two secret scalars from one recovery phrase. The Seedelf ke
 
 This document:
 - §1 says why two keys still need an argument, and §2 how much of NIST's rule against reuse is now kept;
-- §3 sets out the setting, §4 lists every use of each key, crate by crate, and where each is to live once Messages has a context of its own (§4.4, chunk 56), and §5 states the rules every use must keep;
+- §3 sets out the setting, §4 lists every use of each key, crate by crate, and where the keys live (§4.4), and §5 states the rules every use must keep;
 - §6 and §7 give a theorem in three parts and its proof, game by game, in the random-oracle model, and §7.4 says what became of the one-key proof's weakest step;
 - §7.5 says which steps are new, §8 what isn't covered, §9 the gaps found and which key each concerns now, and §10 how to keep it true and which tests hold it.
 
@@ -60,8 +60,8 @@ The one-key design broke this rule on purpose: x proved spending and established
   - the power to pose to the wallet's user as anyone (key-compromise impersonation), a reveal included. The thief proves the reveal's branch 2 with the reader's own x_m, so the wallet shows "Verified ⟨N⟩" for any Seedelf with a good certificate. That could mislead the user into a payment, but it forges none (Part B);
   - the wallet's listings: the thief computes each listed certificate's m_S and knows which are the wallet's, and can withdraw them as often as the wallet posts them, until the relay lists that Seedelf no more for a while (§21.7). x_m can't be rotated yet, so only a new phrase leaves a stolen one behind.
 
-  The bug bounty covers a flaw in Messages that exposes the Seedelf key (SECURITY.md). After the split, that's a flaw in the certificate's x half or in rule 8.
-- **Preprod stays apart from mainnet.** x_m is per network, so a flaw found on preprod reads no mainnet message. That holds against a flaw in the cryptography. Against a memory-level one it holds once 56c is built, which gives each network's x_m a worker of its own (§4.4); until then both sit in one instance. x is the same on every network.
+  The bug bounty covers a flaw in Messages that exposes the Seedelf key (SECURITY.md). After the split, that's a flaw in the certificate's x half or in rule 8, or a memory-level bug (§8).
+- **Preprod stays apart from mainnet.** x_m is per network, so a flaw found on preprod reads no mainnet message. That holds against a flaw in the cryptography, not against a memory-level one: both networks' x_m sit in one instance, beside x (§4.4, §8). x is the same on every network.
 
 **What it still gives up:**
 - **Key separation inside Messages:** a flaw in any of x_m's uses reaches all of them.
@@ -207,64 +207,20 @@ Built in 55b (protocol.md §21.4). For a Seedelf N of the wallet's own, with reg
 - **The certificate's x half:** k_x is keyed by x alone.
 - **The Seedelf's register** (g_S, u_S): an input to h_S and bytes in a statement, never multiplied by x_m.
 
-### 4.4 Where the keys live (chunk 56: designed in 56b, built in 56c)
+### 4.4 Where the keys live: one instance holds both
 
-The owner's call, a gate for mainnet (2026-11-28): "Separate them, spending wasm and the messaging wasm. Good gate for mainnet." Until 56c is built, as in 1.10.0, x and x_m sit in one WebAssembly instance, in the service worker's heap with Messages' JavaScript (§8). This section is the design 56c builds, as 56b's review left it (2026-11-29). The extension's side of it, with Chrome's rules and the checks of them, is architecture.md's *Messages' own context* (the web wallet's docs).
+- **Every key is in one WebAssembly instance** while the wallet is unlocked: x, the Cardano account's and the one-time keys, and x_m for each network Messages is open on (the web wallet's wallet.ts, `derive` and `Keys`). The instance is the service worker's, and Messages' JavaScript shares the service worker's heap with the spending code. So rule 8 is held by types and by the worker's code (§5.4), not by memory. A lock frees the keys and zeroes the instance's memory (wasm.ts `renewWasm`), and a trap gets a fresh instance (`freshWasm`).
+- **Messages' own instance was designed, then dropped before it was built** (chunk 56, 2026-11-29). The owner had taken it as a gate for mainnet on 2026-11-28 ("Separate them, spending wasm and the messaging wasm. Good gate for mainnet."): Messages in workers of its own, one for each network, each with its own instance holding that network's x_m alone, so that a memory-level bug in Messages couldn't reach x. 56b designed it and had it reviewed (#427), and 56c stopped part way through building it. The owner, on it: "only real risk counts". Why it guards almost nothing:
+  - **x meets strangers' bytes in blst anyway.** Every register at the wallet contract is 96 bytes that anyone can put there, for a minimum-ADA output. It reaches every wallet's funds scan, Messages on or off. The scan decodes each register with blst and multiplies it by x (`Register::is_owned`, seedelf-crypto/src/register.rs:185, for every contract UTxO: the extension's balances.ts `ownedUtxos` and contract-scan.ts). So a blst bug of the kind Messages' own instance was meant to wall off reaches x through the chain, with it or without it.
+  - **Little else is left to guard.** seedelf-messaging forbids `unsafe` (src/lib.rs:33), so its layouts are read in safe Rust, and blst is the module's only C. What Messages alone hands to code that isn't memory-safe is blst's hash-to-curve over one short, bounded message (`Seedelf::base`), scalar parsing, and a few `unsafe` lines in the AES crates.
+  - **A trap is contained already.** A trapped envelope locks the wallet once, then its network stops until Try again steps over it (W9, the web wallet's architecture.md).
+  - **It would have added risk of its own:** x_m's bytes leaving WebAssembly at every unlock, a second wipe sequence, and new trap handling. Those are new code around the keys, with no audit, and likelier to go wrong than the bug they guard against.
+- **The limit:** a memory-level bug in the module, reached by a stranger's register on chain or by a stranger's bytes in Messages, reaches x and every x_m in the instance (§8).
+- **When to look again:** if Messages ever hands strangers' bytes to code that isn't memory-safe and that the funds scan doesn't already run, such as a media decoder. The design, as 56b's review left it, is at commit 73185463:
 
-**Three parts** [choice]:
-- **The spending side** is the service worker and its instance, as now. It holds x, the Cardano and one-time keys, the store key while it seals, and the vault's entropy in session storage. It holds x_m too, for each network Messages may use, to make certificates and to hand over. It parses nothing a stranger sent for Messages: no envelope, list entry, certificate it didn't make, or reveal.
-- **Messages' workers:** one dedicated worker for each network whose x_m has crossed, each with its own instance of the same module and that network's x_m alone, made from the bytes the spending side hands it. Each does its network's uses 1m, 4 to 7m, 10 and 12, every certificate check, and every fetch of its relay pool. They're the side a flaw in Messages would hand an attacker, and the side this section keeps from x. A worker has no `chrome` and no `navigator.serviceWorker`, and reaches nothing but its document, by `postMessage`.
-- **The offscreen document** that starts them belongs to the spending side, not to Messages. Chrome gives it `chrome.runtime`. So a document running an attacker's code could open the wallet's UI port and be served as a wallet page, or hear the pages' own requests, a password or the phrase among them (56b's review). It's therefore a bare relay, and it stays one [choice]:
-  - it has no imports and no code of its own beyond the relay;
-  - it registers no `chrome.runtime` listener;
-  - it opens no frame, tab or window;
-  - it passes every message on as it came, a structured clone that it never spreads, merges or reads.
+      git show 73185463:seedelf-platform/seedelf-messaging/docs/joint-security.md
 
-  Its rules are tested (§10). A worker reaches it only by `postMessage`, whose data it never interprets.
-
-**What crosses between Messages' workers and the spending side:**
-- **x_m, as 32 bytes,** from the spending side to that network's worker alone, once for each life of the document. It crosses only for a network whose switch is on or whose withdrawals are owed, by the spending side's own records (below). It goes in a transferred buffer, so the sending heap keeps no copy of it (§8 says what copies remain).
-- **Never** the phrase, the entropy, the store key, x, anything derived from x, or anything that identifies the wallet's keys. No phrase pin crosses either. The pin Messages uses now is a one-time account's key hash, which shows on chain, so the life's token (below) stands in for it.
-- **A certificate:** asked for by name, answered with its bytes (below).
-- **Nothing else of either key.** Every other answer is public data (a register, a certificate's bytes), a record Messages itself keeps, or a yes or no about the wallet's state.
-
-**Two new bindings,** each in the wasm README's table:
-- **`messagingKeyBytes(key)`,** on the spending side: x_m's 32 bytes, big-endian, in a new JavaScript buffer built from the key's own allocation, which the caller wipes once it has crossed. It's a function that takes a `MessagingKey`, not a method. wasm-bindgen checks an argument's class, but not a method's receiver, so a method could be run on a `SeedelfKey`. 56b's review showed the confusion: `SeedelfKey.prototype.baseRegister.call(messagingKey)` returned [x_m]G, so an export method run that way would give x. `SeedelfKey` has no export of its key.
-- **`MessagingKey.fromBytes(bytes, network)`,** in Messages' workers: it refuses 0 and any value ≥ q, overwrites its input before it returns, and gives a key with no funds method, as `fromEntropy` does.
-
-**What a worker may ask the spending side, and nothing else** [choice, each]. The spending side reads each request as it would a stranger's: its shape, types and names checked before anything acts on it, inside the turn of the wallet's queue it runs in, as `admitted` and `Wallet.opened` check today. The records it's handed it seals as bytes it never parses.
-- **A certificate for a Seedelf, by name,** on the worker's own network.
-  - The spending side takes the register from its own view of the wallet's Seedelfs. It certifies only a Seedelf the user turned on, by its own record of the screens' presses (W8). A name it doesn't hold, or one never turned on, is refused, and while it has no view it answers "not yet".
-  - It never takes a register, a point or bytes from the request. So x meets only registers the spending side found itself (rule 1), and no request asks whether a register is x's (rule 4).
-  - So a worker can't list a Seedelf its user never turned on, such as one a stranger minted at a sum of the wallet's registers (§8).
-  - The answer names the register certified, and the worker compares it with its own.
-- **The chain reads Messages makes now:** the wallet's own Seedelfs on its network (the kept view, or a read at a press), a Seedelf's register by name, and, for a reveal's check, the registers a whole read gives the names asked. So a worker learns which registers are the wallet's, as Messages needs (§8). Of the mint's records, it learns which Seedelfs this browser minted and under which register, never who paid.
-- **Its storage, by name:**
-  - its network's records (`PRIVATE_RECORDS`' `messaging*` families, and its conversations), sealed and opened by the spending side under the store key, and its session keys under `seedelf.messaging.`;
-  - any other name is refused, and the store key never crosses;
-  - the spending side holds Messages' budget and the area's reserve itself (W7, W11), and refuses a write past either, whatever the worker counts. So no worker can fill the area that a payment's write-ahead or Lovejoin's records need.
-- **The mint's shared records** it writes now, by narrow requests the spending side applies itself (a register remembered for a Seedelf, a Remove's mark cleared): never a write of a whole record.
-- **Its alarm,** and **a note that its messages changed,** which the spending side passes to the screens.
-
-**What a worker can't ask** [choice]: to set a switch, to turn a Seedelf on, or to mark withdrawals owed. The spending side keeps those gates itself, from the screens' presses:
-- a switch's state;
-- which Seedelfs are turned on;
-- a network's owed withdrawals, set by a switch's turn-off, a Seedelf's turn-off and a Seedelf's removal, and cleared when that network's worker reports its queue empty. A clear can only lessen what crosses.
-
-So a worker a flaw took over can't make another network's x_m cross, and can't keep its own after the user's switch.
-
-**What the spending side runs of Messages':** `MessagingKey.fromEntropy`, `messagingKeyBytes`, and `messagingCertificate`, whose maker checks the certificate before it returns it (§4.3). It runs no other `messaging*` export, so no stranger's bytes reach the instance that holds x.
-
-**Same-origin stores** [choice]. A worker shares the extension's origin, so its IndexedDB, CacheStorage, BroadcastChannels and Web Locks reach the service worker's and the pages'. Neither the spending side nor any page reads them, listens on one or takes one, but to delete Messages' IndexedDB at Remove wallet. A sweep test holds it (§10).
-
-**A life of the document** [choice]:
-- **Made** while the wallet is unlocked, when Messages needs it: at an unlock with a switch on, at a switch's turn-on, at a screen's Messages request, and while withdrawals are owed. Its workers start for the networks whose x_m may cross.
-- **Its token:** 32 random bytes the spending side draws for each life, kept in session storage (which a lock wipes) and in the document's URL.
-  - The spending side finds the document's `Client` by it.
-  - Every message carries it, and the spending side checks it in the queue turn its request runs in. A message of another life is refused, so a write asked before a lock, or before Remove wallet and a restore, never lands in the next one's storage.
-  - A document the spending side finds at its own start, with another token or none kept, is closed.
-- **Ended:** a worker that traps is ended, and started again at its network's next tick, with the wallet still unlocked (x isn't in its instance). The document is closed at a lock, at Remove wallet, and once no network has anything to do.
-- **At a lock,** the spending side asks each worker to free its x_m and zero its instance's memory, and waits for that a bounded time (one second [choice]). It then closes the document whether or not they answered, and the workers go with it. The lock never waits longer for Messages.
+  56c's unfinished code is on the branch `web-wallet/messaging-mainnet-isolation`, a record never merged.
 
 ## 5. The rules
 
@@ -424,7 +380,7 @@ There's no pairing anywhere either key is used. A public [x]h or [x_m]h in G2 wo
 - **A WebAssembly class of its own,** `MessagingKey` (wasm/src/lib.rs:7067), holds x_m and its network, with no funds method: no `isOwned`, no `createProof`, no `baseRegister`, no one-time key. Every `messaging*` export that takes a key takes it alone, but `messagingCertificate` (:8443).
 - **The certificate's maker is the only function that takes both keys,** and it refuses when x_m = x (`SameKey`, session/certificate.rs:167–169, the keys compared in constant time by `SecretKey::same_as`, keys.rs:68), the case (probability 1/q) in which the two keys would be one.
 - **The worker** hands every `messaging*` call `keys.messaging[network]` (wallet.ts:254), and `keys.seedelf` only to the certificate (messaging.ts:4830, :5708, :5728). Every `isOwned` caller in the extension uses `keys.seedelf` (§4.3). §10 says which tests hold all of it.
-- **By instance as well, once 56c is built** (§4.4): x never enters a Messages worker's instance or its heap. No binding exports x, and the spending side hands a worker only its network's x_m and certificates. The spending instance runs no `messaging*` export but `messagingCertificate`.
+- **Not by memory:** one instance holds both keys (§4.4), so a memory-level bug isn't covered (§8).
 
 ## 6. The theorem
 
@@ -647,20 +603,9 @@ This section's claim is new with this version. Both of 55a's attacks found it so
 
 ## 8. What this doesn't cover
 
-- **Memory-level bugs.** In 1.10.0, x and x_m live in the same WebAssembly instance (protocol.md §21.1), held the same way (x_m in a `MessagingKey`, freed and wiped at a lock: free_wipes_key.test.mjs), and Messages' JavaScript shares the service worker's heap with the spending code. A bug that reads the module's memory, or the worker's heap, reaches both, and Part B's attacker that holds x_m isn't one that reads them. Chunk 56 splits them (§4.4, built in 56c). Once it's built:
-  - **What the split covers:** a bug in a Messages worker's instance (blst or the crate, reading a stranger's envelope, list entry or reveal), or in its JavaScript, reads that instance and that worker's heap. That's its network's x_m, Messages' records as it holds them, and which registers are the wallet's. The engine keeps each instance in its own memory and each worker's heap apart, so such a bug reaches no x, entropy, store key or Cardano key, nor the other network's x_m. Across the channel it can ask only what §4.4 lists, and none of that gives a key.
-  - **What it doesn't cover:**
-    - malware, or a compromised browser;
-    - a bug that escapes the engine's own sandbox, or reads the process's memory (Spectre-style), since the service worker, the document and its workers may share the extension's process;
-    - a bug in the spending side's own code, which the split doesn't move, the offscreen document's included. A document that ran an attacker's code could be served as a wallet page, so its rules (§4.4) are what keep it out of an attacker's hands, and no worker can reach it but by `postMessage`.
-  - **The copies of x_m's bytes as they cross:**
-    - the buffer is built from the key's own allocation and transferred, not copied, then wiped once the key is made;
-    - what the glue copies into each instance's memory goes when that instance's memory is zeroed;
-    - a message between the service worker and the document passes through the browser's own process.
-
-    That's best effort, as for JavaScript's strings now (the web wallet's keys-and-accounts.md, *Lock and wipe*).
-
-  Those bugs are still hunted in review (the owner, 2026-11-26).
+- **Memory-level bugs.** x and x_m live in one WebAssembly instance (protocol.md §21.1, §4.4), held the same way (x_m in a `MessagingKey`, freed and wiped at a lock: free_wipes_key.test.mjs), and Messages' JavaScript shares the service worker's heap with the spending code. A bug that reads the instance's memory, or the worker's heap, reaches both keys, every network's x_m among them, and Part B's attacker that holds x_m isn't one that reads them.
+  - **A wall around Messages wouldn't keep such a bug from x.** The funds scan hands blst every register at the wallet contract, strangers' among them, and multiplies each by x, Messages on or off. So the instance of its own that chunk 56 designed for Messages was dropped (§4.4).
+  - **Those bugs are hunted in review** (the owner, 2026-11-26). Fuzzing the byte readers once under a memory checker, Messages' and the funds scan's alike, blst included, is offered for chunk 56's review.
 - **Side channels.** Timing, caches, and the WebAssembly engine, which promises nothing about timing (security.md, "Before production"). Whether the module's time depends on its key was measured on 2026-11-24, with x in Messages' roles, and nothing was found above the measurement's floor: security.md, *Assumptions*, says what was measured and what wasn't. It's to be measured again with x_m, now that it's built. The certificate's `SameKey` compares x and x_m byte by byte with no early exit (`SecretKey::same_as`, keys.rs:68), so its time doesn't depend on where the keys differ: that's the code's, not a promise of the engine's. The scan has no early return: it answers one digit an envelope, at the same cost whether the envelope is ours (the wasm's `scan`; `tag_matches` compares in constant time). What the wallet does next with one that is ours, opening it and taking it in, takes time a watcher can measure: a timing signal of the kind rule 4 counts.
 - **A data source that lies about a register.** A certificate is good for N only against N's register in the reader's own read of the contract (protocol.md §21.5). A source that lies about it can make an old certificate good again, a replay, or offer a made-up register beside a certificate its maker made. A writer then writes to the wrong M_S. That costs messages and spends nothing, since the writer pays nothing. It's the limit already accepted for paying by name (protocol.md §2).
 - **Re-certifying after a move is the user's action.** A Seedelf that moves gets its new certificate only when the user turns it on again (protocol.md §21.8). Were it automatic, a lying data source that showed a turned-on Seedelf at some other register would learn from whether the wallet posts whether that register is the wallet's: an ownership bit on x (rule 4), handed to whoever runs the source.
@@ -785,8 +730,7 @@ A new conversation's ID, its e_A and s_A and its first message's salt are all dr
 - `sk: Scalar`, `&Scalar`, `key.scalar()` and `SecretKey::from_scalar` in seedelf-crypto, seedelf-core, seedelf-messaging, seedelf-web-wallet/wasm/src and seedelf-cli/src;
 - `keys.seedelf`, `laneKey` and `seedelf.` in seedelf-web-wallet/extension/src/background;
 - `create_proof`, `prove_schnorr`, `one_time_key`, `convert::`, `G2`, `pairing`;
-- `MessagingKey`, `messaging_key_v1`, `hash_to_curve` and `Handle`, and every export that takes a `SeedelfKey`: only the certificate's may be a `messaging*` one;
-- once 56c is built (§4.4): `messagingKeyBytes`, `fromBytes`, `chrome.offscreen`, the offscreen document's code, both ends of the channel, and `indexedDB`, `caches`, `BroadcastChannel` and `navigator.locks` everywhere. The spending side's handler serves only §4.4's requests. Nothing in the spending side calls a `messaging*` export but the three §4.4 names, and nothing in it or in the pages reads Messages' same-origin stores.
+- `MessagingKey`, `messaging_key_v1`, `hash_to_curve` and `Handle`, and every export that takes a `SeedelfKey`: only the certificate's may be a `messaging*` one.
 
 Each hit is a use in §4's tables, a caller of one, or a new use, which needs this document first.
 
@@ -839,33 +783,6 @@ Each hit is a use in §4's tables, a caller of one, or a new use, which needs th
   - **exists:** no envelope, F or ratchet path reaches x, seedelf.rs `a_first_message_to_a_certified_handle_reads_with_the_messaging_key_alone`, the wasm's `a_first_message_is_taken_with_the_messaging_key_never_the_seedelf_key`, and messaging-certificates' "is the only key any messaging call is handed…"; `MessagingKey` with no funds method, and only `messagingCertificate` taking both classes, `messagingWithdrawal` among the rest, messaging-key.test.mjs "a MessagingKey has none of the funds methods, and only messagingCertificate takes both classes"; one key for both refused, as under rule 1 above; k_x never keyed by x_m, certificate_mutants.rs `k_x_keyed_by_x_m_gives_x_to_whoever_holds_x_m`; the key freed and wiped at a lock, free_wipes_key.test.mjs and messaging-certificates' "is freed at a lock";
   - **by audit:** every `isOwned` caller takes `keys.seedelf` (§4.3), and `MessagingKey` has no such method;
   - **missing:** a payment to a register of x_m that the funds scan doesn't find.
-- **§4.4, the instances** (56c), each failing without its rule; all **missing** until 56c, and each refusal with a mutation pass:
-  - **The wipes:**
-    - `free_wipes_key` on every instance;
-    - the stack scrubbed after x_m is made from its bytes;
-    - the spending instance renewed at a lock, as now (lock-renews-wasm);
-    - the document closed at a lock within its bound, a worker that doesn't answer included, holding nothing after it;
-    - a worker that trapped ended, its memory with it.
-  - **Rule 8, by instance:**
-    - no run of x's bytes, or of its Montgomery form, in a worker's instance's memory at any point of a test run (free_wipes_key's search, pointed there);
-    - no message on the channel holds x, the entropy, the seed, the store key, the pin or another network's x_m (a spy on every message);
-    - the spending instance calls no `messaging*` export but `messagingCertificate`.
-  - **The export:** `SeedelfKey` has no export of its key; `messagingKeyBytes` refuses a `SeedelfKey`, by argument and by `.call`; `fromBytes` refuses 0 and values ≥ q, and leaves its input overwritten.
-  - **The document:**
-    - its code is the relay alone, with no imports, no `chrome.runtime` listener, and nothing that opens a frame or a window;
-    - while it's open, a page's UI request is answered once, by the service worker alone.
-  - **The gates:**
-    - a switch, a Seedelf's turn-on and owed withdrawals can't be set over the channel;
-    - x_m crosses once a life, only for a network whose switch is on or whose withdrawals are owed, to that network's worker alone;
-    - a certificate is refused for a name the view doesn't hold, for one never turned on, and for a request carrying a register or a point.
-  - **The channel:**
-    - a record name outside Messages' families is refused, and so is a write past Messages' budget or the area's reserve;
-    - a shared record can be written only by its narrow request;
-    - a message of another life's token is refused in the queue turn it would run in, a write asked before a lock and run after it included;
-    - a document found with another token is closed.
-  - **Same origin:** the spending side and the pages never read IndexedDB, CacheStorage, a BroadcastChannel or a Web Lock but to delete Messages' database (a sweep).
-  - **No keep-alive:** a worker posts nothing to the service worker between ticks with nothing asked (a test on a fake clock).
-  - **A payment to a register of x_m** that the funds scan doesn't find (above).
 - **x_m's derivation:** **exists:** seedelf-crypto's tests/vectors/seedelf_messaging_key_v1.json, 22 vectors (v1's seven phrases at account 0 on both networks, generation 1 on each, and account 1 once), held by messaging_key_test.rs `messaging_key_v1_vectors`, `the_vectors_cover_every_phrase_network_and_generation`, `networks_generations_and_accounts_derive_different_keys` and `the_messaging_key_is_never_the_seedelf_key`, and through the bindings by the wasm's `the_messaging_key_is_the_vectors_on_both_networks` and messaging-key.test.mjs's first test.
 
 **Reviews of the one-key version** (2026-11-22 to 2026-11-24). Section numbers in this record are that version's (c096eab9). What they found is folded in above where it still holds.
@@ -916,16 +833,7 @@ Then two independent attacks on §21 and this document (Fable, Opus). Neither fo
 - §21 gained the policy's hash in h_S and the statement, a reveal that carries m_S, and the enforcement points for rules 8 and 1m (§5, and the tests above);
 - §8 gained re-certifying as the user's action, the lasting proof a certificate gives for a Seedelf minted at a sum of the wallet's registers, and the relay's view of each post's address.
 
-**§4.4's design: 56b's review** (2026-11-29). One fresh-context reviewer (Opus), given the code, the design and Chrome's documentation, with the review kit's isolation lens. It checked its claims in Chromium with probes of its own. It found no way from a Messages worker to x, the entropy or the store key, and every quote of Chrome's documentation verbatim. What it found, folded into §4.4, §8 and the tests above:
-- **The offscreen document isn't Messages' side.** Chrome gives it `chrome.runtime`, so a document running an attacker's code passes the wallet's UI port's check (the sender's extension ID and URL) and is served as a page. It hears the pages' own requests on that port, a password and the phrase among them, and a frame it opens at an extension URL gets `chrome.runtime` back however it gave it up. So the document is the spending side's, a bare relay under tested rules, and the claims are a worker's.
-- **A worker could write the gates on what crosses:** its network's switch, and its withdrawals' mark. One taken over from a preprod envelope could turn mainnet on, end its life, and be handed mainnet's x_m in the next one. Now the spending side keeps every gate, and each network has a worker of its own.
-- **The W8 turn-ons lived only in Messages' records,** so the spending side would certify any Seedelf in its view. Now it keeps them.
-- **The unlock's time was a weak tag,** checked at receipt rather than in the queue turn a write runs in. Now it's a random token for each life, checked there, and a stale document is closed.
-- **A lock could wait on a worker:** now it waits a bounded time.
-- **Messages' budget and the area's reserve were Messages' own to keep:** now the spending side holds them.
-- **A method's receiver isn't class-checked:** wasm-bindgen checks an argument's class, not `this`. So the export is a function of a `MessagingKey`.
-- **Same-origin stores** reach from a worker to the service worker and the pages: now a rule, with a sweep.
-- **What a worker learns:** which registers are the wallet's, now said in §8. The mint's records reach it by name, never who paid. No phrase pin crosses, since the current one is a one-time account's key hash, which shows on chain.
+**56b's review of Messages' own instance** (2026-11-29), the design since dropped (§4.4). One fresh-context reviewer (Opus), given the code, the design and Chrome's documentation, with the review kit's isolation lens, and probes of its own in Chromium. It found no way from a Messages worker to x, the entropy or the store key. Its ten findings concerned the design's offscreen document, channel, gates and key export, and went with them. They're folded into the design at commit 73185463 (§4.4). The one that bears on any offscreen document the web wallet might use later is in its architecture.md (*Where Messages runs*): Chrome gives an offscreen document `chrome.runtime`, which is enough for the worker to serve it as a wallet page.
 
 It's still AI review, not an audit.
 

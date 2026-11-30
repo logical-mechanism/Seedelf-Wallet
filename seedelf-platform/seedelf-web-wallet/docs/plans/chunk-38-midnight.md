@@ -88,6 +88,7 @@ Seedelf Wallet, one phrase
   - Chrome keeps a worker alive while its WebSocket is active, and the SDK's notes say its node client opens its socket only when needed, "to prevent service worker timer leaks". 38a measures how it behaves.
 - **Proving can't run in a Worker started from the service worker,** because a service worker can't start one. The SDK's WebAssembly prover needs a Worker, so it would run in an offscreen document (`chrome.offscreen`, reason `WORKERS`), as Lace 2.5.0's does.
   - **That would be the first place other than the worker to hold a secret.** [architecture.md](../architecture.md#shape) says the worker is "the only place secrets ever exist", and a proof needs the coin key or the DUST key.
+  - **Chrome's rules for an offscreen document were checked in chunk 56** ([architecture.md](../architecture.md#where-messages-runs-chunk-56)). Among them, the document gets `chrome.runtime`, enough to pass the UI port's check as a wallet page, so whatever runs there has a wallet page's reach.
   - The other way is to call the prover on the worker's own thread, which blocks the worker for as long as the proof takes. 38a tries both, and call 4 is the owner's.
 - **CSP:** wasm-bindgen's glue code has a `new Function(...)` fallback. Our CSP allows `wasm-unsafe-eval` but not `unsafe-eval`, so 38a checks that this fallback never runs.
 
