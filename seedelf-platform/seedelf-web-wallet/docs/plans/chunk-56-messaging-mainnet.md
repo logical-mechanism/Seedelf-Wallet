@@ -1,49 +1,80 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **🚧 56e** in two PRs: the first merged (#431, 2026-11-30: seven items and its review, below), the second for the rest. **Next: 56e's second PR, then the light 56h and 56i:** the handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **✅ 56e** in two PRs, both merged on 2026-11-30 (#431, #433; each with its review, below). **Next: the light 56h, then 56i:** the handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
 
-**HANDOFF (2026-11-30, after #431): START HERE.** For the session that takes 56e's second PR: this block, 56e's section and the files they name are all it needs.
+**HANDOFF (2026-11-30, after #433): START HERE.** For the session that takes the light 56h: this block, 56h's section and the files they name are all it needs.
 - **Where it stands:**
-  - `main` holds every step so far: #427 (56b), #428 (56c stopped), #429 (56f, the relay, deployed), #430 (56f's record), and **#431, 56e's first PR** (merged 2026-11-30): seven items, each with a test that fails without its fix, and its review's five findings (56e's section, *What 56e's first PR did*). #431 also landed [chunk 57's plan](chunk-57-elf-images.md) (the new elf images), which waits.
-  - 56c's parked code is on `web-wallet/messaging-mainnet-isolation`, a record never to land.
-  - The main folder's `extension/dist/` and `wasm/pkg/` may still hold 56c's half-built build of 2026-11-29: build in a worktree, and tell the owner to rebuild from `main` before reloading the extension.
-- **56e's second PR** (its section below; branch `web-wallet/messaging-mainnet-worker-rest` from `main`). The code is `extension/src/background/messaging.ts` (about 9,500 lines), `minted-by.ts` and `extension/tests/messaging-*.test.ts`; architecture.md's *Seedelf Messaging* section describes the worker as built. Each item is fixed with a test that fails without it, shown moot, or made a backlog line where no mainnet user meets it:
-  - **chunk 54's last five** ([chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md), *Before Messages opens on mainnet*):
-    - `mintedAt` as one read, change and write in one admitted call: minted-by.ts' writers (`rememberRegister`, `forgetRegisters`, `clearRemoved`) and messaging.ts' readers;
-    - `repairRequests`' silent drop of a request whose cid is tombstoned: settle whether it's said;
-    - a call taking another call's unlock: `admitted` reads the unlock from the queue's current task, whoever calls; the runner's unqueued `writeRead` and `setMark`, and `stamp()`'s first read, can meet the same;
-    - no test for the unlock's look on the five removals that take no key (`mine`);
-    - marks kept in memory alone, which a routine stop of the worker loses (`requestsBehind`, `oneByOne`, `outboxNoted`, `due.posted` with `postedHere`), and the wait for a relay page's body (`RELAY_BODY_TIMEOUT_MS`, 120 s) outliving a worker with no page open;
-  - **chunk 55's leftovers** ([chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md), *Left for 1.10.x* in 55b's section), each checked again after 55h's W8:
-    - the lock between a turn-on's choice write and its drop write;
-    - a moved Seedelf's retired M_S kept as a handle for 48 hours (§21.8: never built, since the wallet never moves one);
-    - a binding that checks a withdrawal, so the test relays can check its proof;
-    - a withdrawal made from the wallet's own messaging register and a listing digest, without the certificate's bytes;
-    - a lock between a Remove's mark and its queuing, which loses that Seedelf's withdrawal;
-    - a Remove made while the copy is part of the list, with its certificate not yet on the copy;
-    - two unclean restores from one snapshot giving out the same numbers: a backlog line, or a small seedelf-data fix in a PR of its own;
-    - not the copy's cap, which waits (56e's section), nor preprod's 429 at the ask, which 56f tested;
-  - **56c's two:** joint-security.md §10's missing test, a payment to a register of x_m that the funds scan doesn't find; and Messages' decrypted lists cleared at a lock (what the worker keeps in memory of the list it shows, with a test);
-  - **the e2e tests under a 2-CPU taskset** on dev and store builds, which the first PR left to CI (the owner's OK for the cores first);
-  - not the list's bigger copy, which waits (its section says why).
-- **How:** chunk 54's rules hold: every state change through Messages' one queue; nothing new reaches a server before the user turns Messages on; en, es and ja; every privacy note stays; no keep-alive.
-  - **While working, targeted tests alone:** `npx vitest run tests/<file> -t '<name>'`, with `--maxWorkers=2` for several files. Never the whole suite, the e2e tests, a whole-workspace `cargo test` or clippy without the owner's OK for that run, its cores, memory and time said first (the owner, 2026-11-30). The whole suite runs in CI on a draft PR.
-  - **Done means** the whole suite (`npm run typecheck`, `npm test`) and the e2e tests (CI, and the taskset run above), the docs (architecture.md, flows.md and privacy.md where an outcome changes, and this plan's 56e section), and one fresh-context review of the step's diff (Opus, `model` passed, never Fable), its findings reproduced before they're fixed.
-- **Gotchas** (the first PR's, then the earlier ones):
-  - **Request timing never depends on what a lane found.** A rule that skips or delays a request reads only when lanes end and the pages' grid (`laneOpenAt`, `skipNear`), never gate passes or anything else the runner does: #431's review found a skip keyed on gate passes leaking whether a lane had the key's envelopes. A new timing rule gets a paired-worlds test like `messaging-skip-timing.test.ts`.
-  - **No relay request waits on the wallet's rate limit** (`RateLimit.takeNow`, `RelayHeldBack`): the lane ends there, and a press waits before its lane (`RelayClient.ready`). A test's fake sleep must advance its clock, or a mutant spins forever.
-  - The harness's `turnOn` presses the made Seedelfs' own switches too: a test of the network switch alone uses `switch`.
-  - A restarted worker holds no records in memory: read one (`readFor`) before writing to it, or the write drops what it held.
-  - messages-screen tests read a notice's text by its own test ID (`messages-dropped-text`, `messages-clock-text`), since the notice holds a Dismiss.
-  - `gh pr edit` fails silently here: `gh api -X PATCH repos/logical-mechanism/Seedelf-Wallet/pulls/<n> -F body=@<file>`.
-  - In `seedelf-data`, never `cargo run`, never a binary from `target/`, never a bare `cargo test -- --ignored`: the API finds `seedelf-data/.env` and reaches home's mainnet services. Offline `cargo test` alone; the live tests are the owner's. A lib measure run with `--lib` and its own filter reaches nothing.
-  - Playwright's debugger keeps the service worker running: a test of its lifetime needs Chromium with no debugger.
-  - A development build with a network added to `MESSAGING_NETWORKS` is a local change in a scratch worktree, never committed; the manifest's dev key is the ID the data layer's CORS takes (56f's drill, below).
-  - A paused network asks the relay again an hour after its 410, or at the next unlock.
-- **The owner's calls still open:** 56d (the derived draws, recommended for the backlog), call 3 (certificates that expire and renew: decided before 56i, since it changes a format), and the optional fuzzing under a memory checker in 56h.
-- **After 56e:** the light 56h (the review of what changed, `cargo-deny`'s advisories in CI, the live runs), then 56i, the opening.
+  - `main` holds every step so far: #427 (56b), #428 (56c stopped), #429 and #430 (56f, the relay, deployed), #431 and #432 (56e's first PR and its handoff), and **#433, 56e's second PR** (merged 2026-11-30). 56e is done: each item in its section is fixed with a test that fails without its fix, shown moot, or a backlog line, and both reviews' findings are fixed. CI was green, and the e2e tests passed under a 2-CPU taskset on the dev and store builds.
+  - seedelf-data hasn't changed since 56f's deploy (#429), so the relay that's running is `main`'s.
+  - The main folder's `extension/dist/` is still 56c's half-built dev build (2026-11-29 18:47). Build in a worktree, and tell the owner to rebuild from `main` before reloading the extension.
+- **The light 56h** (its section below; the owner, 2026-11-29: only this part holds the opening). In this order, since a dependency bump changes the code the review reads:
+  1. **`cargo-deny`'s advisories in CI:** a PR of its own, branch `web-wallet/messaging-mainnet-deny` from `main`.
+     - **Both lockfiles fail today.** A first run on `main` (2026-11-30) found nine advisories in seedelf-platform and three in seedelf-data. 56h's section lists each, with the path it comes in by.
+     - **Fix** what `cargo update -p <crate> --precise <version>` fixes.
+     - **Where no fix exists, ignore it in `deny.toml` with its reason.** That's the three unmaintained crates, `crypto-bigint` 0.5 under `uplc`'s `k256`, and `h2` 0.3 under the CLI's `warp`. Trace each in the code first: what reaches it, and whether any secret or stranger's input does.
+     - **A bump in `seedelf-data/Cargo.lock` changes the relay's binary.** It needs a deploy through the workflow, the owner's to approve, before the live runs.
+     - **When the job runs** [choice]: only where Rust or a lockfile changed, so a docs PR never waits on it. The advisory database grows daily, so a new advisory would fail an unrelated PR; weigh a weekly scheduled run beside it.
+  2. **The review kit refreshed:** `Seedelf-Wallet-reviews/kit/`, beside the repository, not in git.
+     - Its COMMON.md still says one key reads and writes messages.
+     - 1.10.0's gate already wrote a two-key COMMON.md and a seams lens: `Seedelf-Wallet-reviews/1.10.0/gate55h/COMMON.md` and `seams.md`. Start from those.
+     - The kit lets each session take up to 10 cores. Lenses run side by side each need cores of their own, with two workers.
+  3. **The review of what changed:** `web-wallet/1.10.0` (04fa046a) to `main` after step 1, which is #427 to #433 and the deny PR.
+     - **The code:** the worker (9 files of `extension/src`, +693 −149), its tests (25 files), the crates and bindings (15 files) and seedelf-data (8 files, +1,490 −82). Also joint-security.md, architecture.md and the relay's README.
+     - **One fresh-context agent a lens,** with `model: "opus"` passed. The lenses: keys, the certificate and funds, the worker, the relay, privacy claims, wallet regressions and seams.
+     - **What each agent gets:** COMMON.md, its lens and the range. Never this plan, and never another lens's findings.
+     - **A finding counts only with a reproduction,** and the lead reproduces it again before fixing it.
+     - **Fixes:** on `web-wallet/messaging-mainnet-review` from `main`, each with a test that fails without it. Then a review of the merged fixes across areas.
+     - **The record** goes in `Seedelf-Wallet-reviews/`, in a `gate56h/` folder under the opening release's version, as 1.10.0's `gate55h/`.
+     - **Seven Opus agents:** tell the owner before starting. Use a Workflow only if the owner asks for one.
+  4. **The live runs,** once the fixes are merged and the relay is deployed wherever seedelf-data changed:
+     - **Preprod, two wallets:** the **Messages** item of development.md's *Preprod checklist before a release*.
+       - Run it on a dev build of `main` built in a worktree. Its pinned ID is the one the relay's CORS takes; the store build loaded unpacked has none.
+       - 1.10.0's harness may still be in `~/.cache/seedelf-gate-1.10.0/review2/live/`: `daemon.mjs`, `do.mjs`, and `notes.md`, which says how it ran. It has two wallets that each hold a preprod Seedelf, with B's phrase in `secrets/`, never printed.
+       - For a long run, raise "Lock after", and set it back after.
+     - **Mainnet, free:**
+       - Use a dev build of `main` with mainnet added to `MESSAGING_NETWORKS`, in a scratch worktree, never committed, and a fresh wallet with no Seedelf and no ADA.
+       - With Messages on, it reads mainnet's pool and list with 200s and posts nothing.
+       - 56f's drill did this before 56e's changes. The made-up certificate (56f's live test, 2 of 2) and the off switch need no repeat unless seedelf-data changes.
+     - **Call 1** decides whether a run between two of the owner's own mainnet wallets follows, on the opening's commit (56i). Ask it at 56h's start, in one plain line of who loses what.
+- **Not in the light part** (56h's section; none of it holds the opening): the clean room, the mutation passes, the written arguments, timing in Chrome's worker, the model's eight lemmas, and the optional fuzzing. Each states its GB, cores and hours before it starts.
+- **How:** chunk 54's rules hold:
+  - every state change goes through Messages' one queue;
+  - nothing new reaches a server before the user turns Messages on;
+  - en, es and ja;
+  - every privacy note stays;
+  - no keep-alive.
+
+  The working rules:
+  - **While working, targeted tests alone:** `npx vitest run tests/<file> -t '<name>'`, with `--maxWorkers=2`.
+  - **Heavy runs need the owner's OK,** with their cores, memory and time said first. That's the whole suite, the e2e tests, and a whole-workspace `cargo test` or clippy. CI runs the suite on a draft PR.
+  - **The 2-CPU e2e run, when asked:** `taskset -c 0,1 nice npx playwright test --project=extension --workers=2`, then `--project=data-layer`. Run it from a worktree of its own, on the dev build and on the store build.
+  - **Done means:**
+    - the deny job is green on both lockfiles, with every ignore argued in `deny.toml`;
+    - each lens's findings are fixed or stated, and the merged fixes are reviewed;
+    - the live runs passed and are recorded in 56h's section;
+    - call 1 is decided.
+- **Gotchas** (56e's first, then the earlier ones still live):
+  - **Never a bare `cargo update`.** `wasm/build.sh` needs `wasm-bindgen-cli` at `Cargo.lock`'s version, and Pallas stays at 0.35 with `uplc` on it. Name each crate, with `--precise`.
+  - **A call made outside Messages' queue captures its unlock** (`own`, `{ opened: this.opened() }`) and passes it to `admitted`. A copy the screens keep stays only while that unlock stands (56e's F1).
+  - **A turn-on writes its mark, then the drop, then the choice.** Its tests don't depend on that order, and a hook anchors on a write after the choice (`stepDone`).
+  - **minted-by.ts' writes go through `changeMintedAt`,** one chain a network, at module level. A test that watches its reads spies on `PrivateStore.prototype.get`, since the harness's Messages has a `TracedStore` of its own.
+  - **A test whose first action must be a deletion runs on mainnet,** which is closed in the tests: on preprod, `withdrawalsThrough` reads first.
+  - **Request timing never depends on what a lane found** (#431's high finding). A new timing rule gets a paired-worlds test like `messaging-skip-timing.test.ts`.
+  - **No relay request waits on the wallet's rate limit** (`RateLimit.takeNow`, `RelayHeldBack`). A test's fake sleep must advance its clock.
+  - **A restarted worker holds no records in memory:** read one (`readFor`) before writing to it.
+  - **`gh pr edit` fails silently here:** use `gh api -X PATCH repos/logical-mechanism/Seedelf-Wallet/pulls/<n> -F body=@<file>`.
+  - **In `seedelf-data`, never `cargo run`,** never a binary from `target/` and never a bare `cargo test -- --ignored`. Offline `cargo test` alone, and `cargo deny`, which reads only the lockfile and the advisory database. The live tests are the owner's.
+  - **Playwright's debugger keeps the service worker running.**
+  - **A job started with `&` inside a background command loses its notice.** Watch its summary file with an until-loop instead.
+- **The owner's calls still open:**
+  - **Call 1, the mainnet run:** needed for 56h's live runs. Recommended (b) if the owner has two wallets that each hold a mainnet Seedelf, else (a).
+  - **Call 2, turning Messages off while few others use it:** it sets privacy.md's and the policy's words at 56i. Recommended (a).
+  - **Call 3, certificates that expire and renew:** decided before 56i, since (b) changes a format and so lands in 56d, before the freeze. Recommended (b).
+  - **56d, the derived draws:** recommended for the backlog.
+  - **The optional fuzzing** in 56h.
+- **After the light 56h:** 56i, the opening, in a release of its own.
 
 **The isolation is stopped (2026-11-29).** A side session of the owner's (Fable 5.2) checked whether chunk 56 solves anything, with no code written and no audit, and found the split guards almost nothing. The lead checked its key claim against the code and agrees. The owner: "only real risk counts", and the owner asked for the plans to follow it.
 - **Why:**
@@ -357,9 +388,9 @@ Branch `web-wallet/messaging-mainnet-protocol`. **❓ The owner's call** (this p
 - **A repeated start across networks:** a test with a source that repeats shows each network's start derives other keys and nonces. Then the item goes from the list.
 - **Done means:** the mutation passes kill every mutant of the new derivations, the vectors are re-recorded once, and 56h's clean room reproduces them.
 
-### 56e 🚧 The worker for mainnet
+### 56e ✅ The worker for mainnet
 
-In two PRs (the owner, 2026-11-30): the first, on `web-wallet/messaging-mainnet-worker`, merged as #431; the second, on `web-wallet/messaging-mainnet-worker-rest`, takes the rest (*Left for the second PR*, below, and the handoff at this plan's head).
+In two PRs (the owner, 2026-11-30): the first, on `web-wallet/messaging-mainnet-worker`, merged as #431; the second, on `web-wallet/messaging-mainnet-worker-rest`, took the rest (*Left for the second PR*, below) and merged as #433, both on 2026-11-30.
 
 **What 56e's first PR did (#431, merged 2026-11-30),** each item with a test that fails without its fix:
 - **A switch off with no kept view** (its own first item): the pass reads the contract itself, the same read Home makes, one at a time and no sooner than 5 minutes after one that kept no view (`readView`, `VIEW_AGAIN_MS`), then reads the list on and posts the first withdrawal. The harness's contract read now keeps the view it read, as contract-scan.ts's does.
@@ -378,7 +409,7 @@ In two PRs (the owner, 2026-11-30): the first, on `web-wallet/messaging-mainnet-
 
 **Left for the second PR:** chunk 54's `mintedAt` as one read, change and write, `repairRequests`' silent drop, a call taking another call's unlock, the five removals' unlock look, and marks kept in memory alone; chunk 55's leftovers; 56c's two (a payment to a register of x_m the funds scan doesn't find, and Messages' decrypted lists cleared at a lock); and the e2e tests under a 2-CPU taskset, with the owner's OK for the cores.
 
-**What 56e's second PR did** (branch `web-wallet/messaging-mainnet-worker-rest`), each item fixed with a test that fails without its fix, shown moot by a test, or made a backlog line:
+**What 56e's second PR did** (#433, merged 2026-11-30), each item fixed with a test that fails without its fix, shown moot by a test, or made a backlog line:
 - **Chunk 54's last five:**
   - **`mintedAt`:** every write is one read and one write after every write of it asked before (minted-by.ts `changeMintedAt`, one chain a network), Messages' in one admitted call, its adoption only where the record has no entry (`adoptRegister`). Tests: a lane beginning between Messages' read and write, a mint sent between them, two money-flow writes together, one refused, and the adoption against a Remove's mark.
   - **`repairRequests`' drop, settled:** a request whose conversation was deleted, its ID a tombstone's, goes from the record at the next repair, with nothing said (`requestTombstoned`), since listed it would show what the user deleted. Accept's tombstone guard stays, tested where the repair can't tell (`repairCantTell`).
@@ -486,6 +517,18 @@ Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own rec
   - x_m's uses: the scan, the open, a start, a receive, the reveal and the withdrawal;
   - in Node, and in Chrome's service worker.
 - **A dependency audit in CI** [choice]: `cargo-deny`'s advisories for the workspace and for seedelf-data. It's a short job, run where Rust changed, so a docs PR never waits on it.
+  - **Its first run** (2026-11-30, cargo-deny 0.19.4 with no config, `cargo deny check advisories` on `main`'s two lockfiles) fails both. Each line gives the crate, what the advisory says, where the crate comes in, and its fix.
+  - **seedelf-platform, nine:**
+    - **`crypto-bigint` 0.5.5, timing in operations meant to be constant-time** (RUSTSEC-2026-0387). It comes in under `elliptic-curve` 0.13 → `k256` → `uplc` → seedelf-core and seedelf-wasm. It's fixed from 0.7.6, which `elliptic-curve` 0.13 doesn't take.
+    - **`h2`, empty DATA frames queued without limit** (RUSTSEC-2026-0258), fixed from 0.4.16. Version 0.3.26 comes in under the CLI's `warp` (hyper 0.14), and 0.4.11 under `reqwest`.
+    - **`url` 2.5.4, a stack overflow in `Url::origin()` on nested `blob:` URLs** (RUSTSEC-2026-0592), fixed from 2.5.9.
+    - **`tokio` 1.52.3, unsound: `AsyncFd`'s constructors** (RUSTSEC-2026-0386), fixed from 1.53.3.
+    - **Unmaintained, with no fix:** `chrono` (the CLI), `paste` (`pallas-traverse`) and `pin-utils` (`futures-util`).
+    - **Yanked:** `spin` 0.9.8, under the CLI's `warp` through `multer`.
+  - **seedelf-data, three:**
+    - **`ctutils` 0.4.3, non-constant-time masks and `u128` comparisons** (RUSTSEC-2026-0385). It comes in under `postgres-protocol`'s `hmac`, `md-5` and `sha2`, and it's fixed from 0.4.4.
+    - **`tokio` 1.53.2** (RUSTSEC-2026-0386), fixed from 1.53.3.
+    - **`url` 2.5.8** (RUSTSEC-2026-0592), fixed from 2.5.9.
 - **The model's eight lemmas:** one more run each, alone, with a larger cap, not holding the opening. Its GB, cores and hours are stated before it starts. Those still with no result stay argued, as the model README says now.
 - **Optional, the owner's call: the byte readers fuzzed once under a memory checker** (this plan's head). That's Messages' readers and the funds scan's, blst included: the one step that hunts a memory-level bug directly, and the funds scan guards funds today. Its GB, cores and hours are stated before it starts.
 - **The owner's own Fable passes,** from the kit, whenever the owner chooses: theirs alone.
