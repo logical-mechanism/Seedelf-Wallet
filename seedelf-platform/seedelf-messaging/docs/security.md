@@ -187,4 +187,3 @@ A Fiat–Shamir OR-proof (Cramer, Damgård and Schoenmakers) that the revealed S
 - A constant-time review of the WebAssembly build. WebAssembly engines promise nothing about timing.
 - An outside review of the protocol, its model (54b), and the reveal's proof: the model checks who could have made one, not the proof's soundness or deniability. Its soundness and its simulation now have a written argument, checked by two models as the item on joint-security.md says, and no further. Its deniability has the condition *The verified reveal* gives.
 - The relay's price and window tuned with real use, and a memory-hard puzzle if GPUs flood it (protocol.md §17.4).
-- A dependency audit (cargo-audit or cargo-deny) for this crate in CI.

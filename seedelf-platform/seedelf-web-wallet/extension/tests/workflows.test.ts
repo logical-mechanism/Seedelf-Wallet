@@ -467,6 +467,42 @@ describe("data-layer.yml's paths", () => {
   });
 });
 
+// Chunk 56's 56h. advisories.yml runs cargo-deny on each workspace's Cargo.lock, with the manifests it resolves and
+// the workspace's deny.toml. A pull request that changes none of them changes nothing it reads, so it doesn't start it:
+// a new advisory shows on Monday's run instead. Nothing the wallet's or the data layer's check builds or tests reads a
+// deny.toml, so a pull request that changes only one (an ignore after a red Monday) starts advisories.yml alone.
+describe("advisories.yml's paths", () => {
+  it("start it on every file cargo-deny reads, and on nothing else", () => {
+    for (const path of [
+      "seedelf-platform/Cargo.lock",
+      "seedelf-platform/Cargo.toml",
+      "seedelf-platform/seedelf-cli/Cargo.toml",
+      "seedelf-platform/seedelf-web-wallet/wasm/Cargo.toml",
+      "seedelf-platform/deny.toml",
+      "seedelf-data/Cargo.lock",
+      "seedelf-data/Cargo.toml",
+      "seedelf-data/api/Cargo.toml",
+      "seedelf-data/deny.toml",
+      ".github/workflows/advisories.yml",
+    ]) {
+      expect(startsOn("advisories.yml", path), path).toBe(true);
+    }
+    for (const path of [
+      "seedelf-platform/seedelf-core/src/build.rs",
+      "seedelf-platform/seedelf-web-wallet/extension/package-lock.json",
+      "seedelf-data/api/src/main.rs",
+      "seedelf-platform/seedelf-web-wallet/docs/development.md",
+    ]) {
+      expect(startsOn("advisories.yml", path), path).toBe(false);
+    }
+  });
+
+  it("leave a deny.toml to it alone: the data layer's check doesn't start on one", () => {
+    expect(startsOn("data-layer.yml", "seedelf-data/deny.toml")).toBe(false);
+    expect(startsOn("data-layer.yml", "seedelf-data/Cargo.lock")).toBe(true);
+  });
+});
+
 // Chunk 51, v3#2 and G8's notes. web-wallet.yml's changes job decides with one awk program, `covered`, whether a pull
 // request touches what the check covers. One that doesn't skips every job, and Web Wallet required still passes, so a
 // file a test reads must be covered, or a pull request changing only that file goes untested until main's run. Two
@@ -522,6 +558,8 @@ describe("web-wallet.yml's covered filter", () => {
     expect(runs("seedelf-platform/seedelf-web-wallet/wasm/README.md")).toBe(true);
     expect(runs("seedelf-platform/seedelf-web-wallet/docs/privacy.md")).toBe(false);
     expect(runs("seedelf-platform/seedelf-web-wallet/media/post.png")).toBe(false);
+    expect(runs("seedelf-platform/deny.toml")).toBe(false);
+    expect(runs("seedelf-platform/Cargo.lock")).toBe(true);
     expect(runs("seedelf-verification/Lovejoin/Template/Scripts.lean")).toBe(false);
     expect(runs("seedelf-verification/README.md")).toBe(false);
     expect(runs("seedelf-data/deploy/edge/seedelf-data-deploy")).toBe(false);
@@ -549,6 +587,21 @@ describe("web-wallet.yml's covered filter", () => {
     ]) {
       expect(runs(path), path).toBe(false);
     }
+  });
+
+  // Chunk 56's 56h: deny.toml is advisories.yml's alone. A Rust source that comes to read it, or a test here, would be
+  // left untested by a pull request changing only it.
+  it("skips a deny.toml, which nothing the check builds or tests reads", () => {
+    const sources = [...rust(PLATFORM), ...rust(join(REPO, "seedelf-data"))];
+    // Not vacuous: both workspaces' Rust is read.
+    expect(sources.some((f) => f.endsWith(join("seedelf-cli", "src", "main.rs")))).toBe(true);
+    expect(sources.some((f) => f.endsWith(join("api", "src", "main.rs")))).toBe(true);
+    const tests = fileURLToPath(new URL(".", import.meta.url));
+    const scripts = readdirSync(tests)
+      .filter((name) => /\.(?:ts|mjs)$/.test(name) && name !== "workflows.test.ts")
+      .map((name) => join(tests, name));
+    const readers = [...sources, ...scripts].filter((f) => readFileSync(f, "utf8").includes("deny.toml"));
+    expect(readers.map((f) => relative(REPO, f))).toEqual([]);
   });
 
   it("runs the check for a pull request that changes only a workflow, which this file reads", () => {

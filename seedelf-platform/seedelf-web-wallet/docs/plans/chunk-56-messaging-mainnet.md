@@ -10,12 +10,11 @@
   - seedelf-data hasn't changed since 56f's deploy (#429), so the relay that's running is `main`'s.
   - The main folder's `extension/dist/` is still 56c's half-built dev build (2026-11-29 18:47). Build in a worktree, and tell the owner to rebuild from `main` before reloading the extension.
 - **The light 56h** (its section below; the owner, 2026-11-29: only this part holds the opening). In this order, since a dependency bump changes the code the review reads:
-  1. **`cargo-deny`'s advisories in CI:** a PR of its own, branch `web-wallet/messaging-mainnet-deny` from `main`.
-     - **Both lockfiles fail today.** A first run on `main` (2026-11-30) found nine advisories in seedelf-platform and three in seedelf-data. 56h's section lists each, with the path it comes in by.
-     - **Fix** what `cargo update -p <crate> --precise <version>` fixes.
-     - **Where no fix exists, ignore it in `deny.toml` with its reason.** That's the three unmaintained crates, `crypto-bigint` 0.5 under `uplc`'s `k256`, and `h2` 0.3 under the CLI's `warp`. Trace each in the code first: what reaches it, and whether any secret or stranger's input does.
+  1. **`cargo-deny`'s advisories in CI:** a PR of its own, branch `web-wallet/messaging-mainnet-deny` from `main`. **✅ Built (2026-11-30):** what it fixed and what it ignores are in 56h's section. Left: the owner's merge, then the relay's deploy, since seedelf-data's lockfile changed.
+     - **Where it began:** a first run on `main` (2026-11-30) found nine advisories in seedelf-platform and three in seedelf-data, each fixed with `cargo update -p <crate> --precise <version>` where a fix existed.
+     - **Ignored, each traced in `deny.toml`:** `crypto-bigint` 0.5 under `uplc`'s `k256`, `h2` 0.3 under the CLI's `warp`, and `paste`. The other two unmaintained crates went: `chrono` from the CLI, and `pin-utils` with the `futures` crates 0.3.32.
      - **A bump in `seedelf-data/Cargo.lock` changes the relay's binary.** It needs a deploy through the workflow, the owner's to approve, before the live runs.
-     - **When the job runs** [choice]: only where Rust or a lockfile changed, so a docs PR never waits on it. The advisory database grows daily, so a new advisory would fail an unrelated PR; weigh a weekly scheduled run beside it.
+     - **When the job runs** [choice]: on a PR that changes what cargo-deny reads (a lockfile, a `Cargo.toml`, a `deny.toml`), and every Monday on `main`, where a new advisory shows first. A PR that changes only a `deny.toml` runs it alone.
   2. **The review kit refreshed:** `Seedelf-Wallet-reviews/kit/`, beside the repository, not in git.
      - Its COMMON.md still says one key reads and writes messages.
      - 1.10.0's gate already wrote a two-key COMMON.md and a seams lens: `Seedelf-Wallet-reviews/1.10.0/gate55h/COMMON.md` and `seams.md`. Start from those.
@@ -150,7 +149,7 @@
   - `/health` says whether `DATA_MESSAGING_GB_MONTH` is set (`"ceiling"`).
   - The repository's unit file caps the API at `MemoryMax=3G` (deploy/edge/seedelf-data-api.service, installed by hand, not by a deploy). The README puts a full 64 MiB mainnet list at about 190 MiB of heap, and the load test's certificate figures as "still to measure".
 - **The list's copy in the wallet holds 256 KiB** [code] (`LIST_ROOM_BYTES`, messaging.ts): about 600 certificates. Past it, the oldest go, and those Seedelfs read as taking no messages here. `chrome.storage.local` has 10 MB for the whole extension, with no `unlimitedStorage` (messaging.ts's quota comment).
-- **No dependency audit runs in CI** [code] (.github/workflows/).
+- **No dependency audit ran in CI** [code] (.github/workflows/), until 56h's advisories.yml.
 - **SECURITY.md keeps Messages out of the bounty,** except a flaw that exposes the Seedelf key [code]. The bounty pays for a loss of funds alone.
 - **In 1.10.0, from 55h's fixes** (the gate's record, `Seedelf-Wallet-reviews/1.10.0/gate55h/FIXES.md`, beside the repository; merged in #424 after this was written, so read again in 56b):
   - listing only at a Seedelf's own switch, one at a time (W8; the owner: "seems like it should just be a button, create cert then the user chooses when to do it so there is no sending of all the certs at once");
@@ -516,7 +515,24 @@ Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own rec
 - **Timing, dudect's way, in the built module** (the kit's timing.md; 55h measured the certificate):
   - x_m's uses: the scan, the open, a start, a receive, the reveal and the withdrawal;
   - in Node, and in Chrome's service worker.
-- **A dependency audit in CI** [choice]: `cargo-deny`'s advisories for the workspace and for seedelf-data. It's a short job, run where Rust changed, so a docs PR never waits on it.
+- **A dependency audit in CI** [choice]: `cargo-deny`'s advisories for the workspace and for seedelf-data. ✅ Built on `web-wallet/messaging-mainnet-deny` (2026-11-30):
+  - **The job:** [advisories.yml](../../../../.github/workflows/advisories.yml) runs `cargo deny --locked check advisories` on both lockfiles, with cargo-deny 0.19.4's own release, held to its hash. It runs on a PR that changes a lockfile, a `Cargo.toml`, a `deny.toml` or the workflow, every Monday on `main`, and by hand. It isn't a required check. Rust source alone never changes the graph, so its paths are narrower than "where Rust changed", and no docs PR waits on it.
+  - **`yanked = "deny"`** [choice]: a yank is often a fix's other half.
+  - **Fixed in the lockfiles,** each with `--precise`:
+    - seedelf-platform: `tokio` 1.53.3, `url` 2.5.9 (with `form_urlencoded`, `idna` and `percent-encoding`), reqwest's `h2` 0.4.16, `spin` 0.9.9, and the `futures` crates 0.3.32, which drop `pin-utils`.
+    - `chrono`, the CLI's, removed. Its one call, the time now in `util age`, is std's `SystemTime`.
+    - seedelf-data: `tokio` 1.53.3, `url` 2.5.9 and `ctutils` 0.4.4. **The relay needs a deploy** before the live runs.
+  - **Ignored, with each one's trace in [seedelf-platform/deny.toml](../../../deny.toml):**
+    - `crypto-bigint` 0.5.5: uplc's WebAssembly build alone uses `k256`, and only to check a script's secp256k1 signature, all public data.
+    - `h2` 0.3: the CLI's signing page, on 127.0.0.1 alone.
+    - `paste`: a build-time proc macro.
+    - seedelf-data's ignores none.
+  - The backlog's RustSec line now lists the three, with what ends each.
+  - **The review** (2026-11-30): one fresh-context reviewer (Opus) on the PR, which rebuilt both lockfiles from `main`'s byte for byte. No high or medium finding. Fixed:
+    - **low:** a PR changing only a `deny.toml` ran the wallet's and the data layer's whole checks, though nothing they run reads it. Both filters now leave it out, with tests that fail without it (workflows.test.ts);
+    - **low:** the backlog said a Pallas bump ends `paste`. No Pallas release drops it: 1.5.1 still takes it;
+    - **nits:** the `h2` ignore's wording, development.md's bullet order and wording, and three stale lines here.
+    - Not taken: `futures` and `futures-executor` moved to 0.3.32 with the rest of their family, which no advisory needed. They're dev-only and not in the WebAssembly.
   - **Its first run** (2026-11-30, cargo-deny 0.19.4 with no config, `cargo deny check advisories` on `main`'s two lockfiles) fails both. Each line gives the crate, what the advisory says, where the crate comes in, and its fix.
   - **seedelf-platform, nine:**
     - **`crypto-bigint` 0.5.5, timing in operations meant to be constant-time** (RUSTSEC-2026-0387). It comes in under `elliptic-curve` 0.13 → `k256` → `uplc` → seedelf-core and seedelf-wasm. It's fixed from 0.7.6, which `elliptic-curve` 0.13 doesn't take.

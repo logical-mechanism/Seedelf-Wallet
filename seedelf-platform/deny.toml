@@ -1,0 +1,27 @@
+# cargo-deny's advisories for this workspace's Cargo.lock: `cargo deny check advisories`, which
+# .github/workflows/advisories.yml runs (web wallet chunk 56's 56h). Only that check is run here.
+#
+# A fix goes in Cargo.lock: `cargo update -p <crate> --precise <version>`, never a bare `cargo update` (wasm/build.sh
+# needs wasm-bindgen-cli at the lock's version, and Pallas stays at 0.35). An advisory is ignored below only when no
+# release we can take fixes it, with what reaches the crate and why no secret or stranger's input does. Look again
+# when the path it comes in by changes.
+
+[advisories]
+# A yanked crate fails the check too: a yank is often a fix's other half (spin 0.9.8, 56h's first run).
+yanked = "deny"
+ignore = [
+  # crypto-bigint 0.5.5: timing in operations meant to be constant-time. It comes in under k256 0.13, which uplc
+  # uses only in its WebAssembly build (the native one links libsecp256k1), and only to check a script's secp256k1
+  # signature: a public key, a message and a signature, all public. No key of the wallet's or the CLI's is a
+  # secp256k1 key, so no secret reaches it. The fix, 0.7.6, is one elliptic-curve 0.13 doesn't take.
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 under uplc's k256: secp256k1 checks of public data alone" },
+  # h2 0.3.26: empty DATA frames queued without limit, low. It comes in under the CLI's warp 0.3 (hyper 0.14), which
+  # serves the signing page on 127.0.0.1 alone, from a signing's start until Ctrl-C: only a process on the same
+  # machine can send it frames, and the most it does is grow the CLI's memory or stop it. The fix, h2 0.4.16, is one
+  # hyper 0.14 doesn't take, so the way out is warp 0.4. The h2 under reqwest is 0.4.16 already, and this ID would
+  # hide a lockfile change that took it back below that: an ignore can't name one version of a crate. Look at h2's
+  # line in any change to Cargo.lock.
+  { id = "RUSTSEC-2026-0258", reason = "h2 0.3 under the CLI's warp: its signing page listens on 127.0.0.1 alone" },
+  # paste: unmaintained. A proc macro pallas-traverse 0.35 runs at build time; none of its code is in what we ship.
+  { id = "RUSTSEC-2024-0436", reason = "paste, a build-time proc macro under pallas-traverse 0.35" },
+]
