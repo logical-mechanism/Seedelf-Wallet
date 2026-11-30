@@ -1,8 +1,33 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **🚧 56b, the isolation argued** (`web-wallet/messaging-mainnet-isolation-argument`, from `main` at 3638de9f, 2026-11-29). Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. It started once 1.10.0 was out with Messages on preprod. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **Next: 56f, then 56e, the light 56h and 56i.** Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
+
+**The isolation is stopped (2026-11-29): START HERE.** A side session of the owner's (Fable 5.2) checked whether chunk 56 solves anything, with no code written and no audit, and found the split guards almost nothing. The lead checked its key claim against the code and agrees. The owner: "only real risk counts", and the owner asked for the plans to follow it.
+- **Why:**
+  - **The funds key already meets strangers' bytes in blst, and would after the split.** Every register at the wallet contract is 96 bytes a stranger chose. The funds scan decodes each with blst and multiplies it by x itself (`Register::is_owned`, seedelf-crypto/src/register.rs:185, through `G1Affine::from_compressed`, called for every contract UTxO from balances.ts:552 and contract-scan.ts). Anyone can post one for a minimum-ADA output, and it reaches every wallet, Messages on or off. So a blst bug of the kind the split feared reaches x through the chain, split or no split. 56b and 56c's reasoning missed it: the chain scan does the same decode and multiply, with the funds key.
+  - **Little else is left to guard.** seedelf-messaging forbids `unsafe` (`#![forbid(unsafe_code)]`, src/lib.rs:33), and blst is the only C in the module. What Messages alone feeds to unsafe code is blst's hash-to-curve over one short, bounded message (`Seedelf::base`), scalar parsing, and a few `unsafe` lines in the AES crates. Messages has no complex decoder like those the iMessage attacks hit: its layout is parsed in safe Rust, and the C gets fixed-size numbers.
+  - **A trap is contained already:** a trapped envelope locks the wallet once, then the network stops until Try again steps over it (W9).
+  - **The split would add risk of its own:** x_m's bytes leaving WebAssembly at every unlock, a second wipe sequence, and changed trap handling. With no audit, those new parts around the keys are likelier to go wrong than the bug they guard against.
+- **What was done about it (2026-11-29):**
+  1. **✅ 56c's work parked, none of it landed** (the owner's OK: "park it on the branch, commit and push"). It's on `web-wallet/messaging-mainnet-isolation`, pushed, with no PR: a record, never to land. That's step 1's bindings (`7a4a8a95`: with no split, `messagingKeyBytes` would export x_m's bytes with no user) and the rest in `300318d6`, the stopped agent's unreviewed files among them (56c, below).
+  2. **✅ One docs PR from `main`** (branch `web-wallet/messaging-mainnet-no-isolation`), correcting what #427 put on main as coming. They now say one instance holds both keys, why Messages' own instance was dropped (the chain scan above), and the limit: a blst bug reaches x through the funds scan, with or without Messages.
+     - **joint-security.md:** §4.4 rewritten (where the keys live: one instance holds both, the reasons, the limit, and when to look again), with §2's preprod line, §5.4's "by instance" line, §8's memory bullet and §10's sweep, its §4.4 tests and 56b's review record.
+     - **architecture.md:** *Messages' own context* is now *Where Messages runs*: one instance, the design dropped, and Chrome's rules for an offscreen document left at commit 73185463 with the four that matter to any later one. Chunk 38's plan points at it, since its prover would run in an offscreen document.
+     - **This plan:** the steps below no longer route work through 56c, and 56c's record is cut to what it left (the full record is on the parked branch).
+     - **The review kit** (beside the repository, not in git): `kit/isolation.md` and its README row marked retired.
+- **Then the rest of the chunk, without the isolation,** in this order:
+  - **56f,** the relay on mainnet: do. These are what real users would meet: a certificate dropped on one absent view, memory at the caps, the traffic ceiling, the off switch.
+  - **56e,** the worker's leftover bugs: do, as scoped. The bigger list copy waits: the 256 KiB copy holds about 600 certificates, so it matters only near that many listed Seedelfs.
+  - **56h, the light part:** do. That's the review of what changed, `cargo-deny`'s advisories in CI, and the live runs. The heavy model runs and the written arguments don't hold the opening.
+  - **56i,** the opening: do.
+  - **56a and 56g:** only if feedback exists.
+- **The owner's calls this leaves open:**
+  - **56d (derive c₂, z₂ and the salt):** the side session recommends the backlog. It's insurance against the browser's random source failing, costs deniability or one message and never a key (joint-security.md §9), and changes no reader, so it can land after the freeze.
+  - **Call 3, certificates that expire and renew:** still to decide **before 56i**. Unlike 56d it changes a format, so it lands before the freeze or becomes a later version.
+  - **Optional, in 56h: fuzz the byte readers once under a memory checker.** That's Messages' readers and the chain scan's, blst included. It's the one step that hunts the feared bug directly, and it covers the chain scan, which guards funds today. State its GB, cores and hours before it starts.
+- **Still true:** the main tree's `dist/` holds the half-built dev build from 56c (built 2026-11-29 18:47). Rebuild from `main` before reloading.
 
 **What the owner asked (2026-11-29):** "Get an agent to write a chunk 56 that focuses on the mainnet release of the messaging feature. Because closing 55 should close 54 for the preprod only testing. Then 1.10.0 will be released when we are done with 55. Then 56 can be the ok fix the things related to user feedback if it exists and do any remaining parts to get this mainnet ready. We can include that chunk on this branch."
 
@@ -12,7 +37,7 @@
   - preprod's feedback first (56a), from the release on, and only if there is some;
   - then what mainnet needs (56b to 56h);
   - then the opening itself (56i), in a release of its own.
-- **Mainnet's gate, the owner's (2026-11-28):** "They make sense. Separate them, spending wasm and the messaging wasm. Good gate for mainnet." Two WebAssembly instances, one holding x and one holding x_m, and Messages' JavaScript out of the service worker's heap.
+- **Mainnet's gate, the owner's (2026-11-28):** "They make sense. Separate them, spending wasm and the messaging wasm. Good gate for mainnet." Two WebAssembly instances, one holding x and one holding x_m, and Messages' JavaScript out of the service worker's heap. **Dropped on 2026-11-29** (above).
 - **The specification stays [protocol.md](../../../seedelf-messaging/docs/protocol.md),** with [construction.md](../../../seedelf-messaging/docs/construction.md), [security.md](../../../seedelf-messaging/docs/security.md) and [joint-security.md](../../../seedelf-messaging/docs/joint-security.md). This plan says what changes, in what order, and what's the owner's to decide. Any change to where a key lives or what it does updates joint-security.md first, as the root [CLAUDE.md](../../../../CLAUDE.md) asks.
 
 **The marks:**
@@ -24,9 +49,10 @@
 ## The goal
 
 - **Messages opens on mainnet,** as on preprod: a switch for each network, off by default, and a Seedelf listed only when its user turns it on (55h, the owner 2026-11-29).
-- **A flaw in Messages can't reach funds, memory included.** x and x_m live in separate WebAssembly instances, and Messages' JavaScript runs in a context of its own. x never leaves the spending side. What's left:
-  - the certificate, which the spending side makes for a Seedelf the request names, and nothing more;
-  - the browser's own process: malware, a compromised browser, and Spectre-style reads inside the extension's process, which the split doesn't reach (said when the owner took it, 2026-11-28).
+- **A flaw in Messages' cryptography can't spend funds** (chunk 55's two keys). What's left:
+  - the certificate, which x makes for a Seedelf its user turned on, and nothing more;
+  - a memory-level bug, since one WebAssembly instance holds both keys. The isolation planned here was dropped (2026-11-29, above): x meets strangers' bytes in blst through the funds scan anyway, so a wall around Messages wouldn't remove that risk. It's stated as a limit in the docs (joint-security.md §4.4, §8), and fuzzing the byte readers under a memory checker is offered in 56h;
+  - the browser's own process: malware, a compromised browser, and Spectre-style reads inside the extension's process.
 - **Every item chunks 54 and 55 left for mainnet** is done, or stated as a limit in the docs.
 - **The freeze takes effect** (chunk 54's call 19): protocol.md §20's formats, the relay's v1 routes, and x_m's derivation.
 - **Nothing is built because it might be wanted.** Features come from what users ask for (the owner, 2026-10-29: "let the features come naturally"; [plans README](README.md): "Demand decides").
@@ -41,7 +67,7 @@
   - wasm.ts loads the module once per worker (`loadWasm`). It replaces the instance at a lock and zeroes the old memory (`renewWasm`), and does the same after a trap (`freshWasm`).
   - wallet.ts's `Keys` holds `seedelf`, `cardano`, `oneTime` and `messaging` (one `MessagingKey` per open network) in that instance.
   - The vault's entropy sits in `chrome.storage.session` while unlocked (`SESSION_ENTROPY`), and the private store's key is HKDF-SHA-256 of it, computed in JavaScript (`STORE_SALT`, wallet.ts). Whatever reads session storage reads the phrase.
-  - Messages' code is in the worker: background/messaging.ts (9,184 lines) and relay.ts (794). sw.ts hands `MessagingService` its dependencies: `wasm`, `wallet`, `store`, `local`, `session`, `preferences`, `relay`, `ownSeedelfs`, `seedelfRegister`, `revealedRegisters`, `alarm`, `keepAlive` and a few counters. That list is the seam a channel would replace.
+  - Messages' code is in the worker: background/messaging.ts (9,184 lines) and relay.ts (794). sw.ts hands `MessagingService` its dependencies: `wasm`, `wallet`, `store`, `local`, `session`, `preferences`, `relay`, `ownSeedelfs`, `seedelfRegister`, `revealedRegisters`, `alarm`, `keepAlive` and a few counters. That list was the seam 56c's channel would have replaced.
   - `keys.seedelf` reaches Messages in one place: `made`, which calls `messagingCertificate` (messaging.ts).
   - The wipe tests: wasm/tests/free_wipes_key.test.mjs (`MessagingKey` among its classes), and the extension's lock-renews-wasm, wallet-lock-scrub and wasm-renew-glue tests.
 - **The manifest asks for `storage`, `alarms`, `sidePanel` and `scripting`** [code] (src/manifest.ts). There's no offscreen document and no dedicated worker.
@@ -72,7 +98,7 @@
   - en, es and ja;
   - every privacy note stays.
 - **No keep-alive** (chunk 54's call 20). A Chrome platform rule is read from Chrome's own documentation before a design leans on a context's lifetime, never after: the keep-alive was built before its rule was read, and removed the same day (2026-11-24).
-- **Any fix that needs a permission Chrome shows the user at an update** stops and goes to the owner first: an `offscreen` permission, or `unlimitedStorage`, if either turns out to need one [assumed: neither does].
+- **Any fix that needs a permission Chrome shows the user at an update** stops and goes to the owner first: `unlimitedStorage`, say, if the list's copy ever needs it [assumed: it shows none].
 - **No format change is planned.** 56d changes what a writer draws, never what a reader accepts. If a review finds a flaw that needs one, it lands before the opening, with preprod's conversations and pool reset where it must (§20).
 - **Heavy jobs say their GB, cores and hours before they start,** and run under their caps (the models' check.sh, the fuzzers).
 - **The relay deploys through `data-layer-deploy.yml` alone,** and the owner approves each run.
@@ -90,23 +116,23 @@
 Every item chunks 54 and 55 and 55h's review left for mainnet, by area, with the step that takes it. Later sections say how.
 
 ### Keys and memory
-- **Two instances, and Messages' own context** (the owner, 2026-11-28; *Steps*): **56b, 56c**.
-- **joint-security.md §10's missing test:** a payment to a register of x_m that the funds scan doesn't find: **56c**.
+- ~~**Two instances, and Messages' own context**~~: dropped (2026-11-29, *The isolation is stopped*). joint-security.md §4.4 says why.
+- **joint-security.md §10's missing test:** a payment to a register of x_m that the funds scan doesn't find: **56e**.
 - **x_m's timing,** which joint-security.md §8 says is "to be measured again with x_m", and chunk 54's fuller check (Chrome's worker, the engine's compiled code, the Rust side's SHA-2, HMAC, HKDF and AES-GCM): **56h**.
-- **Messages' decrypted lists cleared at a lock** (chunk 54): this goes by construction once Messages' context closes at a lock, with a test: **56c**.
+- **Messages' decrypted lists cleared at a lock** (chunk 54): what the worker keeps in memory of the list it shows, with a test: **56e**.
 
 ### The protocol and the freeze
 - **Derive, don't draw:** the three proofs' simulated c₂ and z₂ (joint-security.md §9, *Open*; security.md, *Before production*), and a send's salt (§9, *Guarded: a repeated start*): **56d**.
 - **The vectors' loose ends:** chunk 54's list of what the clean room found unpinned (protocol.md §16.6, §17.7, §19.6), and `0x02` sends at each size's edge in the session file: **56d**.
 - **A repeated start across networks** (chunk 54): likely settled by chunk 55 already. x_m is per network and h_S names the network, so every key and nonce a start derives differs between networks. A test shows it, and the item goes: **56d**.
 - **The freeze** (call 19; protocol.md §20 and §21.2): **56i**.
-- **The model's eight lemmas with no result** (the model README, *The whole run with two keys*: four out of time, four out of memory): **56h**.
+- **The model's eight lemmas with no result** (the model README, *The whole run with two keys*: four out of time, four out of memory): **56h**, not holding the opening (the head).
 - **The written arguments still open:**
   - IND-CCA2 and unlinkability with the per-envelope base (security.md);
   - joint-security.md's Part A, the game with many wallets and its oracle model;
   - the withdrawal, use 12, whose argument "hasn't been attacked yet" (joint-security.md, Status).
 
-  All three: **56h**.
+  All three: **56h**, not holding the opening (the head).
 
 ### The relay and the data layer on mainnet
 - **The names index's chain check on real data:** a live test, `#[ignore]`d as the others are: **56f**.
@@ -121,8 +147,8 @@ Every item chunks 54 and 55 and 55h's review left for mainnet, by area, with the
 - **Preprod's per-Seedelf Koios lookup, and a test of the preprod 429 at the ask** (chunk 55, review 4): **56f**.
 
 ### The wallet's worker
-- **The list's copy:** 256 KiB, so on mainnet most listed Seedelfs would read as taking no messages: **56e**.
-- **Chunk 54's worker items** (*Before Messages opens on mainnet*), each checked again after 56c, since the context changes their shape:
+- **The list's copy:** 256 KiB, about 600 certificates, past which the oldest listed Seedelfs read as taking no messages: waits (the head), since it matters only near that many listed Seedelfs: **56e**'s, once 56a's figures near it.
+- **Chunk 54's worker items** (*Before Messages opens on mainnet*), each checked again as the code stands:
   - a slow lane can't shut the gate;
   - a guard for the runner's tidy-up;
   - two counters that can wrap;
@@ -170,9 +196,9 @@ From 1.10.0's release to the opening, beside the other steps.
 - **Branches:** one for each fix, `web-wallet/messaging-mainnet-fix-<topic>`.
 - **Measured from real use** [measure], for 56e and 56f: the list's size, the relay's traffic (`/health`'s messaging egress), how often a press reads the list past its copy, and what the scan costs on real devices.
 
-### 56b ⬜ The isolation, argued
+### 56b ✅ The isolation, argued (#427), then dropped
 
-The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainnet-isolation-argument`.
+The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainnet-isolation-argument`. **Dropped with 56c** (this plan's head): joint-security.md §4.4 now says why, and the design is at commit 73185463. What follows is the record.
 
 - **Read first,** as was asked when the owner took the split (2026-11-28): how the worker holds and derives keys today:
   - wallet.ts: `derive`, `Keys`, `withKeys` and the lock's frees;
@@ -240,7 +266,7 @@ The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainn
   - a lock that waits for Messages at most a second;
   - a trap in a worker ends that worker and leaves the wallet unlocked;
   - not taken: a token authenticating the pages, and Messages in a sandboxed page (architecture.md says why).
-- **Moved to 56c,** since they describe what's built:
+- **Moved to 56c,** since they describe what's built (with 56c stopped, none of them changes):
   - keys-and-accounts.md (*Messages' key*, *Lock and wipe*) and both CLAUDE.md lines;
   - privacy.md's "Any web page can time the wallet". After the split, Messages' scan, take and stamp leave the worker's thread, but each record Messages writes still takes a turn in the worker's queue. So the limit shrinks, and it doesn't go: 56c measures it before the words change.
 - **The review** (2026-11-29): one fresh-context reviewer (Opus), with the kit's new isolation lens (`kit/isolation.md`), on the design and the code it changes, with probes of its own in Chromium. It found no way from a Messages worker to x, the entropy or the store key, and every quote of Chrome's documentation verbatim. Its ten findings are folded in, and joint-security.md §10 records them. The one marked critical: the design had put the offscreen document on Messages' side, and Chrome gives it `chrome.runtime`, enough to pass the UI port's check as a wallet page and to hear the pages' requests. The rest:
@@ -255,31 +281,24 @@ The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainn
 
   Its report is in the session's scratchpad, not in the repository.
 
-### 56c ⬜ The isolation, built
+### 56c ⛔ The isolation, built: stopped (2026-11-29)
 
-Branch `web-wallet/messaging-mainnet-isolation`.
-
-- **The bindings:** x_m's bytes out on the spending side, `MessagingKey` in on Messages' side, with native and Node tests and the README's table.
-- **Messages' context:** its page or worker, its own `loadWasm`, and `MessagingService` with relay.ts, its dependencies served over the channel.
-- **The worker's side:** the channel's handler, a certificate by name, storage by family, the ticks, and the screens' Messages requests forwarded.
-- **The manifest:** `offscreen`, if 56b found it the way, held by manifest.test.ts, and its line in store/README.md's permissions table.
-- **Tests,** each failing without its rule:
-  - **The wipe tests, for both instances:**
-    - `free_wipes_key` on each;
-    - `scrubStack` after x_m's import;
-    - `renewWasm` at a lock on the spending side (lock-renews-wasm);
-    - the context closed at a lock, holding nothing after it.
-  - **Rule 8, by instance:** no run of x's bytes, or of its Montgomery form, in Messages' instance's memory at any point of a test run (free_wipes_key's search, pointed there). The spending instance runs no `messaging*` export but `messagingCertificate`.
-  - **The channel's refusals:** a certificate for a name the wallet doesn't hold, a register in the request, and a record name outside Messages' families. A mutation pass over them.
-  - **joint-security.md §10's missing test:** a payment to a register of x_m that the funds scan doesn't find.
-  - **Messages' existing tests** run against `MessagingService` as they do now, its dependencies faked. New ones cover the channel.
-  - **e2e through the real context.** `byWorker` (e2e/support.ts) lets Messages' context reach the relay, and nothing else reach any service.
-  - **Stress:** the new e2e tests repeated under a 2-CPU taskset, dev and store builds.
-- **[measure]:** the context's start at an unlock, a second instance of the module (3.8 MB raw at 54d); and the scan's figure there, against protocol.md §8.
+**Stopped** part way through, for the reasons at this plan's head. Branch `web-wallet/messaging-mainnet-isolation`, parked and pushed, with no PR: a record, never to land.
+- **What's there:**
+  - step 1's bindings (`7a4a8a95`): `MessagingKey.fromBytes` and `messagingKeyBytes`, with native and Node tests;
+  - the rest (`300318d6`): messaging.ts's seams (`certify`, `minted`), the channel's contract, the worker's adapters, the dedicated worker and its host, the offscreen document's relay, the proxy, the manifest's `offscreen`, Vite's changes, two strings, and their tests;
+  - a stopped agent's `messaging-gates.ts`, `messaging-server.ts`, their tests and its `private-store.ts` changes, which are unreviewed: check them for leftover mutations before any reuse.
+- **Its plan,** that branch's copy of this file, holds the rest of the record:
+  - the build order and the code design for steps 2 to 5;
+  - the smaller design considered next (a second instance inside the service worker), itself stopped;
+  - the handoff, the gotchas and the risks.
+- **What carries over:** none of the code.
+  - Two facts found on the way are in architecture.md's *Where Messages runs*: Playwright's debugger keeps the service worker running, and an offscreen document passes the UI port's check as a wallet page.
+  - Two of its items that hold without the split go to 56e: a payment to a register of x_m that the funds scan doesn't find, and Messages' decrypted lists cleared at a lock.
 
 ### 56d ⬜ The protocol's last changes before the freeze
 
-Branch `web-wallet/messaging-mainnet-protocol`.
+Branch `web-wallet/messaging-mainnet-protocol`. **❓ The owner's call** (this plan's head): the derived draws are recommended for the backlog, and call 3, if (b), lands here before the freeze.
 
 - **joint-security.md first:**
   - **Derived c₂ and z₂:** an HMAC under the prover's key, x_m, over the statement and the 32 drawn bytes, as the nonces are. It publishes values derived from x_m, so it's a new use of x_m: §4, rule 2m and §7 take it in, and §9's *Open* section closes.
@@ -299,15 +318,18 @@ Branch `web-wallet/messaging-mainnet-protocol`.
 
 ### 56e ⬜ The worker for mainnet
 
-Branch `web-wallet/messaging-mainnet-worker`, after 56c.
+Branch `web-wallet/messaging-mainnet-worker`.
 
 - **A switch off with no kept view yet** (the 55h live run): after an unlock with the page left on Messages, "Still making sure your Seedelfs are off the list." stays until Home's reading of the contract lands, which may be long. Safe and true, but slow: let the pass ask for the kept view's reading itself, the same read whichever Seedelfs are the wallet's [choice].
-- **The list's copy holds the whole list** [choice]. Every entry is public, and reads stay whole and by cursor, never by name, so a writer reaches every listed Seedelf.
-  - Messages' workers keep it in IndexedDB [choice; assumed: its quota isn't `chrome.storage.local`'s 10 MB], which the spending side never reads but to delete it at Remove wallet (56b's same-origin rule). It's sealed as the copy is now: with the store key on the spending side alone, how is 56e's to settle. It's counted apart from Messages' 5 MB history budget (`MESSAGES_BUDGET_BYTES`). Remove wallet deletes it (the storage-privacy tests).
+- **The list's copy holds the whole list** [choice]. **Waits** (this plan's head): 256 KiB holds about 600 certificates, so it matters only near that many listed Seedelfs. It's taken up once 56a's figures near it, else a backlog line at the chunk's end. Every entry is public, and reads stay whole and by cursor, never by name, so a writer reaches every listed Seedelf.
+  - The worker keeps it in IndexedDB [choice; assumed: its quota isn't `chrome.storage.local`'s 10 MB], sealed under the store key as the copy is now. It's counted apart from Messages' 5 MB history budget (`MESSAGES_BUDGET_BYTES`). Remove wallet deletes it (the storage-privacy tests).
   - What's the wallet's own, its pairs and marks, stays in its small sealed record.
   - If it needs `unlimitedStorage`, it goes to the owner first.
   - [measure]: the list's size at preprod's real use, and the size that leaves the copy too slow to read at a press.
-- **Chunk 54's worker items** (the gate's list, above), each fixed with a test that fails without it, or shown moot after 56c.
+- **Chunk 54's worker items** (the gate's list, above), each fixed with a test that fails without it, or shown moot.
+- **Two items 56c would have taken:**
+  - joint-security.md §10's missing test: a payment to a register of x_m that the funds scan doesn't find;
+  - Messages' decrypted lists cleared at a lock (chunk 54): what the worker keeps in memory of the list it shows, with a test.
 - **Chunk 55's leftovers:** each checked again after 55h's W8. Fixed where a mainnet user would meet it, else a backlog line.
 - **Done means:** the whole suite, the e2e tests under a 2-CPU taskset, and a review of the step's diff.
 
@@ -339,12 +361,11 @@ Branch `web-wallet/messaging-mainnet-screens`.
 
 ### 56h ⬜ The review bar
 
-Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own record is kept beside the repository, in `Seedelf-Wallet-reviews/`.
+Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own record is kept beside the repository, in `Seedelf-Wallet-reviews/`. **Only the light part holds the opening** (this plan's head): the review of what changed, `cargo-deny`'s advisories in CI, and the live runs. The model runs and the written arguments go on after it.
 
-- **The review kit refreshed** for two keys and two instances. Its COMMON.md still describes one key, and only certificate-funds.md knows two. It gains the isolation lens from 56b.
+- **The review kit refreshed** for two keys in one instance. Its COMMON.md still describes one key, and only certificate-funds.md knows two. Its isolation lens (`kit/isolation.md`, from 56b) is retired with the design.
 - **Fresh-context lenses,** each on Opus or lower with its model passed. Each gets the code and the spec, never this plan or another lens's findings. A finding counts only with a reproduction. The lenses:
-  - **keys:** x, x_m and the channel;
-  - **the isolation:** can Messages' context reach x;
+  - **keys:** x and x_m, in one instance;
   - **the certificate and funds;**
   - **the worker;**
   - **the relay,** with mainnet's index and sweep;
@@ -352,17 +373,17 @@ Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own rec
   - **wallet regressions;**
   - **seams.**
 - **A clean room from the spec alone.** It reproduces, byte for byte, the crate's five vector files and seedelf-crypto's `seedelf_messaging_key_v1.json`, from protocol.md, construction.md and the files.
-- **Mutation passes** over 56c's channel, 56d's derivations, and 56e's and 56f's new rules.
-- **The written arguments,** each drafted by one agent and attacked by another:
+- **Mutation passes** over 56d's derivations, if it's built, and 56e's and 56f's new rules.
+- **The written arguments,** each drafted by one agent and attacked by another, not holding the opening:
   - IND-CCA2 and unlinkability with the per-envelope base;
   - joint-security.md's Part A, the many-wallet game and its oracle model;
-  - the withdrawal;
-  - 56b's isolation claims.
+  - the withdrawal.
 - **Timing, dudect's way, in the built module** (the kit's timing.md; 55h measured the certificate):
   - x_m's uses: the scan, the open, a start, a receive, the reveal and the withdrawal;
-  - in Node, in Chrome's worker, and in Messages' context.
+  - in Node, and in Chrome's service worker.
 - **A dependency audit in CI** [choice]: `cargo-deny`'s advisories for the workspace and for seedelf-data. It's a short job, run where Rust changed, so a docs PR never waits on it.
-- **The model's eight lemmas:** one more run each, alone, with a larger cap. Its GB, cores and hours are stated before it starts. Those still with no result stay argued, as the model README says now.
+- **The model's eight lemmas:** one more run each, alone, with a larger cap, not holding the opening. Its GB, cores and hours are stated before it starts. Those still with no result stay argued, as the model README says now.
+- **Optional, the owner's call: the byte readers fuzzed once under a memory checker** (this plan's head). That's Messages' readers and the funds scan's, blst included: the one step that hunts a memory-level bug directly, and the funds scan guards funds today. Its GB, cores and hours are stated before it starts.
 - **The owner's own Fable passes,** from the kit, whenever the owner chooses: theirs alone.
 - **A review of the merged fixes,** across areas, since fix rounds break where areas meet.
 - **The live runs:**
@@ -375,7 +396,7 @@ Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own rec
 
 Branch `web-wallet/messaging-mainnet-open`, the last PR before the opening release (a 1.x.0).
 
-- **`MESSAGING_NETWORKS` gains mainnet** (networks.ts). Mainnet's x_m is derived on the spending side and handed to Messages' context while mainnet's switch is on (56b). The closed page's path stays for a network not in the list [choice], with its tests.
+- **`MESSAGING_NETWORKS` gains mainnet** (networks.ts). Mainnet's x_m is then derived at every unlock, as preprod's is (wallet.ts `derive`). The closed page's path stays for a network not in the list [choice], with its tests.
 - **The tests that hold mainnet closed change:** messaging-open.test.ts, messages-open-screen.test.ts, the worker's own, and the e2e tests on the fakes for both networks.
 - **The warning goes** on both networks: `messages.warn.testWallet`, its callout, and its rows in docs/i18n's critical-keys.json, the provenance files and the verified-critical files. Chunk 54's call 22 ends with it. The switch then stands alone with its privacy line, as 54f′'s item 5 asked [choice].
 - **The freeze:**
@@ -412,14 +433,15 @@ Branch `web-wallet/messaging-mainnet-open`, the last PR before the opening relea
 - **Rotating x_m:** the generation byte is there for it (chunk 55's call 8).
 - **A key per Seedelf.**
 - **Groups (Sender Keys), prekeys and multi-device.**
-- **Attachments and media:** a chunk of their own (54f′'s item 7).
+- **Attachments and media:** a chunk of their own (54f′'s item 7). A media decoder would hand strangers' bytes to code that isn't memory-safe, which is when joint-security.md §4.4 says to look at Messages' own instance again.
 - **Delivery receipts.**
 - **A plain proof of a handle,** until users ask for one.
 - **The rate limit that costs a troll Seedelfs:** a zero-knowledge proof of a listed register with a tag per period (chunk 55, *Not in this chunk*).
 - **Block:** a writer is unlinkable across conversations by design, so a block could hold only a verified Seedelf. Only if users ask.
 - **Post-quantum.**
 - **Messages in the CLI:** its x is random, with no phrase, so it has no x_m.
-- **x wrapped under a non-extractable WebCrypto key between uses,** and **native AddressSanitizer fuzzing of the stranger-facing parsers:** offered with the isolation (2026-11-28), not chosen yet.
+- **Messages in an instance or a context of its own:** dropped (this plan's head, 56c).
+- **x wrapped under a non-extractable WebCrypto key between uses:** offered with the isolation (2026-11-28), not chosen. The fuzzing offered with it is now 56h's option.
 - **Hiding request timing** from the relay and the data layer: an assumption (the owner, 2026-11-24).
 - **Tor:** parked (backlog).
 
@@ -427,7 +449,7 @@ Branch `web-wallet/messaging-mainnet-open`, the last PR before the opening relea
 
 - **The formats, the relay's v1 routes and what they answer,** but for 56d's draws, which no reader can tell from drawn ones.
 - **The screens' shapes and flows,** the switch off by default, and listing at a Seedelf's own switch.
-- **Spending, Lovejoin and the one-time keys:** x, on the spending side, as now.
+- **Spending, Lovejoin and the one-time keys:** x, as now.
 - **The data layer's other routes and their health.**
 
 ## The owner's calls
@@ -450,9 +472,6 @@ Each has a recommendation, which the owner can overturn.
 
 ## Unknowns
 
-- **Chrome's rules for an offscreen document:** checked in 56b (its reason, its lifetime, its APIs, its worker, the permission's warning), in architecture.md's *Messages' own context*. Still [measure]: its lifetime over hours of a real unlock, which the probe's minutes don't show.
-- **The cost of a second instance** at each unlock where a switch is on: start time and memory [measure].
-- **x_m's copies in JavaScript** while it crosses, which a wipe reaches only in part [assumed]: best effort, as JavaScript's strings are now.
 - **The list on mainnet** [measure]:
   - how big it gets;
   - how long a whole read takes at a press;
@@ -461,6 +480,6 @@ Each has a recommendation, which the owner can overturn.
 - **How often mainnet's view passes a Seedelf by,** db-sync against Kupo, which 56f's two views answer [measure].
 - **What 1.10.0's users report, and how many there are** [assumed: few at first].
 - **The eight lemmas with larger caps** [measure].
-- **Timing in Chrome's worker and in Messages' context** [measure].
+- **Timing in Chrome's service worker** [measure].
 - **IPv6 on the VPS, and `DATA_MESSAGING_GB_MONTH` as set now** [assumed: set at 54c's deploy; `/health` says].
 - **The memory cap the VPS runs under:** the repository's unit file says `MemoryMax=3G`, and a deploy doesn't install it, so the droplet's own may differ [assumed].
