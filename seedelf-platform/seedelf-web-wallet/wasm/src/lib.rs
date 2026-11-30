@@ -87,6 +87,25 @@ pub mod api {
         Ok(sk)
     }
 
+    /// Reads Messages' key x_m from the 32 big-endian bytes `messagingKeyBytes`
+    /// gives, and overwrites them with zeros, whatever it answers (chunk 56,
+    /// joint-security.md §4.4). Rejects any other length, zero, and any value
+    /// not below the group's order.
+    pub fn messaging_scalar_from_bytes(bytes: &mut [u8]) -> Result<Scalar> {
+        let parsed = <&[u8; 32]>::try_from(&*bytes)
+            .map_err(|_| anyhow!("a messaging key is 32 bytes, got {}", bytes.len()))
+            .and_then(|array| {
+                Scalar::from_bytes_be(array)
+                    .into_option()
+                    .filter(|sk| !bool::from(sk.is_zero()))
+                    .ok_or_else(|| {
+                        anyhow!("a messaging key is a nonzero scalar below the group's order")
+                    })
+            });
+        bytes.zeroize();
+        parsed
+    }
+
     /// A move-in request from the extension, as JSON. `utxos` are the
     /// Cardano account's UTxOs as Koios returns them, each with the path of
     /// the key that can spend it.
@@ -7164,11 +7183,50 @@ impl MessagingKey {
             .map_err(js_error)
     }
 
+    /// A key for `network` from x_m's 32 big-endian bytes, as
+    /// `messagingKeyBytes` gives them: how Messages' own worker gets its key
+    /// (chunk 56, joint-security.md §4.4). It refuses any other length, zero,
+    /// and any value not below the group's order, and it overwrites the
+    /// caller's bytes with zeros before it returns, whatever it answers:
+    /// wasm-bindgen copies a mutable slice back into the array it came from,
+    /// so neither that array nor WebAssembly's copy of it keeps them.
+    #[wasm_bindgen(js_name = fromBytes)]
+    pub fn from_bytes(bytes: &mut [u8], network: &str) -> Result<MessagingKey, JsError> {
+        let name = match messaging_network(network) {
+            Ok((name, _)) => name,
+            Err(e) => {
+                bytes.zeroize();
+                return Err(e);
+            }
+        };
+        api::messaging_scalar_from_bytes(bytes)
+            .map(|sk| MessagingKey::of(sk, name))
+            .map_err(js_error)
+    }
+
     /// The network the key is for: `preprod` or `mainnet`.
     #[wasm_bindgen(getter)]
     pub fn network(&self) -> String {
         self.network.to_string()
     }
+}
+
+/// x_m's 32 big-endian bytes, for the worker of the key's network alone
+/// (chunk 56, joint-security.md §4.4): the spending side hands them over in a
+/// transferred buffer, and wipes it once it has crossed.
+///
+/// A function of a `MessagingKey`, never a method of one. wasm-bindgen checks
+/// an argument's class before anything is read, but not a method's receiver:
+/// a method can be run on another class's object, whose key lies in the same
+/// place (`SeedelfKey.prototype.baseRegister.call(messagingKey)` gives
+/// [x_m]G), so an export method run on a `SeedelfKey` would give x.
+///
+/// The array is copied from a copy on the stack, which is overwritten before
+/// this returns, so nothing of it stays in WebAssembly's heap.
+#[wasm_bindgen(js_name = messagingKeyBytes)]
+pub fn messaging_key_bytes(key: &MessagingKey) -> js_sys::Uint8Array {
+    let bytes = Zeroizing::new(key.scalar().to_bytes_be());
+    js_sys::Uint8Array::from(&bytes[..])
 }
 
 /// Which Cardano network an address is for.

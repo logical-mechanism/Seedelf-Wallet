@@ -21,6 +21,7 @@ const {
   lovejoinOwned,
   messagingCertificate,
   messagingCheckCertificate,
+  messagingKeyBytes,
   messagingValue,
   phraseToEntropy,
 } = wasm;
@@ -179,9 +180,9 @@ test("a MessagingKey has none of the funds methods, and only messagingCertificat
   assert.deepEqual(own.filter((name) => !name.startsWith("__")).sort(), ["free", "network"]);
   assert.equal(typeof Object.getOwnPropertyDescriptor(MessagingKey.prototype, "network").get, "function");
   assert.equal(Object.getOwnPropertyDescriptor(MessagingKey.prototype, "network").set, undefined);
-  // Its statics: the four constructors.
+  // Its statics: the four constructors, and fromBytes, how Messages' own worker gets its key (chunk 56).
   const statics = Object.getOwnPropertyNames(MessagingKey).filter((name) => typeof MessagingKey[name] === "function");
-  assert.deepEqual(statics.filter((name) => !name.startsWith("__")).sort(), ["fromEntropy", "fromHex", "fromPhrase", "random"]);
+  assert.deepEqual(statics.filter((name) => !name.startsWith("__")).sort(), ["fromBytes", "fromEntropy", "fromHex", "fromPhrase", "random"]);
 
   // Every messaging* export the module has that takes a key, by its declaration.
   const declared = readFileSync(new URL("../pkg/seedelf_wasm.d.ts", import.meta.url), "utf8");
@@ -193,6 +194,7 @@ test("a MessagingKey has none of the funds methods, and only messagingCertificat
   assert.deepEqual(Object.fromEntries(keyed), {
     messagingAccept: ["MessagingKey"],
     messagingCertificate: ["SeedelfKey", "MessagingKey"],
+    messagingKeyBytes: ["MessagingKey"],
     messagingOpen: ["MessagingKey"],
     messagingReadRequest: ["MessagingKey"],
     messagingReceive: ["MessagingKey"],
@@ -222,3 +224,84 @@ test("a MessagingKey has none of the funds methods, and only messagingCertificat
   x.free();
   m.free();
 });
+
+// Chunk 56 (joint-security.md §4.4): the spending side hands a network's x_m
+// to Messages' own worker as 32 bytes, and the worker makes its key from them.
+const hexOf = (bytes) => Buffer.from(bytes).toString("hex");
+
+test("messagingKeyBytes gives x_m's 32 bytes, and MessagingKey.fromBytes makes the same key from them and zeroes them", () => {
+  let counted = 0;
+  for (const v of vectors.filter((v) => v.generation === 0)) {
+    const network = NETWORKS[v.network];
+    const entropy = phraseToEntropy(v.phrase);
+    const x = SeedelfKey.fromEntropy(entropy, v.account);
+    const key = MessagingKey.fromEntropy(entropy, v.account, network);
+    const bytes = messagingKeyBytes(key);
+    assert.ok(bytes instanceof Uint8Array);
+    assert.equal(bytes.length, 32);
+    assert.equal(hexOf(bytes), v.x_m, `${v.phrase} / ${v.account} / ${network}`);
+    const again = MessagingKey.fromBytes(bytes, network);
+    assert.ok(bytes.every((b) => b === 0), "fromBytes overwrites the caller's bytes");
+    assert.equal(again.network, network);
+    assert.equal(named(x, again, network), named(x, key, network));
+    for (const k of [x, key, again]) k.free();
+    counted++;
+  }
+  assert.ok(counted >= 14, `${counted} vectors`);
+});
+
+test("MessagingKey.fromBytes takes 32 bytes of a nonzero scalar below the group's order alone, and zeroes its input whatever it answers", () => {
+  const order = Uint8Array.from(Buffer.from("73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001", "hex"));
+  const above = Uint8Array.from(order);
+  above[31] += 1;
+  const largest = Uint8Array.from(order);
+  largest[31] -= 1;
+  const one = () => Uint8Array.from({ length: 32 }, (_, i) => (i === 31 ? 1 : 0));
+  for (const [what, bytes, network] of [
+    ["31 bytes", new Uint8Array(31).fill(1), "preprod"],
+    ["33 bytes", new Uint8Array(33).fill(1), "preprod"],
+    ["zero", new Uint8Array(32), "preprod"],
+    ["the order", Uint8Array.from(order), "preprod"],
+    ["above the order", above, "preprod"],
+    ["all ones", new Uint8Array(32).fill(0xff), "preprod"],
+    ["another network", one(), "testnet"],
+  ]) {
+    assert.throws(() => MessagingKey.fromBytes(bytes, network), undefined, what);
+    assert.ok(bytes.every((b) => b === 0), `${what}: overwritten`);
+  }
+  for (const bytes of [one(), largest]) {
+    const key = MessagingKey.fromBytes(bytes, "mainnet");
+    assert.equal(key.network, "mainnet");
+    assert.ok(bytes.every((b) => b === 0));
+    key.free();
+  }
+});
+
+test("messagingKeyBytes takes a MessagingKey alone: never a SeedelfKey, however it's called", () => {
+  const x = SeedelfKey.random();
+  assert.throws(() => messagingKeyBytes(x), /MessagingKey/);
+  assert.throws(() => messagingKeyBytes.call(MessagingKey.random("preprod"), x), /MessagingKey/);
+  assert.throws(() => messagingKeyBytes(), /MessagingKey/);
+  x.free();
+});
+
+test("no method of SeedelfKey gives its key back, in hex or in bytes", () => {
+  const secret = vectors[0].x_m;
+  const x = SeedelfKey.fromHex(secret);
+  const methods = Object.getOwnPropertyNames(SeedelfKey.prototype).filter(
+    (name) => name !== "constructor" && name !== "free" && !name.startsWith("__"),
+  );
+  assert.ok(methods.length > 0);
+  for (const name of methods) {
+    let out;
+    try {
+      out = x[name]();
+    } catch {
+      continue;
+    }
+    const seen = JSON.stringify(out, (_, v) => (v instanceof Uint8Array ? hexOf(v) : v)) ?? String(out);
+    assert.ok(!seen.toLowerCase().includes(secret), `SeedelfKey.${name}() gives the key back`);
+  }
+  x.free();
+});
+

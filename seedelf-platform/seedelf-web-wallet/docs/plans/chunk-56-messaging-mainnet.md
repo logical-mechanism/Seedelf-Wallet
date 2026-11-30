@@ -277,6 +277,67 @@ Branch `web-wallet/messaging-mainnet-isolation`.
   - **Stress:** the new e2e tests repeated under a 2-CPU taskset, dev and store builds.
 - **[measure]:** the context's start at an unlock, a second instance of the module (3.8 MB raw at 54d); and the scan's figure there, against protocol.md §8.
 
+**The build order** (2026-11-29, from reading the seams; the design is joint-security.md §4.4 and architecture.md's *Messages' own context*, as 56b's review left them):
+1. **The bindings** (wasm/src): `messagingKeyBytes(key)`, a function of a `MessagingKey`, and `MessagingKey.fromBytes(bytes, network)`, with native and Node tests (`.call` on a `SeedelfKey` included) and the README's table. A module rebuild.
+2. **The spending side's gates:** the switches (already the worker's preferences), a record of the Seedelfs turned on (W8), and each network's owed withdrawals. They're written by the screens' presses before anything is forwarded, and read to decide what crosses and what's certified.
+3. **The channel's server, in the service worker:**
+   - each request's shape checked;
+   - the life's token checked in the queue turn the request runs in;
+   - a certificate by name, from the kept view and the turn-ons;
+   - storage limited to Messages' families, sealed and opened as bytes never parsed, under Messages' budget and the reserve;
+   - the minted-by reads (by name, never who paid) and its two narrow writes;
+   - the chain reads, the alarm, the ticks, and a note to the screens.
+4. **The worker's side:** a `MessagingService` built in the dedicated worker. Its dependencies are channel clients with today's shapes:
+   - a `wallet` adapter (`state`, `unlockedAt`, `withKeys` with x_m alone and the life's pin, `opened` constant for the life, `trapped`);
+   - a `PrivateStore`-shaped store;
+   - `local`, `session`, `preferences` (no `set` of a switch), `ownSeedelfs`, `seedelfRegister`, `revealedRegisters`, `bytesInUse`, `bytesOf`, `ticks`, `changed`, `alarm`;
+   - no `keepAlive`;
+   - a new `certify(network, name)` in place of `made`. Its three calls leave the `withKeys` tasks they sit in, since a task never awaits.
+
+   So messaging.ts changes at those calls and at the minted-by ones, and its tests keep their fakes.
+5. **The document and the life:**
+   - offscreen.html and its relay, and one dedicated worker per network;
+   - a proxy in the service worker with `MessagingService`'s public methods (what handlers.ts, sw.ts and withdraw.ts call), forwarding each, with the gates recorded first by `switch` and `answerAt`;
+   - made, found, closed, and the bounded lock;
+   - a trap ending one worker.
+6. **The manifest:** `offscreen`, held by manifest.test.ts, and its line in store/README.md's permissions table. Vite's inputs gain the document and the worker.
+7. **Tests:** joint-security.md §10's list for §4.4, then e2e through the real document (`byWorker`), and the stress runs. Lifetime checks run in Chromium with no debugger attached.
+8. **The docs moved here from 56b:** keys-and-accounts.md (*Messages' key*, *Lock and wipe*), both CLAUDE.md lines, and privacy.md's "Any web page can time the wallet", reworded once it's measured.
+
+**Step 1 done (2026-11-29):**
+- `MessagingKey.fromBytes` and `messagingKeyBytes` are in wasm/src/lib.rs, with the parse in `api::messaging_scalar_from_bytes`.
+  - `fromBytes` takes a `&mut [u8]`, which wasm-bindgen writes back, so the caller's array is left zeroed.
+  - The export copies from a zeroized stack copy into a new JavaScript array, and its glue checks the class (`_assertClass`).
+- **Native tests:** the round trip on every vector (messaging_test.rs), and the refusals at the group's order and around it.
+- **Node tests** (messaging-key.test.mjs):
+  - the round trip, the bytes zeroed, each refusal zeroing its input;
+  - the class check, by argument and by `.call`;
+  - no zero-argument `SeedelfKey` method returning its key;
+  - the pinned lists of statics and keyed exports, grown by the two.
+- The README's two rows. The bindings' JavaScript suite is 98 of 98.
+
+**Steps 2 to 5, the code's design** [choice, each]:
+- **The gates' records, the spending side's alone,** named outside Messages' families, so the channel can't reach them:
+  - the switches stay the preferences';
+  - the turn-ons are a sealed private record a network, `gateTurnedOn.<network>`, holding (name, register) pairs, as `answerAt` keys them;
+  - each network's owed withdrawals are an unsealed local mark, `seedelf.gate.owed.<network>`, so a lock never loses one, as Messages' own mark works now.
+- **A migration, once:** at the first unlock after the update, before any document starts, the spending side adopts the gates from Messages' own records as 1.10.x left them: the inbox's turned-on pairs, and its withdrawal mark. A local marker says it's done. Those records predate the split, so they're the wallet's own, and nothing a worker writes after the marker is ever read. Preprod testers then keep their Seedelfs' turn-ons through the update.
+- **The proxy's presses:**
+  - `switch` writes the switch, after the owed mark for a turn-off, or after clearing the network's turn-ons for a turn-on from off (every Seedelf starts off);
+  - `answerAt` writes the pair's turn-on, or its turn-off with the owed mark;
+  - `seedelfRemoved` writes the owed mark and clears the pair.
+
+  Each then forwards. The worker's `MessagingService` keeps its code: its `preferences.set` of a switch is accepted only where it says what the spending side already wrote.
+- **x_m crosses** at a worker's start for its network, only if its switch is on or withdrawals are owed. The owed mark clears when that network's worker says its queue is empty.
+- **A certificate** comes from `certify(network, name)`: the pair the spending side's kept view shows for the name, certified only where `gateTurnedOn` holds that pair. Otherwise it's refused as `not_held`, `not_on` or `no_view`.
+- **The channel's requests,** each checked by shape, each run inside `Wallet.withStoreKey` or `withKeys` with an admit that compares the request's token with the session's:
+  - storage by name in Messages' families, with raw `PrivateStore` reads and writes, so the spending side seals bytes it never parses, under Messages' budget and the reserve;
+  - local keys of Messages' own marks and conversation prefix, and session keys under `seedelf.messaging.`, each with a size bound;
+  - `mintedAt` by name, and `mintedBy`'s names without who paid, with its two narrow writes;
+  - the chain reads, the alarm, the ticks, `changed`, `bytesInUse`, and `bytesOf` for Messages' keys alone;
+  - `owedDone`, and `trapped`.
+- **In the worker:** its `admit` checks run locally before each request is sent. The round-5 gate kept Messages' calls off the spending side's ticks inside one thread, and that thread is no longer Messages'. The token, checked in the queue turn, covers locks.
+
 ### 56d ⬜ The protocol's last changes before the freeze
 
 Branch `web-wallet/messaging-mainnet-protocol`.

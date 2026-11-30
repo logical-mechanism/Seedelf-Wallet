@@ -1342,6 +1342,17 @@ fn the_messaging_key_is_the_vectors_on_both_networks() {
             m_s(&MessagingKey::from_hex(&s(&v["x_m"]), net).unwrap()),
             want
         );
+        // From its 32 bytes, as Messages' own worker gets it (chunk 56): the
+        // same key, and the caller's bytes left overwritten.
+        let mut bytes = hex::decode(s(&v["x_m"])).unwrap();
+        assert_eq!(
+            m_s(&MessagingKey::from_bytes(&mut bytes, net).unwrap()),
+            want
+        );
+        assert!(
+            bytes.iter().all(|&b| b == 0),
+            "fromBytes overwrites its input"
+        );
         // The vector's public value is G1^x_m, and isn't the Seedelf key's.
         let public = SeedelfKey::from_hex(&s(&v["x_m"])).unwrap();
         assert_eq!(
@@ -2949,4 +2960,48 @@ fn delete_takes_a_conversation_record_that_doesnt_read_as_absent() {
         })
         .is_err()
     );
+}
+
+/// Messages' key from its 32 bytes (chunk 56, joint-security.md §4.4): any
+/// other length, zero, the group's order and anything above it are refused,
+/// the largest scalar and one are taken, and the bytes are overwritten
+/// whatever the answer.
+#[test]
+fn a_messaging_key_from_bytes_takes_only_a_canonical_nonzero_scalar_and_overwrites_its_input() {
+    use seedelf_wasm::api::messaging_scalar_from_bytes;
+    let order =
+        hex::decode("73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001").unwrap();
+    let mut above = order.clone();
+    *above.last_mut().unwrap() += 1;
+    let mut largest = order.clone();
+    *largest.last_mut().unwrap() -= 1;
+    let refused: Vec<Vec<u8>> = vec![
+        vec![],
+        vec![1; 31],
+        vec![1; 33],
+        vec![0; 32],
+        order,
+        above,
+        vec![0xff; 32],
+    ];
+    for mut bytes in refused {
+        let len = bytes.len();
+        assert!(
+            messaging_scalar_from_bytes(&mut bytes).is_err(),
+            "{len} bytes refused"
+        );
+        assert!(
+            bytes.iter().all(|&b| b == 0),
+            "{len} bytes overwritten after a refusal"
+        );
+    }
+    let mut one = vec![0u8; 32];
+    one[31] = 1;
+    assert_eq!(
+        messaging_scalar_from_bytes(&mut one).unwrap(),
+        Scalar::from(1u64)
+    );
+    assert!(one.iter().all(|&b| b == 0));
+    assert!(messaging_scalar_from_bytes(&mut largest).is_ok());
+    assert!(largest.iter().all(|&b| b == 0));
 }
