@@ -220,6 +220,7 @@ import {
   type CertificatePage,
   type WithdrawalAnswer,
   DAY_READ_MAX_MS,
+  LIST_PAGE_UNITS,
   PAGES_A_SYNC,
   POST_WAIT_MAX_MS,
   type PostAnswer,
@@ -229,6 +230,7 @@ import {
   RELAY_HOLD_MS,
   RelayDayRead,
   RelayDown,
+  RelayHeldBack,
   RelayNotAsked,
   type RelayPage,
   RelayStopped,
@@ -1850,9 +1852,12 @@ export class MessagingService {
   /**
    * The pages' one grid (`notePage`, round 5): its first tick (monotonic ms), set by the first page heard while none is
    * heard from, every page polling at its ticks every MESSAGING_SYNC_EVERY_MS; and the latest of them a page's poll
-   * served, by its index (the first tick is the first page's own sync).
+   * served, by its index (the first tick is the first page's own sync). `skip`: the index of a tick a lane ended inside
+   * the margin of (`skipNear`, chunk 56's 56e), which no poll reads at and the gate doesn't wait for.
    */
-  private grid?: { at: number; served: number };
+  private grid?: { at: number; served: number; skip?: number };
+  /** When the gate last opened (monotonic ms): what `skipNear` asks of the period before a tick. */
+  private gateOpenedAt = Number.NEGATIVE_INFINITY;
   /** The alarms' next ticks (monotonic ms) as last read (`ticks`), and when they were read. */
   private alarmTicks?: { ticks: Tick[]; read: number };
   /** Change notices held while a lane runs or a tick is near (`notify`), by network: sent once the gate opens. */
@@ -2874,7 +2879,7 @@ export class MessagingService {
     const began = this.opened();
     // Turned on, the list read first: the press's own request, at once, whole and whoever is turned on, never behind a
     // step of the take's in the service's queue (protocol.md §21.8).
-    const read = on && open && (await this.isOn(network)) ? await this.readList(network) : undefined;
+    const read = on && open && (await this.isOn(network)) ? await this.deps.relay(network).ready(LIST_PAGE_UNITS).then(() => this.readList(network)) : undefined;
     if (this.opened() !== began) throw new WalletLocked(t("worker.wallet.locked"));
     await this.serial(async () => {
       // Off: the intent to withdraw written before the choice is (M2), as the switch writes its own: a lock after it
@@ -3192,9 +3197,11 @@ export class MessagingService {
    * page that asked, with its poll (`notePage`).
    */
   sync(network: NetworkName, from?: { page?: unknown; kind?: unknown }): Promise<void> {
-    this.notePage(from);
+    const skipped = this.notePage(from);
     const running = this.syncs.get(network);
     if (running) return running;
+    // A page's poll at a tick a slow lane ended inside the margin of (`skipNear`, 56e): no read, the gate open.
+    if (skipped) return Promise.resolve();
     // The lane starts here, before the first await: a screen's read that comes after a page's sync waits for it.
     this.laneStart(network);
     const run = (async () => {
@@ -4272,6 +4279,12 @@ export class MessagingService {
         page = await relay.certificates(cursor, () => (on ? this.mayAsk(network) : this.pinned(pin)));
       } catch (e) {
         await this.relayRefused(network, e);
+        // The wallet's own rate limit, which no lane waits on (56e): the read stops there, part of the list, and the
+        // next one reads on; a press says the list is still being read.
+        if (e instanceof RelayHeldBack) {
+          read = "more";
+          break;
+        }
         if (e instanceof RelayDown) {
           read = "failed";
           break;
@@ -5739,6 +5752,8 @@ export class MessagingService {
   private async readToEnd(network: NetworkName): Promise<ListRead> {
     let read: ListRead = "failed";
     for (let reads = 0; reads < LIST_READS_A_PRESS; reads++) {
+      // The rate limit waited for before the lane, never in it (56e).
+      await this.deps.relay(network).ready(LIST_PAGE_UNITS);
       read = await this.readList(network);
       if (read !== "more") break;
     }
@@ -5926,6 +5941,7 @@ export class MessagingService {
     this.runs--;
     this.deps.observe?.("run-end");
     if (this.laneRunning()) return;
+    this.skipNear();
     const told = this.laneEnds.splice(0);
     for (const r of told) r();
     this.wake();
@@ -5939,6 +5955,7 @@ export class MessagingService {
     else this.lanes.delete(network);
     this.deps.observe?.("lane-end", network);
     if (this.laneRunning()) return;
+    this.skipNear();
     const told = this.laneEnds.splice(0);
     for (const r of told) r();
     this.wake();
@@ -5962,20 +5979,44 @@ export class MessagingService {
    * once none is. A page's poll at one of its ticks (`grid`: within GRID_EARLY_MS before it and TICK_GRACE_MS after)
    * serves that tick; one as the page is shown or comes into view (`view`), or a poll off every tick, serves none.
    */
-  private notePage(from?: { page?: unknown; kind?: unknown }): void {
+  private notePage(from?: { page?: unknown; kind?: unknown }): boolean {
     const page = from?.page;
-    if (typeof page !== "string" || !page || page.length > 64) return;
+    if (typeof page !== "string" || !page || page.length > 64) return false;
     const now = this.mono();
     this.livePages(now);
     const grid = this.grid;
+    let skipped = false;
     if (!grid) {
       this.grid = { at: now, served: 0 };
     } else if (from!.kind === "grid") {
       const k = Math.round((now - grid.at) / MESSAGING_SYNC_EVERY_MS);
       const at = grid.at + k * MESSAGING_SYNC_EVERY_MS;
-      if (k > grid.served && now >= at - GRID_EARLY_MS && now <= at + TICK_GRACE_MS) grid.served = k;
+      const onTick = now >= at - GRID_EARLY_MS && now <= at + TICK_GRACE_MS;
+      if (k > grid.served && onTick) grid.served = k;
+      skipped = onTick && k === grid.skip;
     }
     this.pages.set(page, now);
+    return skipped;
+  }
+
+  /**
+   * A slow lane can't shut the gate (chunk 54's *Before Messages opens on mainnet*; chunk 56's 56e [choice]): where the
+   * last lane running ends inside the margin before the pages' grid's next tick, and the gate hasn't opened since the
+   * tick before that one, the next tick is skipped. No poll at it reads (`sync`), and the gate doesn't wait for it
+   * (`pageTicks`), so it opens at the lane's end until the margin before the tick after. Without it, a relay that takes
+   * about 7 to 10 s, or 17 to 20 s, to answer a page ends every lane inside the next tick's margin, and the gate stays
+   * shut for as long: no press taken, nothing taken in. With it, the pages read every other tick while the relay is that
+   * slow, and every tick again once it isn't; a lane that ends near a tick in a period the gate opened in (a page shown
+   * just before it) skips nothing. What decides it is when lanes end, the grid and the gate, never what a lane found.
+   * The alarm's minute isn't skipped: it comes once a minute.
+   */
+  private skipNear(): void {
+    const grid = this.grid;
+    if (!grid) return;
+    const next = this.pageTicks()[0];
+    if (next === undefined || next.at - this.mono() > this.margin()) return;
+    if (this.gateOpenedAt >= next.at - MESSAGING_SYNC_EVERY_MS) return;
+    grid.skip = Math.round((next.at - grid.at) / MESSAGING_SYNC_EVERY_MS);
   }
 
   /** Forgets each page not heard from for two periods and TICK_GRACE_MS (gone, or hidden), and the grid with the last. */
@@ -6015,7 +6056,9 @@ export class MessagingService {
     this.livePages(now);
     const grid = this.grid;
     if (!grid) return [];
-    const k = Math.max(grid.served + 1, Math.floor((now - TICK_GRACE_MS - grid.at) / MESSAGING_SYNC_EVERY_MS) + 1);
+    let k = Math.max(grid.served + 1, Math.floor((now - TICK_GRACE_MS - grid.at) / MESSAGING_SYNC_EVERY_MS) + 1);
+    // A tick skipped after a slow lane (`skipNear`): the one after it.
+    if (k === grid.skip) k++;
     return [{ at: grid.at + k * MESSAGING_SYNC_EVERY_MS, lane: true }];
   }
 
@@ -6082,6 +6125,7 @@ export class MessagingService {
       const now = this.mono();
       const near = ticks.filter((t) => t.at - now <= this.margin());
       if (!near.length) {
+        this.gateOpenedAt = now;
         this.deps.observe?.("gate");
         return;
       }

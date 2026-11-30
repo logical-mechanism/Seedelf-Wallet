@@ -155,6 +155,9 @@ export function relayAnswered(e: unknown): boolean {
 /** Not asked: what the caller said must still hold, right before the request, didn't. */
 export class RelayNotAsked extends RelayDown {}
 
+/** Not asked: the wallet's own rate limit would have held it back, and no request waits on it (chunk 56's 56e). */
+export class RelayHeldBack extends RelayNotAsked {}
+
 /**
  * The relay's off switch (W15, versions-upgrade#2): a 410 Gone on a page or a post, whatever its body. Messages are
  * stopped on purpose there, so the worker asks again only now and then, and posts nothing meanwhile.
@@ -426,12 +429,25 @@ export class RelayClient {
   }
 
   /**
-   * One request: its turn under the rate limit, `mayAsk` after the wait, then its answer's head within
-   * RELAY_TIMEOUT_MS. The body is the caller's to read (`bodyOf`), under the same abort.
+   * Waits until the rate limit would let a request costing `units` go, counting nothing (chunk 56's 56e): for a press,
+   * before its lane starts, so it waits there, the gate open, never inside the lane. At most the limit's window, or a
+   * 429's hold.
+   */
+  ready(units: number): Promise<void> {
+    return this.limit.free(units);
+  }
+
+  /**
+   * One request: its turn under the rate limit, then `mayAsk`, then its answer's head within RELAY_TIMEOUT_MS. The body
+   * is the caller's to read (`bodyOf`), under the same abort.
+   *
+   * Never a wait on the limit (chunk 56's 56e): every request of the relay's is one of Messages' lanes, and a lane that
+   * sleeps holds the worker's gate shut for as long (messaging.ts `gate`), presses and takes waiting behind it. One the
+   * limit would hold back (a 429's hold, the window full) isn't made, and is RelayHeldBack: the lane ends there, as for
+   * a lock, and its next tick asks again, from where it stopped. A press waits for the limit before its lane (`ready`).
    */
   private async call(url: string, init: RequestInit, units: number, mayAsk?: MayAsk): Promise<{ response: Response; abort: AbortController }> {
-    await this.limit.take(units);
-    // The wait can be long (a 429's hold): whether to ask at all is decided after it.
+    if (!(await this.limit.takeNow(units))) throw new RelayHeldBack("the rate limit holds it back for now");
     if (mayAsk && !(await mayAsk())) throw new RelayNotAsked("not asked");
     const fetcher = this.deps.fetch ?? ((u, i) => fetch(u, i));
     const abort = new AbortController();
