@@ -493,7 +493,8 @@ export interface Inbox {
   seen?: string[];
   /**
    * The pairs a kept view dropped (W12's transition: shown at their register once, and no longer), for good (the 1.10.0
-   * gate's f6): no view absent after a lock brings one back. Only the user's own turn-on lifts it.
+   * gate's f6): no view absent after a lock brings one back. The user's own turn-on lifts it, and so does a kept view
+   * that holds the pair at its register again (56e: the view that dropped it lagged).
    */
   gone?: string[];
   /** What each conversation shows, by cid, without opening its record. */
@@ -7045,9 +7046,14 @@ export class MessagingService {
       const at = (handles[name] ??= []);
       if (!at.some((r) => sameRegister(r, register))) at.push({ generator: register.generator, publicValue: register.publicValue });
     };
+    // A view that holds a gone pair at its register again lifts the mark (chunk 54's *Before Messages opens on mainnet*;
+    // 56e): the view that dropped it lagged, as Koios can after a mint, and the Seedelf never left. Only a view kept,
+    // never one absent (f6), and only that pair: one moved since is at another register, which no view gives back.
+    const back = (key: string, name: string, register: RegisterHex) => gone.has(key) && !!view && holds(name, register) && gone.delete(key);
     for (const [name, registers] of Object.entries(made)) {
       for (const register of registers) {
         const key = pairKey(name, register);
+        back(key, name, register);
         if (gone.has(key)) continue;
         if (holds(name, register)) seen.add(key);
         // Gone: shown at that register once, and no longer. For good: a view absent after a lock brings it back no more.
@@ -7063,8 +7069,9 @@ export class MessagingService {
       // Removed here: no choice made before the Remove brings it back, whatever the view says.
       if (removedHere(made, choice.name)) continue;
       const key = pairKey(choice.name, choice.register);
+      back(key, choice.name, choice.register);
       if (gone.has(key)) continue;
-      // Turned on as the kept view showed it: gone once a view doesn't, for good.
+      // Turned on as the kept view showed it: gone once a view doesn't, until one shows it at that register again.
       if (view && !holds(choice.name, choice.register)) {
         gone.add(key);
         continue;

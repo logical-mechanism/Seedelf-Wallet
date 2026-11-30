@@ -171,6 +171,40 @@ describe("finding 6: a Seedelf removed here takes no first message (W12)", { tim
   });
 });
 
+describe("a pair a lagging view dropped (chunk 54's *Before Messages opens on mainnet*; 56e)", { timeout: 60_000 }, () => {
+  it("comes back once a kept view holds it at its register again, the Seedelf never having left; no view keeps it dropped", async () => {
+    const relay = fakeRelay(clock);
+    const directory: Directory = new Map();
+    const alice = await party(12, relay, directory, ALICE_SEEDELF);
+    const bob = await party(24, relay, directory, BOB_SEEDELF);
+    await turnOn(alice, bob);
+    await synced(bob);
+    // A view behind the chain (a Koios node that lags after the mint): Bob's Seedelf missing from it, so it's dropped.
+    const own = [...bob.own];
+    bob.own.length = 0;
+    const lagged = await alice.messaging.start("preprod", BOB_SEEDELF, "while the view lagged");
+    await alice.messaging.whenIdle();
+    await synced(bob);
+    expect((await requestsOf(bob)).includes(lagged)).toBe(false);
+    // No view after a lock: still dropped (f6).
+    await bob.wallet.lock();
+    await bob.wallet.unlock(PASSWORD);
+    bob.keptView = false;
+    const absent = await alice.messaging.start("preprod", BOB_SEEDELF, "with no view");
+    await alice.messaging.whenIdle();
+    await synced(bob);
+    expect((await requestsOf(bob)).includes(absent)).toBe(false);
+    // The view caught up, the Seedelf at the same register: it takes first messages again.
+    bob.own.push(...own);
+    bob.keptView = true;
+    await synced(bob);
+    const back = await alice.messaging.start("preprod", BOB_SEEDELF, "once the view caught up");
+    await alice.messaging.whenIdle();
+    await synced(bob);
+    expect((await requestsOf(bob)).includes(back)).toBe(true);
+  });
+});
+
 describe("finding 6: what a fix must keep (both hold at 48480cf8)", { timeout: 60_000 }, () => {
   it("a Remove that never landed: turned on again, the Seedelf takes first messages (no dead switch)", async () => {
     const relay = fakeRelay(clock);
