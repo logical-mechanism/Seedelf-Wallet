@@ -29,6 +29,7 @@ import {
   pair,
   type Party,
   PASSWORD,
+  repairCantTell,
   synced,
   talking,
   texts,
@@ -315,7 +316,8 @@ describe("a new conversation whose ID the wallet already holds (1.10.0's second 
     expect(refused).toBe(1);
     const seen = [...(await sealed(bob))];
     // Deleted, the deletion's own repair of the requests' record refused as the accept's write was (it would take the
-    // request out first, messaging-accept-left.test.ts); the next unlock's repair lists the request again.
+    // request out first, messaging-accept-left.test.ts). The next unlock's repair drops it, its ID a tombstone's (56e);
+    // where the repair can't tell, as here, it lists the request again, and only Accept's own guard stands.
     bob.beforeWrite = (name) => {
       if (name === "messagingRequests.preprod" && refused++ === 1) throw new Error("QUOTA_BYTES quota exceeded");
     };
@@ -323,6 +325,7 @@ describe("a new conversation whose ID the wallet already holds (1.10.0's second 
     bob.beforeWrite = undefined;
     expect(refused).toBe(2);
     await bob.wallet.lock();
+    bob.restart(repairCantTell().wasm);
     await bob.wallet.unlock(PASSWORD);
     await synced(bob);
     await synced(bob);

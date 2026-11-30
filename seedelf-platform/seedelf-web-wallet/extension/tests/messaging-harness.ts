@@ -507,6 +507,30 @@ export async function party(
 }
 
 /**
+ * A module whose bindings can't tell, while `cantTell` is set, whether a tombstone holds a request's ID: the requests'
+ * repair's question (messaging.ts `requestTombstoned`, a deletion of the request handed the tombstones alone) throws,
+ * so the repair lists the request as it did before 56e, and only Accept's own guard (`tombstoned`) stands. For a party's
+ * `restart`. Every other call, the user's own Delete of a request included, as the module answers it.
+ */
+export function repairCantTell(): { wasm: Wasm; cantTell: boolean } {
+  const real = loadTestWasm();
+  const state: { wasm: Wasm; cantTell: boolean } = {
+    cantTell: true,
+    wasm: {
+      ...real,
+      messagingDelete: (asked: string) => {
+        const request = JSON.parse(asked) as { requests?: string; conversation?: string; tombstones?: string };
+        if (state.cantTell && request.requests !== undefined && request.tombstones !== undefined && request.conversation === undefined) {
+          throw new Error("the bindings can't tell");
+        }
+        return real.messagingDelete(asked);
+      },
+    },
+  };
+  return state;
+}
+
+/**
  * The relay the harness's wallets share: §21.7's certificate list checks a certificate's points and proof with the
  * WebAssembly's own check, as the relay does with its copy of the crate's.
  */

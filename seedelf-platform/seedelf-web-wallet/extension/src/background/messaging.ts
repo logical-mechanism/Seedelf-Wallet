@@ -6552,6 +6552,12 @@ export class MessagingService {
    * The inbox's mark of one (`requestLeft`) has the record read whatever the nonces say: a write of the record that came
    * before this (a press, a stranger's first message) noted its own nonce and settled nothing. The mark is unset here,
    * the record read, and nowhere else but in the accept that set it.
+   *
+   * And one whose conversation was deleted since, its tombstone standing, goes from the record too, with nothing said
+   * (chunk 54's *Before Messages opens on mainnet*; 56e): the deletion's own repair would have taken it out first
+   * (`settled`), but its write was refused, or storage failed under it. Listed, it would show the user again the first
+   * messages of a conversation they deleted, which Accept refuses all the same (`tombstoned`). No key: the crate's
+   * deletion of it, handed the tombstones alone, says whether one holds its ID (`requestTombstoned`).
    */
   private async repairRequests(network: NetworkName): Promise<void> {
     const inbox = await this.inbox(network);
@@ -6584,6 +6590,11 @@ export class MessagingService {
       let record = held.requests;
       for (const info of listed) {
         if (inbox.conversations[info.cid] === undefined) {
+          const without = this.requestTombstoned(inbox, info.cid, record);
+          if (without !== undefined) {
+            record = without;
+            continue;
+          }
           shown[info.cid] = inbox.requestsShown[info.cid]?.messages === info.arrivals.length ? inbox.requestsShown[info.cid]! : shownOf(info);
           continue;
         }
@@ -9000,6 +9011,21 @@ export class MessagingService {
     }, undefined);
     return after !== undefined && after.length === tombstones.length;
   }
+  /**
+   * The requests' record `requests` without the request `cid`, where a tombstone of the inbox holds its ID
+   * (`repairRequests`); undefined where none does, or the crate can't tell. The crate's deletion of it, handed the
+   * tombstones: one that adds none was held already. No key, nothing written.
+   */
+  private requestTombstoned(inbox: Inbox, cid: string, requests: string): string | undefined {
+    const tombstones = inbox.tombstones;
+    if (tombstones === undefined) return undefined;
+    const asked = JSON.stringify({ cid, requests, tombstones });
+    return this.tryOr(() => {
+      const answer = this.parse<{ deleted: boolean; requests: string; tombstones: string }>(this.wasmCall(() => this.deps.wasm.messagingDelete(asked)));
+      return isRefused(answer) || !answer.deleted || answer.tombstones.length !== tombstones.length ? undefined : answer.requests;
+    }, undefined);
+  }
+
 
   /**
    * `task` with `network`'s messaging key, in the wallet's queue, admitted (`admitted`, round 5): throws if locked. A
