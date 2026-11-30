@@ -2997,25 +2997,29 @@ export class MessagingService {
       // Off: the turn-off kept sealed in the list record before its choice is written (finding 2), so a pass that runs
       // between the two keeps the mark, and one a lock catches after the choice finds it.
       if (!on && open) await this.listIntent(network, (held) => (held.intents.includes(key) ? false : (held.intents = [...held.intents, key]) && true));
-      await this.writeInbox(network, inbox, { kind: "bookkeeping" });
-      // On: its turn-off undone, and, the switch on, its withdrawals still waiting dropped, beside the choice (finding
-      // 1): its certificate stays listed, and no lane posts them before the next pass.
+      // On: its turn-off undone, and, the switch on, its withdrawals still waiting dropped (finding 1): its certificate
+      // stays listed, and no lane posts them before the next pass. Before the choice, as a turn-off's intent is, and
+      // with a mark first where there's one to drop (chunk 55's *Left for 1.10.x*; 56e): a lock or a worker stop
+      // between the drop and the choice leaves the press undone whole, the mark's pass queueing the withdrawals again
+      // from the choice as it's stored. Dropped after the choice, a lock left the withdrawal waiting for a Seedelf
+      // that's on, and a worker stop in the same unlock had it posted, the Seedelf unlisted until the next unlock.
       if (on && open) {
         const switchOn = await this.isOn(network);
-        await this.listIntent(network, (held) => {
-          const intents = held.intents.filter((k) => k !== key);
-          const queue = switchOn
-            ? held.queue.filter((q) => {
-                const named = q.withdraw ? certificateNames(q.certificate) : undefined;
-                return !named || pairKey(named.name, named.register) !== key;
-              })
-            : held.queue;
-          if (intents.length === held.intents.length && queue.length === held.queue.length) return false;
-          held.intents = intents;
-          held.queue = queue;
-          return true;
-        });
+        const drops = (q: ListHeld["queue"][number]) => {
+          const named = q.withdraw ? certificateNames(q.certificate) : undefined;
+          return switchOn && !!named && pairKey(named.name, named.register) === key;
+        };
+        const held = await this.listFor(network, phrasePin(), true);
+        if (held.intents.includes(key) || held.queue.some(drops)) {
+          await this.markWithdrawals(network);
+          await this.listIntent(network, (now) => {
+            now.intents = now.intents.filter((k) => k !== key);
+            now.queue = now.queue.filter((q) => !drops(q));
+            return true;
+          });
+        }
       }
+      await this.writeInbox(network, inbox, { kind: "bookkeeping" });
     });
     if (on) {
       // A mark standing (its turn-off undone above, say): a pass looks at it again, and clears it where it's done.

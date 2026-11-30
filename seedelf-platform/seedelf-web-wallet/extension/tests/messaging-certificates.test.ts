@@ -790,4 +790,67 @@ describe("withdrawing the wallet's own certificates (protocol.md §21.7; chunk 5
     expect(onList(relay, BOB_SEEDELF, register)).toHaveLength(1);
     expect(marked(bob)).toBe(false);
   });
+
+  for (const between of ["lock", "stop"] as const) {
+    it(`a ${between === "lock" ? "lock" : "worker stop"} between a turn-on's two writes, its withdrawal waiting: the press undone whole, the listing as the choice stored (chunk 55's *Left for 1.10.x*; 56e)`, async () => {
+      const { relay, bob } = await pair();
+      const register = bob.own[0]!.register;
+      const real = relay.fetch;
+      relay.fetch = async (url, init) => (url.endsWith("/withdrawals") ? Promise.reject(new TypeError("Failed to fetch")) : real(url, init));
+      // Turned off by its own switch: its withdrawal waits.
+      await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
+      await bob.messaging.whenIdle();
+      expect((await listOf(bob)).queue).toMatchObject([{ withdraw: true }]);
+      // Turned on again; the wallet locks, or Chrome stops the worker, between the press's two writes, whichever comes
+      // first: the choice (the inbox with the Seedelf on) and the drop (the list record without its withdrawal).
+      let choice = false;
+      let drop = false;
+      let cut = false;
+      bob.beforeWrite = async (name, value) => {
+        if (cut) return;
+        const v = value as { answerAt?: Array<{ name: string; on: boolean }>; queue?: Array<{ withdraw?: true }> };
+        const isChoice = name === "messaging.preprod" && (v.answerAt ?? []).some((c) => c.name === BOB_SEEDELF && c.on);
+        const isDrop = name === "messagingList.preprod" && !(v.queue ?? []).some((q) => q.withdraw);
+        if ((isChoice && drop) || (isDrop && choice)) {
+          cut = true;
+          if (between === "lock") await bob.wallet.lock();
+          else throw new Error("the worker stopped");
+          return;
+        }
+        if (isChoice) choice = true;
+        if (isDrop) drop = true;
+      };
+      await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true).catch(() => undefined);
+      await bob.messaging.whenIdle();
+      bob.beforeWrite = undefined;
+      expect(cut).toBe(true);
+      // The relay takes withdrawals again; the wallet unlocked again, or a new worker in the same unlock. The runs and
+      // their spacing go by.
+      relay.fetch = real;
+      bob.trace.length = 0;
+      if (between === "lock") await bob.wallet.unlock(PASSWORD);
+      else bob.restart();
+      await bob.messaging.syncAll(["preprod", "mainnet"]);
+      await bob.messaging.whenIdle();
+      await busyFor(CERTIFICATE_SPACING_MS.most + 1000, bob);
+      await bob.messaging.syncAll(["preprod", "mainnet"], { alarm: true });
+      await bob.messaging.whenIdle();
+      await synced(bob);
+      // Undone whole: the Seedelf off, as it was stored, and its withdrawal gone through, once. Nothing left waiting, no
+      // turn-off left standing, the mark cleared.
+      const on = (await bob.messaging.overview("preprod")).seedelfs?.find((s) => s.name === BOB_SEEDELF)?.on ?? false;
+      expect(on).toBe(false);
+      expect(onList(relay, BOB_SEEDELF, register)).toEqual([]);
+      expect(withdrawn(bob)).toBe(1);
+      expect((await listOf(bob)).queue).toEqual([]);
+      const stored = await bob.store.get<{ intents?: string[] }>("messagingList.preprod");
+      expect(stored?.intents ?? []).toEqual([]);
+      expect(marked(bob)).toBe(false);
+      // Pressed again, it's on and listed.
+      await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
+      await bob.messaging.whenIdle();
+      await synced(bob);
+      expect(onList(relay, BOB_SEEDELF, register)).toHaveLength(1);
+    });
+  }
 });

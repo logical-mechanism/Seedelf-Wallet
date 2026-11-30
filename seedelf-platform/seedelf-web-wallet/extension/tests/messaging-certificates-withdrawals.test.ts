@@ -1024,14 +1024,20 @@ describe("W-F: a Seedelf's turn-off and a pass asked before it", { timeout: 120_
     await bob.messaging.whenIdle();
     expect(marked(bob)).toBe(true);
     bob.trace.length = 0;
-    // On again. As its own step ends and it looks for a mark, a lane begins (a grid tick's sync) and holds the gate:
-    // the pass it then asks for waits there.
+    // On again. As its own step ends (its choice written) and it looks for a mark, a lane begins (a grid tick's sync)
+    // and holds the gate: the pass it then asks for waits there. The step's own look, before its drop (56e), isn't it.
     const get = bob.local.get.bind(bob.local) as (key: string) => Promise<unknown>;
+    const chosen = bob.local.set.bind(bob.local);
+    let stepDone = false;
+    bob.local.set = async (key, value) => {
+      await chosen(key, value);
+      if (key === INBOX_KEY) stepDone = true;
+    };
     let release: (() => void) | undefined;
     let lane: Promise<void> | undefined;
     let armed = true;
     (bob.local as unknown as { get: (key: string) => Promise<unknown> }).get = async (key: string) => {
-      if (armed && key === MARK_KEY) {
+      if (armed && stepDone && key === MARK_KEY) {
         armed = false;
         release = holdNext(relay, (url, init) => init.method === "GET" && url.includes("/envelopes"));
         lane = bob.messaging.sync("preprod");
