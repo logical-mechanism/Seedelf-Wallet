@@ -6995,8 +6995,9 @@ export class MessagingService {
    * (sealed, written only at this browser's own mints), and their registers weren't kept then. Once, at the first take
    * with a kept view, each such name the view holds is adopted at the register it shows, as a pair this browser made,
    * its own to show and off until its switch is turned on, as every Seedelf is (the 55h gate's W8). Never again after;
-   * and never a name with an entry in `mintedAt`, a pair or a removal's mark (f6): a mint since keeps who paid only once
-   * its pair is kept (mint.ts), and one removed here stays removed. Whether `inbox` changed.
+   * and never a name with an entry in `mintedAt`, a pair or a removal's mark (f6): one removed here stays removed. A
+   * mint since whose pair couldn't be written keeps who paid all the same (mint.ts, 56e), and is adopted here too: it
+   * is one this browser made, and since W8 that takes no first message by itself. Whether `inbox` changed.
    */
   private async adopt(network: NetworkName, inbox: Inbox): Promise<boolean> {
     if (inbox.adopted) return false;

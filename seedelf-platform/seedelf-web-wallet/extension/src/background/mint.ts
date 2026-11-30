@@ -179,22 +179,21 @@ export class MintService {
           if (e instanceof WalletLocked) throw e;
           return undefined;
         });
-      // A pair that couldn't be written (its record won't open, the browser refused the write) leaves that Seedelf's
-      // switch off in Messages, as one this browser didn't make: the user can turn it on (W12). The mint goes on.
-      const paired =
-        register !== undefined &&
-        (await rememberRegister(store, network, built.tokenName, register).then(
-          () => true,
-          (e: unknown) => {
-            if (e instanceof WalletLocked) throw e;
-            return false;
-          },
-        ));
-      // Who paid, only once its pair is kept (the 1.10.0 gate's f6): a name in `mintedBy` with no pair is then always
-      // one minted before 1.10.0, which is all Messages adopts (messaging.ts `adopt`). Without it, Remove asks who paid.
-      // The account its review was built and signed on, which another window may have switched from since, as Send's
-      // own records have it (pending.ts writeAhead); with none kept, the one active now.
-      if (paired) await rememberMint(store, network, built.tokenName, built.from, built.account ?? account);
+      // A pair that couldn't be written (its record won't open, the browser refused the write) leaves that Seedelf
+      // shown in Messages as one this browser didn't make, until Messages' one adoption takes it from the kept view
+      // (messaging.ts `adopt`), and off either way, as every Seedelf is until its own switch is turned on (the 55h
+      // gate's W8). The mint goes on.
+      if (register !== undefined) {
+        await rememberRegister(store, network, built.tokenName, register).catch((e: unknown) => {
+          if (e instanceof WalletLocked) throw e;
+        });
+      }
+      // Who paid, whatever the pair's write did (chunk 54's *Before Messages opens on mainnet*; 56e), so Remove defaults
+      // to that side. Messages may then adopt it as one this browser made, which it is: since W8 that takes no first
+      // message and shows nothing by itself. The account its review was built and signed on, which another window may
+      // have switched from since, as Send's own records have it (pending.ts writeAhead); with none kept, the one active
+      // now.
+      await rememberMint(store, network, built.tokenName, built.from, built.account ?? account);
     }
     return send(this.deps, network, txHash, SESSION_MINT, "mint", "seedelf");
   }
