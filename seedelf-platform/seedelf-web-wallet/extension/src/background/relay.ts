@@ -39,6 +39,13 @@ export const RELAY_TIMEOUT_MS = 30_000;
  * about 35 kbit/s down, and a slower one never gets the whole page. A post's body has 10 s at the proxy and the edge,
  * about 26 kbit/s up for a 32 KiB message: a slower link's post is cut off, which is no answer, and the posting run
  * goes on past it (the freeze's fix C). Both are the owner's calls (the 1.10.0 gate's freeze calls 5 and 6).
+ *
+ * Chrome's own rule may come first (chunk 54's *Before Messages opens on mainnet*; 56e): its lifecycle page lists "a
+ * fetch() response takes more than 30 seconds to arrive" among the reasons it stops an extension's worker, without
+ * saying whether a body still arriving counts. Not measured yet (Playwright's debugger keeps the worker running, so it
+ * takes Chromium with none). Nothing is lost either way: a read a stopped worker cut short leaves the read record's
+ * cursor where it was, and the next worker reads from it. At worst a link too slow for a page in 30 s, about 70 kbit/s
+ * for a full one, reads no further than that page.
  */
 export const RELAY_BODY_TIMEOUT_MS = 120_000;
 
