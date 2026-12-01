@@ -1,15 +1,19 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **✅ 56e** in two PRs, both merged on 2026-11-30 (#431, #433; each with its review, below). **🚧 The light 56h:** steps 1 and 2 done (#435, the kit); step 3 done (2026-11-30, #437): the lenses, the fixes, their review, and the overnight batch, all 16 steps passed. Next the owner's merge, the relay's deploy, then the live runs. **Then 56i.** The handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **✅ 56e** in two PRs, both merged on 2026-11-30 (#431, #433; each with its review, below). **🚧 The light 56h:** steps 1 and 2 done (#435, the kit); step 3 done (2026-11-30, #437, merged 2026-12-01): the lenses, the fixes, their review, and the overnight batch, all 16 steps passed. Next the relay's deploy, then the live runs. **Then 56i, in a 1.11.x patch after 1.11.0** (the owner, 2026-12-01): 1.11.0 is a feature release of its own, with Messages still on preprod only. The handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
 
 **HANDOFF (2026-11-30, after #433; step 3 put in phases with #435, the owner's ask): START HERE.** For the session that takes the light 56h: this block, 56h's section and the files they name are all it needs.
+- **The opening moves to a 1.11.x patch (the owner, 2026-12-01).** 1.11.0 is a feature release unrelated to Messages, and it ships with Messages on preprod only. `MESSAGING_NETWORKS` stays `["preprod"]` (networks.ts), and messaging-open.test.ts pins it there, so nothing in the code changes for it. 56i then opens mainnet in a patch after 1.11.0, otherwise as planned.
+  - **1.11.0 carries 56e's and 56h's worker changes** to preprod's Messages. 56h's review covers them (`web-wallet/1.10.0` to dc5c919d), so 1.11.0's own gate reviews Messages from dc5c919d on.
+  - **Step 4's preprod run is also 1.11.0's** Messages item in development.md's *Preprod checklist before a release*: one run can serve both.
+  - The docs outside this plan say "preprod only for now" and "a later release", never a version, so they stay true.
 - **Step 3 as it stands (2026-11-30, after the overnight batch): read this first.**
   - **3a to 3d are done:** seven lenses, the lead's checks and fixes, a review of the merged fixes, a last look at what that review led to, and the overnight batch. No critical finding, and no way to the funds key. The record is in 56h's section (*The review of what changed*), and whole in `Seedelf-Wallet-reviews/1.11.0/gate56h/`: `FIXES.md` first, then `overnight-summary.txt`.
   - **The fixes** are #437, on `web-wallet/messaging-mainnet-review`, in the worktree `~/.cache/seedelf-56h/fix/tree`. That worktree and the lenses' beside it (`review/`, `merged/`, `merged2/`) can go once #437 is merged.
   - **3d passed** at 8b625639, all 16 steps (56h's section has the counts).
-  - **Next:** the owner's merge of #437. **Merged, the relay needs a deploy,** the owner's to approve: seedelf-data changed (the withdrawn file's second write). Then step 4's live runs.
+  - **#437 merged** (dc5c919d, 2026-12-01). **Next, the relay's deploy,** the owner's to approve: seedelf-data changed (the withdrawn file's second write). Then step 4's live runs.
   - **The owner's calls this review sharpened:** call 2 (*The owner's calls*, with what the privacy lens found), and Show my Seedelf's one press (56h's section).
 - **Where it stands:**
   - `main` holds every step so far: #427 (56b), #428 (56c stopped), #429 and #430 (56f, the relay, deployed), #431 and #432 (56e's first PR and its handoff), and **#433, 56e's second PR** (merged 2026-11-30). 56e is done: each item in its section is fixed with a test that fails without its fix, shown moot, or a backlog line, and both reviews' findings are fixed. CI was green, and the e2e tests passed under a 2-CPU taskset on the dev and store builds.
@@ -39,7 +43,7 @@
          - work in a worktree of the merge commit, made with `git worktree add --detach`, never the main folder;
          - **run no cargo, npm, npx or node at all,** and no build: seven agents at even two cores each would take fourteen;
          - write a reproduction as a new untracked file, `zz-gate56h-<lens>-*`, with the exact command that runs it and what it should print, and **never run it**. Where a lens's *Run* names a test, the agent names it instead.
-       - **The record:** `Seedelf-Wallet-reviews/1.11.0/gate56h/` (the opening release's version), as 1.10.0's `gate55h/`. COMMON and each lens as handed out, and each report as `<lens>-report.md`.
+       - **The record:** `Seedelf-Wallet-reviews/1.11.0/gate56h/` (named when 1.11.0 was to open Messages on mainnet; it keeps the name), as 1.10.0's `gate55h/`. COMMON and each lens as handed out, and each report as `<lens>-report.md`.
      - **3b. The lead's checks and fixes** (light, one session):
        - **One build at two cores,** in the review's worktree: `npm ci` in `extension/`, then the WebAssembly (`taskset -c 10,11 env CARGO_BUILD_JOBS=2 ../wasm/build.sh`).
        - **Each reproduction alone, at two cores.** A finding counts only once its reproduction fails as its report says, or its trace holds when the lead reads it again.
@@ -103,7 +107,7 @@
   - **Call 3, certificates that expire and renew:** decided before 56i, since (b) changes a format and so lands in 56d, before the freeze. Recommended (b).
   - **56d, the derived draws:** recommended for the backlog.
   - **The optional fuzzing** in 56h.
-- **After the light 56h:** 56i, the opening, in a release of its own.
+- **After the light 56h:** 56i, the opening, in a release of its own: a 1.11.x patch after 1.11.0 (the owner, 2026-12-01).
 
 **The isolation is stopped (2026-11-29).** A side session of the owner's (Fable 5.2) checked whether chunk 56 solves anything, with no code written and no audit, and found the split guards almost nothing. The lead checked its key claim against the code and agrees. The owner: "only real risk counts", and the owner asked for the plans to follow it.
 - **Why:**
@@ -137,7 +141,7 @@
 - **Chunk 56 comes after 1.10.0, in this order:**
   - preprod's feedback first (56a), from the release on, and only if there is some;
   - then what mainnet needs (56b to 56h);
-  - then the opening itself (56i), in a release of its own.
+  - then the opening itself (56i), in a release of its own: a 1.11.x patch after 1.11.0 (the owner, 2026-12-01).
 - **Mainnet's gate, the owner's (2026-11-28):** "They make sense. Separate them, spending wasm and the messaging wasm. Good gate for mainnet." Two WebAssembly instances, one holding x and one holding x_m, and Messages' JavaScript out of the service worker's heap. **Dropped on 2026-11-29** (above).
 - **The specification stays [protocol.md](../../../seedelf-messaging/docs/protocol.md),** with [construction.md](../../../seedelf-messaging/docs/construction.md), [security.md](../../../seedelf-messaging/docs/security.md) and [joint-security.md](../../../seedelf-messaging/docs/joint-security.md). This plan says what changes, in what order, and what's the owner's to decide. Any change to where a key lives or what it does updates joint-security.md first, as the root [CLAUDE.md](../../../../CLAUDE.md) asks.
 
@@ -607,7 +611,7 @@ Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own rec
 
 ### 56i ⬜ The opening
 
-Branch `web-wallet/messaging-mainnet-open`, the last PR before the opening release (a 1.x.0).
+Branch `web-wallet/messaging-mainnet-open`, the last PR before the opening release: a 1.11.x patch after 1.11.0, the owner's choice (2026-12-01), though a feature usually takes a 1.x.0 (plans README).
 
 - **`MESSAGING_NETWORKS` gains mainnet** (networks.ts). Mainnet's x_m is then derived at every unlock, as preprod's is (wallet.ts `derive`). The closed page's path stays for a network not in the list [choice], with its tests.
 - **The tests that hold mainnet closed change:** messaging-open.test.ts, messages-open-screen.test.ts, the worker's own, and the e2e tests on the fakes for both networks.
