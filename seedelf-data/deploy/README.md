@@ -465,3 +465,18 @@ else
 fi
 SCRIPT
 ```
+
+**4. The journal kept 14 days.** The API's lines, Caddy's and the system's own go to journald, which otherwise keeps them until the disk's share runs out: months, on this droplet. None names a client (*What it sees and keeps* in the API's README), but how long they're kept is said in the privacy docs, so it's set: 14 days, and at most 500 MB. The drop-in is `edge/journald-seedelf.conf`. It should print `MaxRetentionSec=14day SystemMaxUse=500M`, then the journal's size after a vacuum:
+
+```bash
+# seedelf-data-layer (the VPS)
+hostname && sudo bash -euo pipefail <<'SCRIPT'
+d=/etc/systemd/journald.conf.d
+mkdir -p "$d"
+printf '[Journal]\nMaxRetentionSec=14day\nSystemMaxUse=500M\n' > "$d/seedelf.conf"
+systemctl restart systemd-journald
+echo "$(systemd-analyze cat-config systemd/journald.conf | grep -E '^(MaxRetentionSec|SystemMaxUse)=' | tr '\n' ' ')"
+journalctl --vacuum-time=14d > /dev/null
+echo "journal now: $(journalctl --disk-usage)"
+SCRIPT
+```
