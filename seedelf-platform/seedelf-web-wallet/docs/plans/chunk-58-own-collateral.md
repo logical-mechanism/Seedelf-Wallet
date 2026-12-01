@@ -41,6 +41,7 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
 - `script-spend.ts`: with `"account"`, the build carries the set-aside UTxO, and Send skips `deps.collateral(network).witness` and calls `signScriptSpendOwn`. With no set-aside UTxO, the review refuses in words that point at Settings → Collateral.
 - `lovejoin.ts`'s three giveme.my sites (a box's withdraw, the private-paid escape hatch, the collateral tail's witness) follow the choice; the tail per decision 2.
 - giveme.my's refusals, outages and 451 say in their message that Settings can put up the account's collateral instead.
+- **A 451 from giveme.my** (not offered in this place, `{"detail": "not available in your region"}`) is neither an outage nor a refusal of the user's money: `script-spend.ts` mustn't `forgetContractView` on it (today any non-busy `CollateralRefusedError` makes the next read a full contract scan), and its words point at the Settings choice.
 - No new requests: the set-aside UTxO is already read for Settings → Collateral and the account's balance.
 
 ### 58c. The screens ⬜
