@@ -430,8 +430,11 @@ export const LIST_READS_A_PRESS = 2;
  * in pages of 64 KiB, and as many again for pages that came short. So a list the relay holds is read to its end.
  */
 export const WHOLE_LIST_PAGES = 2048;
-/** The wait between two lanes of a press's read of the whole list (`betweenLanes`), ms: the gate's turn. */
-export const LANE_GAP_MS = 100;
+/**
+ * The wait between two lanes of a press's read of the whole list (`betweenLanes`), ms: the gate's turn, the same
+ * whatever waits there.
+ */
+export const LANE_GAP_MS = 250;
 /** The most times a press's own post waits for the wallet's own rate limit, a lane having spent it each time since. */
 export const PRESS_POST_TRIES = 3;
 /**
@@ -5351,9 +5354,20 @@ export class MessagingService {
       });
       if (isRefused(made)) {
         // The maker's own read of what it made refused it (`invalid_withdrawal`, the 56h gate): a fault while making
-        // it, which says nothing of the certificate. It stays queued, and the next run makes it again. Dropped as the
-        // other refusals are, its certificate stayed listed with nothing left to take it down.
-        if (made.refused === "invalid_withdrawal") return;
+        // it, which says nothing of the certificate. It stays queued and is made again later, MOVED_BACKOFF_MS apart
+        // then hourly, as an answer the wallet couldn't read leaves one, so the entries behind it go meanwhile.
+        // Dropped as the other refusals are, its certificate stayed listed with nothing left to take it down.
+        if (made.refused === "invalid_withdrawal") {
+          if (!held.queue.includes(head)) return;
+          const given = this.deps.now();
+          const tries = (head.tries ?? 0) + 1;
+          head.set = given;
+          head.tries = tries;
+          head.after = given + (MOVED_BACKOFF_MS[tries - 1] ?? PAUSED_ASK_MS);
+          held.dirty = true;
+          await this.writeList(network, held, false);
+          return;
+        }
         await this.settledEntry(network, held, head, "dropped", listed);
         return;
       }
@@ -5987,7 +6001,7 @@ export class MessagingService {
    * Lanes of LIST_PAGES_A_READ pages at most, the wallet's own rate limit waited for before each, never in one (56e):
    * a page the limit holds back ends its lane, and the next reads on from there. Past the limit's first window that's a
    * page or so a lane, as each earlier page's units come free, however long the list. Between lanes the gate has a
-   * real turn (`betweenLanes`), so the read never holds it shut for its length. A gap's page starts from the
+   * turn of a fixed length (`betweenLanes`), so the read never holds it shut for its own. A gap's page starts from the
    * list's oldest entry (the relay renumbered under the read): what was found goes, and the read goes on. `more`: not
    * at the end after WHOLE_LIST_PAGES, or WHOLE_LIST_WAITS lanes in a row that read nothing. `failed` as a copy's read
    * fails: the relay stopped, the day's reading, no answer, a page that moved nothing, or `mayAsk` saying no.
@@ -6054,15 +6068,18 @@ export class MessagingService {
   }
 
   /**
-   * Between two lanes of one press's long read (`wholeList`, the 56h gate's review of its fixes): a real wait, so what
-   * waits at the gate gets its turn of the wallet's queue (a screen's read, another press), then the runner's steps
-   * under way, a take's among them, through. The wallet's own limit spaces the lanes only once its window is full, and
-   * never where the relay answers slowly: run back to back, they held the gate shut for the read's whole length, the
-   * takes waiting behind it past what the worker holds of them (TAKES_BEHIND).
+   * Between two lanes of one press's long read (`wholeList`, the 56h gate's review of its fixes): a wait of one fixed
+   * length, in which what waits at the gate gets its turn of the wallet's queue: a screen's read, another press, the
+   * runner's steps. The wallet's own limit spaces the lanes only once its window is full, and never where the relay
+   * answers slowly: run back to back, they held the gate shut for the read's whole length, the takes waiting behind it.
+   *
+   * Never a wait for the runner to be through, nor for anything else whose length hangs on what a lane found (56e's
+   * rule, `skipNear`): the next lane's first request would then come later where the pool had held one of the key's
+   * envelopes, and the relay, which serves both, would read that from its own pages' times. A step under way as the
+   * wait ends is the one thing a lane off the grids can still meet, as any press's can.
    */
   private async betweenLanes(): Promise<void> {
     await (this.deps.sleep ? this.deps.sleep(LANE_GAP_MS) : this.pause(LANE_GAP_MS));
-    await this.runner?.catch(() => undefined);
   }
 
   /**

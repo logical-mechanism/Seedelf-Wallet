@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RegisterHex } from "../src/background/chain";
 import { RateLimit } from "../src/background/koios";
-import { ListBehind, NoCertificate } from "../src/background/messaging";
+import { ListBehind, MOVED_BACKOFF_MS, NoCertificate } from "../src/background/messaging";
 import { LIST_PAGE_UNITS, PAGE_UNITS } from "../src/background/relay";
 import { forgetRegisters, rememberRegister } from "../src/background/minted-by";
 import { WalletLocked } from "../src/background/wallet";
@@ -1382,11 +1382,17 @@ describe("a withdrawal its own maker refused once", { timeout: 120_000 }, () => 
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, false);
     await bob.messaging.whenIdle();
     expect(faults).toBeLessThanOrEqual(0);
-    // Still to go: in the stored queue, its mark standing.
-    const stored = await bob.store.get<{ queue?: Array<{ withdraw?: true }> }>("messagingList.preprod");
-    expect((stored?.queue ?? []).filter((q) => q.withdraw)).toHaveLength(1);
+    // Still to go: in the stored queue, its mark standing, to be made again a first wait on (MOVED_BACKOFF_MS).
+    const stored = await bob.store.get<{ queue?: Array<{ withdraw?: true; tries?: number; after: number }> }>("messagingList.preprod");
+    const waiting = (stored?.queue ?? []).filter((q) => q.withdraw);
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({ tries: 1, after: clock.now + MOVED_BACKOFF_MS[0]! });
     expect(bob.local.data.has("seedelf.private.messagingWithdraw.preprod")).toBe(true);
-    // The next run, as a page's poll or the alarm makes one.
+    // Not before then: a run meanwhile posts nothing, and holds nothing behind it up.
+    await synced(bob);
+    expect(bob.trace.filter((s) => s === `POST ${WITHDRAWALS}`)).toEqual([]);
+    // Then a run, as a page's poll or the alarm makes one.
+    await busyFor(MOVED_BACKOFF_MS[0]! + 1000, bob);
     await synced(bob);
     expect(relay.certificatesIn("preprod")).toEqual([]);
     expect(bob.trace.filter((s) => s === `POST ${WITHDRAWALS}`)).toHaveLength(1);

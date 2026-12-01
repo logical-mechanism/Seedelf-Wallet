@@ -24,6 +24,7 @@ import {
   checkedRelay,
   clock,
   type Directory,
+  type FakeRelay,
   pair,
   party,
   type Party,
@@ -337,6 +338,53 @@ describe("the read of the relay's whole list (`wholeList`)", { timeout: 120_000 
     // Answered between two lanes, not after the last.
     expect(readAt).toBeGreaterThan(0);
     expect(readAt).toBeLessThan(pages);
+  });
+
+  it("never has a lane wait for the take of the wallet's own message: its pages' times say nothing of what a sync found", async () => {
+    const { relay, alice, bob } = await pair();
+    const cid = await talking(alice, bob);
+    fill(relay, "7e", 40);
+    // Her copy at the list's end, so no list read of hers but the whole one asks a page it asks.
+    await relist(alice);
+    const list = relay.lists.get("preprod")!;
+    const entries = list.entries.length;
+    const copyCursor = String(list.next - 1n);
+    // A message for her in the pool, not taken yet.
+    await bob.messaging.send("preprod", cid, "while you read the list");
+    await bob.messaging.whenIdle();
+
+    relay.listPageCount = 1;
+    alice.trace.length = 0;
+    const real: FakeRelay["fetch"] = relay.fetch;
+    let wholePages = 0;
+    let syncDone: Promise<void> | undefined;
+    relay.fetch = async (url, init) => {
+      const u = new URL(url);
+      if (init.method === "GET" && u.pathname === CERTIFICATES && u.searchParams.get("after") !== copyCursor) {
+        wholePages++;
+        // Lane 1's first page: a sync lane of hers starts beside it, as a page's poll at a tick starts one.
+        if (wholePages === 1) syncDone = alice.messaging.sync("preprod");
+        // Lane 1's last page: once that sync lane has ended, its batch due to the runner.
+        if (wholePages === 16) await syncDone;
+      }
+      return real(url, init);
+    };
+    let whole: Whole = { read: "failed" };
+    try {
+      whole = await wholeList(alice, [pairKey(BOB_SEEDELF, bob.own[0]!.register)]);
+    } finally {
+      relay.fetch = real;
+      relay.listPageCount = 1000;
+    }
+    await alice.messaging.whenIdle();
+    expect(whole.read).toBe("ended");
+    // The whole read's own pages, one entry a page (a sync's read of her copy, at its end, asks `after` its cursor).
+    const pages = alice.trace.flatMap((s, i) => (s.startsWith(`GET ${CERTIFICATES}`) && !s.endsWith(`after=${copyCursor}`) ? [i] : []));
+    expect(pages.length).toBe(entries);
+    const take = alice.trace.findIndex((s) => s === "open" || s === "receive");
+    expect(take, "her message was taken").toBeGreaterThan(0);
+    // The second lane's first page came before the take, which the gate's turn let begin and never waited for.
+    expect(pages[16]!).toBeLessThan(take);
   });
 
   it("is `failed` where the relay doesn't answer or the wallet may not ask, and a press then says why", async () => {
