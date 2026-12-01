@@ -905,7 +905,10 @@ fn every_made_certificate_goes_through_the_checked_maker() {
         "pub fn make(messaging: &SecretKey, certificate: &Certificate) -> Result<Self, Error> { Self::make_with(messaging, certificate, &mut OsDraw) }",
         "pub(crate) fn make_with( messaging: &SecretKey, certificate: &Certificate, draw: &mut dyn Draw, ) -> Result<Self, Error> { Self::make_checked(messaging, certificate, draw, &|_| {}) }",
     ] {
-        assert!(source.contains(body), "certificate.rs no longer reads `{body}`");
+        assert!(
+            source.contains(body),
+            "certificate.rs no longer reads `{body}`"
+        );
     }
     // A proof's responses are summed in one place each: the checked makers.
     assert_eq!(source.matches("k_x + c * x").count(), 1);
