@@ -173,7 +173,9 @@ seedelf-cli sweep --address <NEW_WALLET_ADDRESS> --lovelace 25000000
 seedelf-cli external sweep
 ```
 
-The `external balance` command shows the external wallet's address.
+The `external balance` command shows the external wallet's address. It's your key's own address, with no stake part, so no one earns staking rewards on what it holds.
+
+Earlier versions gave it a shared staking key instead, delegated to the LOGIC stake pool, so the rewards on what sat there went to that key, not to you. The contract outputs the CLI made from January 2025 to May 2026 carry the same key until they're spent. `external balance` and `external sweep` still find and move what's at the earlier address, and sending your contract UTxOs to yourself (`sweep`) moves them to the contract's address with no stake part.
 
 ```bash
 seedelf-cli external balance

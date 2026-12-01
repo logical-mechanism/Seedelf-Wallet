@@ -31,8 +31,14 @@ pub async fn run(network_flag: bool, variant: u64) -> Result<()> {
     let addr_bech32: String = addr
         .to_bech32()
         .map_err(|e| anyhow::anyhow!("Failed to encode address: {e}"))?;
+    // And its earlier address, with the shared staking key: the same key spends
+    // both, so what's left there comes in with the rest.
+    let legacy: String = address::legacy_dapp_address(vkey.clone(), network_flag)?
+        .to_bech32()
+        .map_err(|e| anyhow::anyhow!("Failed to encode address: {e}"))?;
 
-    let all_utxos: Vec<UtxoResponse> = utxos::get_address_utxos(&addr_bech32, network_flag).await?;
+    let all_utxos: Vec<UtxoResponse> =
+        utxos::get_addresses_utxos(&[&addr_bech32, &legacy], network_flag).await?;
     let signer = pallas_crypto::hash::Hash::new(
         hex::decode(&vkey)?
             .try_into()

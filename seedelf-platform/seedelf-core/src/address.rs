@@ -6,18 +6,15 @@ use pallas_addresses::{
     ShelleyPaymentPart, StakeKeyHash,
 };
 
-/// Returns the [LOGIC] stake used during address generation
+/// The shared staking key the External Wallet's earlier address carried
+/// ([`legacy_dapp_address`]), in hex. No address the CLI makes now has it.
 ///
-/// /// # Arguments
+/// # Arguments
 ///
 /// * `network_flag` - A boolean flag indicating the expected network:
 ///    - `true` checks for Testnet.
 ///    - `false` checks for Mainnet.
-///
-/// /// # Returns
-///
-/// * `str` - The stake key in hex.
-pub fn stake_key(network_flag: bool) -> String {
+pub fn legacy_stake_key(network_flag: bool) -> String {
     if network_flag {
         hex::encode(PREPROD_STAKE_HASH)
     } else {
@@ -153,33 +150,50 @@ pub fn collateral_address(network_flag: bool) -> Address {
     Address::from(shelly_wallet_address.clone())
 }
 
+/// The CLI's External Wallet: the wallet key's own payment address, with no
+/// stake part, so no one earns staking rewards on what it holds.
 pub fn dapp_address(public_key: String, network_flag: bool) -> Result<Address> {
-    // Construct the Shelley wallet address based on the network flag.
-    let shelly_wallet_address: ShelleyAddress = if network_flag {
-        ShelleyAddress::new(
-            Network::Testnet,
-            ShelleyPaymentPart::Key(PaymentKeyHash::new(
-                hex::decode(public_key)
-                    .context("Incorrect Public Key Length")?
-                    .as_slice()
-                    .try_into()
-                    .map_err(|e| anyhow::anyhow!("{e}"))?,
-            )),
-            ShelleyDelegationPart::Key(StakeKeyHash::new(PREPROD_STAKE_HASH)),
-        )
+    key_address(public_key, network_flag, ShelleyDelegationPart::Null)
+}
+
+/// The External Wallet's address as the CLI gave it before: the same payment
+/// key with the shared staking key ([`MAINNET_STAKE_HASH`], delegated to the
+/// LOGIC stake pool), so the staking rewards on what sat there went to that
+/// key, not to its owner. Nothing new is sent there; it's kept so `external
+/// balance` and `external sweep` still find and move what's at it, and for the
+/// web wallet's earliest sessions, which kept it.
+pub fn legacy_dapp_address(public_key: String, network_flag: bool) -> Result<Address> {
+    let stake = if network_flag {
+        PREPROD_STAKE_HASH
     } else {
-        ShelleyAddress::new(
-            Network::Mainnet,
-            ShelleyPaymentPart::Key(PaymentKeyHash::new(
-                hex::decode(public_key)
-                    .context("Incorrect Public Key Length")?
-                    .as_slice()
-                    .try_into()
-                    .map_err(|e| anyhow::anyhow!("{e}"))?,
-            )),
-            ShelleyDelegationPart::Key(StakeKeyHash::new(MAINNET_STAKE_HASH)),
-        )
+        MAINNET_STAKE_HASH
     };
-    // we need this as the address type and not the shelley
-    Ok(Address::from(shelly_wallet_address.clone()))
+    key_address(
+        public_key,
+        network_flag,
+        ShelleyDelegationPart::Key(StakeKeyHash::new(stake)),
+    )
+}
+
+/// A key's payment address on the network, with `delegation` as its stake part.
+fn key_address(
+    public_key: String,
+    network_flag: bool,
+    delegation: ShelleyDelegationPart,
+) -> Result<Address> {
+    let key: [u8; 28] = hex::decode(public_key)
+        .context("Incorrect Public Key Length")?
+        .as_slice()
+        .try_into()
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let network = if network_flag {
+        Network::Testnet
+    } else {
+        Network::Mainnet
+    };
+    Ok(Address::from(ShelleyAddress::new(
+        network,
+        ShelleyPaymentPart::Key(PaymentKeyHash::new(key)),
+        delegation,
+    )))
 }

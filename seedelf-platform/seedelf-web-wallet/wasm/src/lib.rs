@@ -50,7 +50,7 @@ pub mod api {
     use pallas_txbuilder::BuiltTransaction;
     use pallas_wallet::PrivateKey;
     use rand_core::{OsRng, RngCore};
-    use seedelf_core::address::{dapp_address, wallet_contract};
+    use seedelf_core::address::{legacy_dapp_address, wallet_contract};
     use seedelf_core::assets::{Asset, Assets};
     use seedelf_core::build::{
         self, AccountAmount, AccountPay, AddressPayment, Budgets, Chain, Class, Histories, Origin,
@@ -627,16 +627,17 @@ pub mod api {
 
     /// Session `index`'s address as sessions started before chunk 15b's fix
     /// had it: payment key `0/index` with the shared Seedelf staking part,
-    /// the CLI's External Wallet's (`address::dapp_address`). That staking
-    /// part is behind many other addresses, so a session no longer uses it;
-    /// the ones recorded with it keep it, for what's still at them.
+    /// the CLI's External Wallet's earlier one (`address::legacy_dapp_address`).
+    /// That staking part is behind many other addresses, so a session no
+    /// longer uses it; the ones recorded with it keep it, for what's still at
+    /// them.
     pub fn shared_stake_address(
         accounts: &CardanoAccount,
         network_flag: bool,
         index: u32,
     ) -> Result<Address> {
         let key = accounts.key_hash(Role::Receive, index)?;
-        dapp_address(hex::encode(key), network_flag)
+        legacy_dapp_address(hex::encode(key), network_flag)
     }
 
     /// An output at a contract, read for the session's order check: whether

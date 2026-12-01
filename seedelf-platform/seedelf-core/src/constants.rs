@@ -70,7 +70,12 @@ pub fn get_config(variant: u64, preprod: bool) -> Result<Config> {
     }
 }
 
-// support the [LOGIC] stakepool
+// The shared staking key, delegated to the LOGIC stake pool: the CLI put it on
+// the External Wallet's address and, from January 2025 to May 2026, on the
+// contract outputs it made, so the staking rewards on what sat there went to
+// this key rather than to each owner. Nothing new carries it. It's kept to find
+// and move what's still at those addresses (`address::legacy_dapp_address`), and
+// as filler in a sizing address (`address::dummy_base_address`).
 pub const PREPROD_STAKE_HASH: [u8; 28] =
     hex!("86c769419aaa673c963da04e4b5bae448d490e2ceac902cb82e4da76");
 pub const MAINNET_STAKE_HASH: [u8; 28] =

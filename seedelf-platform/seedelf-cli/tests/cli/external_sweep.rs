@@ -276,3 +276,45 @@ async fn external_sweep_takes_a_token_utxo_the_rest_can_carry_beside_a_pile() {
         .sum();
     assert_eq!(swept, 1);
 }
+
+/// The External Wallet's address has no stake part now; what an earlier CLI's
+/// address for it, with the shared staking key, still holds is asked for in
+/// the same request and swept in with the rest.
+#[tokio::test]
+#[serial]
+async fn external_sweep_takes_the_earlier_address_too() {
+    use pallas_addresses::{Address, ShelleyDelegationPart};
+    let mut scenario = Scenario::start().await;
+    let Address::Shelley(now) = dapp_address_for(scenario.scalar) else {
+        panic!("the External Wallet's address is a Shelley address");
+    };
+    assert_eq!(now.delegation(), &ShelleyDelegationPart::Null);
+    let dapp = dapp_address_for(scenario.scalar)
+        .to_bech32()
+        .expect("dapp bech32");
+    let legacy = legacy_dapp_address_for(scenario.scalar)
+        .to_bech32()
+        .expect("legacy bech32");
+    assert_ne!(dapp, legacy);
+
+    scenario
+        .mount_address_utxos_for(
+            &[dapp.clone(), legacy.clone()],
+            vec![
+                address_utxo(&dapp, 20, 6_000_000, &[]),
+                address_utxo(&legacy, 21, 9_000_000, &[]),
+            ],
+        )
+        .await;
+    scenario.mount_submit().await;
+
+    seedelf_cli::commands::external::sweep::run(PREPROD, VARIANT)
+        .await
+        .expect("external sweep should succeed");
+
+    let params = protocol_params().await;
+    let tx = decode_tx(&scenario.submitted_cbor().await);
+    assert_sound_transaction(&tx, &scenario, &params);
+    assert_eq!(tx.inputs.len(), 2, "both addresses' UTxOs are spent");
+    assert_eq!(tx.outputs_to(&wallet_address()).len(), 1);
+}
