@@ -377,6 +377,11 @@ export interface MessagingOverview {
    * after it last said it's stopped. The first sync from then asks one page; until it's answered it's asked at each sync.
    */
   pausedAskAt?: number;
+  /**
+   * While `paused`: the server's stop was a 451, Messages not offered in the place this device is in, rather than its
+   * off switch. Held and ended the same way.
+   */
+  pausedHere?: true;
 }
 
 /** One of the Seedelfs under the wallet's key, as Messages takes first messages at it (MessagingOverview.seedelfs). */

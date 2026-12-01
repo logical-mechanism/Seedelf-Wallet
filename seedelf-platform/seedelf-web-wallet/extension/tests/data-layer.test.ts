@@ -139,6 +139,17 @@ describe("the data layer's client", () => {
     expect(s.hosts().at(-1)).toBe(DATA);
   });
 
+  it("holds a 451 for its hour: the data layer isn't offered in this device's place, so Koios answers meanwhile", async () => {
+    const s = servers();
+    s.data.set("tip", error(451, "not available in your region", { "retry-after": "3600" }));
+    const { make, clock, session } = client(s);
+    await make("mainnet").tipSlot();
+    clock.now += DOWN_MS + 1;
+    await make("mainnet").tipSlot();
+    expect(s.hosts()).toEqual([DATA, KOIOS, KOIOS]);
+    expect(await session.get(SESSION_DATA_DOWN)).toEqual({ public: 1_800_000_000_000 + 3_600_000 });
+  });
+
   it("sends one too large for this server to Koios for that call alone", async () => {
     const s = servers();
     s.data.set("credential_utxos", error(503, "too large for this server"));
@@ -305,6 +316,8 @@ describe("a submit through the data layer", () => {
     // The API's body limit answers before anything is read, in plain text.
     ["a 413 in plain text", new Response("Failed to buffer the request body: length limit exceeded", { status: 413 })],
     ["a 415 in plain text", new Response("Expected request with `Content-Type: application/cbor`", { status: 415 })],
+    // Not offered in this device's place (seedelf-data's geo.rs): refused at the edge, before the node.
+    ["a 451", error(451, "not available in your region", { "retry-after": "3600" })],
     ["no connection at all", "unreachable" as const],
   ])("goes straight to Koios on %s: it can't have reached the node", async (_, answer) => {
     const s = servers();

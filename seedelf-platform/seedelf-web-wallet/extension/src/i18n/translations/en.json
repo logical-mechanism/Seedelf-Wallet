@@ -3274,6 +3274,7 @@
   "messages.warn.gap": "Messages sent before {{when}} may be missing: the server dropped some before Seedelf Wallet read them.",
   "messages.warn.paused": "Messages are paused. An update of Seedelf Wallet is on its way.",
   "messages.warn.pausedAskAt": "The server is asked again at {{when}}.",
+  "messages.warn.notHere": "Messages aren't available in your region.",
   "messages.warn.stopped": "Messages stopped on an error and read nothing more until you try again.",
   "messages.warn.full": "Messages are full. Delete a conversation to get new ones.",
   "messages.warn.dropped_one": "{{count}} message couldn't be kept. Deleting a conversation makes room.",

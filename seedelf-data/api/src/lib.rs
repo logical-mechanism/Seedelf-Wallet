@@ -12,6 +12,7 @@ pub mod constants;
 pub mod cursor;
 pub mod decimals;
 pub mod edge;
+pub mod geo;
 pub mod ids;
 pub mod kupo;
 pub mod lovejoin;
@@ -122,6 +123,9 @@ async fn health(State((state, edge, submit, relay)): State<Parts>) -> Response {
         "public": if public { "ok" } else { "down" },
         "submit": if submit.synced() { "ok" } else { "down" },
         "egress": if egress_over { "over" } else { "ok" },
+        // The month of the built-in list of places answered 451 (`geo`), so a
+        // deploy shows how old it is.
+        "geo": edge.geo().version(),
         "messaging": {
             // off: `DATA_MESSAGING_OFF` stops every pool, and every relay route answers 410 Gone;
             // partly: it stops some, each pool's `stopped` says which; on: none.

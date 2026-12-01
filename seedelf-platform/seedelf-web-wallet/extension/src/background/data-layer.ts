@@ -13,8 +13,9 @@
 //            Lovejoin's pool, the same for whoever asks.
 //   submit   `submittx` and `ogmios`.
 //
-// A part that fails stays on Koios for 5 minutes (or a 429's Retry-After, if
-// longer), remembered in chrome.storage.session as Koios's own hold is, then
+// A part that fails stays on Koios for 5 minutes (or a 429's or a 451's
+// Retry-After, if longer: a 451 is the data layer not offered in the place
+// this device is in), remembered in chrome.storage.session as Koios's own hold is, then
 // the data layer is tried again. A call that fails runs again from its start
 // on Koios: a paged read never mixes pages from two servers. What the screens
 // show is unchanged: a data-layer failure is never shown, only Koios's own.
@@ -120,11 +121,22 @@ export function readFallback(e: unknown): Fallback {
   if (failure?.status === 400 && failure.error === NOT_OURS && import.meta.env.DEV) {
     console.warn("The data layer refused a request koios.ts made: the two disagree.", e);
   }
-  return { down: true, ...(failure?.status === 429 && failure.retryAfterMs ? { holdMs: failure.retryAfterMs } : {}) };
+  return { down: true, ...(holdsAsSaid(failure) && failure?.retryAfterMs ? { holdMs: failure.retryAfterMs } : {}) };
 }
 
-/** Refused before anything reached the node: an origin it doesn't know, a body it won't take, too many at once. */
-const NOT_SENT = new Set([403, 413, 415, 429, 503]);
+/**
+ * Whether a failure holds its part as long as its Retry-After says, if that's longer than DOWN_MS: a 429, and a 451,
+ * the data layer not offered in the place this device is in (seedelf-data's geo.rs), which asks for an hour.
+ */
+function holdsAsSaid(failure: Failure | undefined): boolean {
+  return failure?.status === 429 || failure?.status === 451;
+}
+
+/**
+ * Refused before anything reached the node: an origin it doesn't know, a body it won't take, too many at once, a
+ * place it isn't offered in.
+ */
+const NOT_SENT = new Set([403, 413, 415, 429, 451, 503]);
 
 /**
  * What a submit that failed at the data layer means: `koios`, it can't have
@@ -400,7 +412,7 @@ export class DataLayerKoios extends Koios {
       if (!failed) throw e;
       failure = failed;
     }
-    await this.deps.parts.down("submit", failure.status === 429 ? failure.retryAfterMs : undefined);
+    await this.deps.parts.down("submit", holdsAsSaid(failure) ? failure.retryAfterMs : undefined);
     if (submitFallback(failure) === "maybe") {
       throw new KoiosBusyError(t("koios.dataNoAnswer"), true, "silent", failure);
     }

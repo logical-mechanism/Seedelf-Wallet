@@ -211,6 +211,21 @@ describe("the private index", () => {
     expect(index.calls.filter((c) => c !== "names")).toEqual([`contract/since/${cursor}`]);
   });
 
+  it("stays on Koios's scan for a 451's hour: the index isn't offered in this device's place (seedelf-data's geo.rs)", async () => {
+    const { t, index, deps } = await onIndex();
+    index.fail = Response.json({ error: "not available in your region" }, { status: 451, headers: { "retry-after": "3600" } });
+    const start = t.clock.now;
+    const view = await readContractView(deps, "mainnet");
+    expect(view.owned.map(outpoint).sort()).toEqual(OURS);
+    // The part is held for the hour the 451 asked, not the 5 minutes any failure holds for.
+    expect(await new DataParts(t.session, () => t.clock.now).held()).toEqual({ private: start + 3_600_000 });
+    // Past those 5 minutes, still Koios, without asking the index.
+    index.calls.length = 0;
+    t.clock.now += DOWN_MS + 1;
+    await readContractView(deps, "mainnet");
+    expect(index.calls).toEqual([]);
+  });
+
   it("reads Koios's scan alone with the Koios-only switch on", async () => {
     const { index, deps, prefs, contractReads } = await onIndex();
     prefs.koiosOnly = true;

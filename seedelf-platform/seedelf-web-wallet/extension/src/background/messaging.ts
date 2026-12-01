@@ -379,6 +379,13 @@ export const SESSION_EXPIRED_AT = "seedelf.messaging.expiredAt";
 export const SESSION_PAUSED = "seedelf.messaging.paused";
 
 /**
+ * chrome.storage.session: each network whose stop (SESSION_PAUSED) came from a 451, the relay not offered in the
+ * place this device is in (seedelf-data's geo.rs), with the same time: the screens say that instead of an update on its
+ * way. Held and ended with the stop. A lock clears it.
+ */
+export const SESSION_NOT_HERE = "seedelf.messaging.notHere";
+
+/**
  * chrome.storage.session: what each network's posting runs keep between them (the freeze's fix D): the waits the relay
  * asked for (ms, the device's clock), the strikes and where the next run starts, by stamp digest. A lock clears it.
  */
@@ -2034,7 +2041,7 @@ export class MessagingService {
    * Each network's relay off switch as this service holds it (W15; the freeze's fix A, `stopOf`): stopped, the next
    * probe's time (monotonic ms), and the unlock it's of. `stopped` false: known not to be, in that unlock.
    */
-  private stops = new Map<NetworkName, { stopped: boolean; probe: number; at: number | undefined }>();
+  private stops = new Map<NetworkName, { stopped: boolean; probe: number; at: number | undefined; here: boolean }>();
   private constants?: MessagingConstants;
   /** Reveal checks running, by conversation (`keyOf`): two presses are one check (`checkReveals`). */
   private checks = new Map<string, Promise<void>>();
@@ -2298,8 +2305,13 @@ export class MessagingService {
       requests,
       ...(gapAt !== undefined ? { gapAt } : {}),
       // The relay's off switch (fix A): stopped until it answers; the next sync from `pausedAskAt` asks it once.
+      // `pausedHere`: stopped by a 451, the relay not offered in the place this device is in.
       ...(on && paused !== undefined
-        ? { paused: true as const, pausedAskAt: Math.max(now, now + (paused.probe - this.mono())) }
+        ? {
+            paused: true as const,
+            pausedAskAt: Math.max(now, now + (paused.probe - this.mono())),
+            ...(paused.here ? { pausedHere: true as const } : {}),
+          }
         : on && this.offline.has(network)
           ? { offline: true as const }
           : {}),
@@ -3551,7 +3563,7 @@ export class MessagingService {
    * session's copy, its probe's time on the device's clock within PAUSED_ASK_MS (further off: a clock set back since,
    * and it's due now). A read of the copy that fails says nothing is known, and keeps nothing.
    */
-  private async stopOf(network: NetworkName, outside = false): Promise<{ probe: number } | undefined> {
+  private async stopOf(network: NetworkName, outside = false): Promise<{ probe: number; here: boolean } | undefined> {
     const at = await (outside ? this.stampNow() : this.unlockStamp());
     const held = this.stops.get(network);
     if (held && held.at === at) return held.stopped ? held : undefined;
@@ -3559,30 +3571,36 @@ export class MessagingService {
     const session = this.deps.session;
     if (!session) return undefined;
     let kept: Partial<Record<NetworkName, number>> | undefined;
+    let notHere: Partial<Record<NetworkName, number>> | undefined;
     try {
       kept = await session.get<Partial<Record<NetworkName, number>>>(SESSION_PAUSED);
+      // Only how the stop is worded: a copy that can't be read says the off switch's words.
+      notHere = await session.get<Partial<Record<NetworkName, number>>>(SESSION_NOT_HERE).catch(() => undefined);
     } catch {
       return undefined;
     }
     const until = kept?.[network];
+    const here = typeof notHere?.[network] === "number";
     const stop =
       typeof until === "number" && Number.isFinite(until)
         ? (() => {
             const left = until - this.deps.now();
-            return { stopped: true, probe: this.mono() + (left > 0 && left <= PAUSED_ASK_MS ? left : 0), at };
+            return { stopped: true, probe: this.mono() + (left > 0 && left <= PAUSED_ASK_MS ? left : 0), at, here };
           })()
-        : { stopped: false, probe: 0, at };
+        : { stopped: false, probe: 0, at, here: false };
     if (at !== undefined) this.stops.set(network, stop);
     return stop.stopped ? stop : undefined;
   }
 
   /**
-   * A 410 (fix A): `network` stopped, its probe an hour on, in memory and in the session's copy; a copy that can't be
-   * written leaves memory's. Open pages are told.
+   * A 410 (fix A), or a 451 (`here`: not offered in this device's place): `network` stopped, its probe an hour on, in
+   * memory and in the session's copy; a copy that can't be written leaves memory's. Open pages are told.
    */
-  private async setStop(network: NetworkName): Promise<void> {
-    this.stops.set(network, { stopped: true, probe: this.mono() + PAUSED_ASK_MS, at: await this.unlockStamp() });
-    await this.hold(SESSION_PAUSED, network, this.deps.now() + PAUSED_ASK_MS);
+  private async setStop(network: NetworkName, here = false): Promise<void> {
+    this.stops.set(network, { stopped: true, probe: this.mono() + PAUSED_ASK_MS, at: await this.unlockStamp(), here });
+    const until = this.deps.now() + PAUSED_ASK_MS;
+    await this.hold(SESSION_PAUSED, network, until);
+    await this.hold(SESSION_NOT_HERE, network, here ? until : undefined);
     this.offline.delete(network);
     this.notify(network);
   }
@@ -3593,8 +3611,9 @@ export class MessagingService {
     // Known not stopped: only this service writes the copy, so memory has been told of any stop since.
     if (held && !held.stopped) return false;
     if (!(await this.stopOf(network))) return false;
-    this.stops.set(network, { stopped: false, probe: 0, at: await this.unlockStamp() });
+    this.stops.set(network, { stopped: false, probe: 0, at: await this.unlockStamp(), here: false });
     await this.hold(SESSION_PAUSED, network, undefined);
+    await this.hold(SESSION_NOT_HERE, network, undefined);
     return true;
   }
 
@@ -3776,7 +3795,7 @@ export class MessagingService {
   private async relayRefused(network: NetworkName, e: unknown): Promise<void> {
     if (!(e instanceof RelayDown) || e instanceof RelayNotAsked) return;
     if (e instanceof RelayStopped) {
-      await this.setStop(network);
+      await this.setStop(network, e.here);
       return;
     }
     // An answer, even a refusal: the relay answers again (fix A). A failed fetch, a time-out or a proxy's 5xx is none.
@@ -4108,7 +4127,7 @@ export class MessagingService {
         answer = await relay.post(body, async () => (await this.mayAsk(network, pin)) && !(await this.stopOf(network)));
       } catch (e) {
         if (e instanceof RelayStopped) {
-          await this.setStop(network);
+          await this.setStop(network, e.here);
           return "stopped";
         }
         if (e instanceof RelayNotAsked) return "stopped";
@@ -5406,7 +5425,7 @@ export class MessagingService {
         answer = withdrawal ? await relay.postWithdrawal(body(nonce), may) : await relay.postCertificate(body(nonce), may);
       } catch (e) {
         if (e instanceof RelayStopped) {
-          await this.setStop(network);
+          await this.setStop(network, e.here);
           return;
         }
         // The wallet's own limit held the post back: a press's post waits for it again (`postAtPress`).
@@ -5964,7 +5983,13 @@ export class MessagingService {
   private async unread(network: NetworkName, press: "first" | "check" = "first"): Promise<Error> {
     if (!(await this.isOn(network))) return new Error(t("messages.noneOff"));
     if ((await this.deps.wallet.state()) !== "unlocked") return new WalletLocked(t("worker.wallet.locked"));
-    if (await this.stopOf(network)) return new MessagingRefused("paused", t(press === "check" ? "messages.warn.paused" : "worker.messaging.listPaused"));
+    const stop = await this.stopOf(network);
+    if (stop) {
+      return new MessagingRefused(
+        "paused",
+        t(stop.here ? "messages.warn.notHere" : press === "check" ? "messages.warn.paused" : "worker.messaging.listPaused"),
+      );
+    }
     if ((await this.heldUntil(SESSION_READ_AFTER, network, DAY_READ_MAX_MS)) !== undefined) return new MessagingRefused("day_read", t("worker.messaging.listDayRead"));
     // No list read yet before the wallet has learned its own Seedelfs on this network (`listNow`'s `viewed`, review 4's
     // #5): nothing was asked of the server.

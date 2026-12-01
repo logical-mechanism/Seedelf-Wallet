@@ -338,8 +338,10 @@ export class PrivateIndex {
       throw await this.failed();
     }
     if (keptCursor && response.status === 400) throw new CursorRefused("The private index refused a kept cursor.");
-    if (tokens && !response.ok && response.status !== 429) throw new TokensDown("The data layer can't read the token pools now.");
-    if (!response.ok) throw await this.failed(response.status === 429 ? retryAfterMs(response) : undefined);
+    // A 429, and a 451 (not offered in this place: seedelf-data's geo.rs), hold the whole part as long as they say.
+    const holds = response.status === 429 || response.status === 451;
+    if (tokens && !response.ok && !holds) throw new TokensDown("The data layer can't read the token pools now.");
+    if (!response.ok) throw await this.failed(holds ? retryAfterMs(response) : undefined);
     try {
       return (await response.json()) as T;
     } catch {

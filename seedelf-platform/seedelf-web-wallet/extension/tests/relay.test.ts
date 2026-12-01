@@ -256,6 +256,24 @@ describe("the relay's pages (§17.5)", { timeout: 20_000 }, () => {
     await expect(client(gone).relay.page()).rejects.toThrow(RelayDown);
   });
 
+  it("says the relay is stopped for a 451 too, marked as not offered in this place (seedelf-data's geo.rs)", async () => {
+    const here = () => new Response(JSON.stringify({ error: "not available in your region" }), { status: 451, headers: { "retry-after": "3600" } });
+    for (const refused of [
+      await client(here).relay.page().catch((e: unknown) => e),
+      await client(here).relay.post(new Uint8Array(1)).catch((e: unknown) => e),
+      await client(here).relay.postCertificate(new Uint8Array(1)).catch((e: unknown) => e),
+      await client(here).relay.postWithdrawal(new Uint8Array(1)).catch((e: unknown) => e),
+    ]) {
+      expect(refused).toBeInstanceOf(RelayStopped);
+      expect((refused as RelayStopped).here).toBe(true);
+      expect((refused as RelayStopped).status).toBe(451);
+      // No answer that ends a stop, as the off switch's 410 isn't.
+      expect(relayAnswered(refused)).toBe(false);
+    }
+    const gone = await client(() => new Response(null, { status: 410 })).relay.page().catch((e: unknown) => e);
+    expect((gone as RelayStopped).here).toBe(false);
+  });
+
   it("holds only that pool's pages for the day's reading, up to a day and an hour, and nothing else (W16)", async () => {
     let now = 0;
     const limit = new RateLimit(1_000_000, 1000, () => now, async (ms) => void (now += ms));

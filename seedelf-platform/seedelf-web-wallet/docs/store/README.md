@@ -323,7 +323,7 @@ It points at `main`: check it renders there (200) before submitting. The wallet'
 ## Distribution
 
 - **Visibility:** Public, for launch. Unlisted keeps it to people with the link, for a quieter start: the maintainer's choice.
-- **Regions:** all
+- **Regions:** all but Cuba, Iran and North Korea, the countries US sanctions cover as a whole (All regions, those three cleared). Ukraine's Crimea, Sevastopol, Donetsk and Luhansk can't be cleared apart from Ukraine; the data layer refuses them itself ([seedelf-data's edge](../../../../seedelf-data/README.md#the-edge)). When OFAC adds or lifts a whole-country program, change this and the data layer's list together.
 - **Payment:** free
 
 ## Test instructions

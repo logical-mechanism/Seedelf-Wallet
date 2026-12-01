@@ -3092,6 +3092,7 @@
   "messages.warn.gap": "{{when}} より前に送られたメッセージが欠けている可能性があります。Seedelf Wallet が読む前に、サーバーが一部を破棄しました。",
   "messages.warn.paused": "メッセージは一時停止中です。Seedelf Wallet のアップデートが近く配信されます。",
   "messages.warn.pausedAskAt": "{{when}} にもう一度サーバーに問い合わせます。",
+  "messages.warn.notHere": "この地域ではメッセージを利用できません。",
   "messages.warn.stopped": "エラーでメッセージが停止しました。もう一度試すまで、何も読み込みません。",
   "messages.warn.full": "メッセージの保存容量がいっぱいです。新しいメッセージを受け取るには、会話を削除してください。",
   "messages.warn.dropped_other": "{{count}} 件のメッセージを保存できませんでした。会話を削除すると空きができます。",
