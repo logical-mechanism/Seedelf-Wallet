@@ -1,15 +1,15 @@
 # Chunk 56 · Messages on mainnet
 
-**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **✅ 56e** in two PRs, both merged on 2026-11-30 (#431, #433; each with its review, below). **🚧 The light 56h:** steps 1 and 2 done (#435, the kit); step 3's lenses, fixes and their review done (2026-11-30, on `web-wallet/messaging-mainnet-review`), its overnight batch next, the owner's to start, then the live runs. **Then 56i.** The handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
+**Status: 🚧 56a open** (from 1.10.0 on, beside the other steps). **✅ 56b** merged (#427), its design since dropped. **⛔ 56c stopped** (2026-11-29, below), its work parked and the docs corrected. **✅ 56f** (#429, deployed 2026-11-30, its live test and off-switch drill passed). **✅ 56e** in two PRs, both merged on 2026-11-30 (#431, #433; each with its review, below). **🚧 The light 56h:** steps 1 and 2 done (#435, the kit); step 3 done (2026-11-30, #437): the lenses, the fixes, their review, and the overnight batch, all 16 steps passed. Next the owner's merge, the relay's deploy, then the live runs. **Then 56i.** The handoff below. Written 2026-11-29, during chunk 55's gate (55h), on `web-wallet/messaging-key-gate`, and committed with it. Each step gets its own branch, `web-wallet/messaging-mainnet-<step>`, and its own PR from `main`, as chunks 54's and 55's steps do.
 
 **Chunks 54 and 55 are closed,** and their plans are in the archive: [chunk-54-messaging.md](../archive/plans/chunk-54-messaging.md) and [chunk-55-messaging-key.md](../archive/plans/chunk-55-messaging-key.md). The lists this plan takes from them are there: chunk 54's *Before Messages opens on mainnet* and *For 1.10.x*, and chunk 55's *Left for 1.10.x* (in 55b's section).
 
 **HANDOFF (2026-11-30, after #433; step 3 put in phases with #435, the owner's ask): START HERE.** For the session that takes the light 56h: this block, 56h's section and the files they name are all it needs.
-- **Step 3 as it stands (2026-11-30, after the review's session): read this first.**
-  - **3a, 3b and 3c are done:** seven lenses, the lead's checks and fixes, a review of the merged fixes, and a last look at what that review led to. No critical finding, and no way to the funds key. The record is in 56h's section (*The review of what changed*), and whole in `Seedelf-Wallet-reviews/1.11.0/gate56h/`: `FIXES.md` first.
-  - **The fixes** are on `web-wallet/messaging-mainnet-review`, a draft PR, in the worktree `~/.cache/seedelf-56h/fix/tree`, which is built (`node_modules`, `wasm/pkg`, both cargo targets). The lenses' worktrees beside it (`review/`, `merged/`, `merged2/`) can go once the PR is merged.
-  - **Next is 3d, the owner's to start,** one line: `bash /home/logic/Documents/LogicalMechanism/Seedelf-Wallet-reviews/1.11.0/gate56h/overnight.sh`. About three hours, on cores 2 to 11 and then 0 and 1, each step under a 40 GB cap. Its summary is `overnight-summary.txt` beside it.
-  - **Then:** the next session reads the summary. A failure goes back to 3b. Passed, the PR goes ready, and CI runs it again. **Merged, the relay needs a deploy,** the owner's to approve: seedelf-data changed (the withdrawn file's second write). Then step 4's live runs.
+- **Step 3 as it stands (2026-11-30, after the overnight batch): read this first.**
+  - **3a to 3d are done:** seven lenses, the lead's checks and fixes, a review of the merged fixes, a last look at what that review led to, and the overnight batch. No critical finding, and no way to the funds key. The record is in 56h's section (*The review of what changed*), and whole in `Seedelf-Wallet-reviews/1.11.0/gate56h/`: `FIXES.md` first, then `overnight-summary.txt`.
+  - **The fixes** are #437, on `web-wallet/messaging-mainnet-review`, in the worktree `~/.cache/seedelf-56h/fix/tree`. That worktree and the lenses' beside it (`review/`, `merged/`, `merged2/`) can go once #437 is merged.
+  - **3d passed** at 8b625639, all 16 steps (56h's section has the counts).
+  - **Next:** the owner's merge of #437. **Merged, the relay needs a deploy,** the owner's to approve: seedelf-data changed (the withdrawn file's second write). Then step 4's live runs.
   - **The owner's calls this review sharpened:** call 2 (*The owner's calls*, with what the privacy lens found), and Show my Seedelf's one press (56h's section).
 - **Where it stands:**
   - `main` holds every step so far: #427 (56b), #428 (56c stopped), #429 and #430 (56f, the relay, deployed), #431 and #432 (56e's first PR and its handoff), and **#433, 56e's second PR** (merged 2026-11-30). 56e is done: each item in its section is fixed with a test that fails without its fix, shown moot, or a backlog line, and both reviews' findings are fixed. CI was green, and the e2e tests passed under a 2-CPU taskset on the dev and store builds.
@@ -55,7 +55,7 @@
          4. the extension's whole suite on `taskset -c 2-11` with `--maxWorkers=8`: `npm test`, then `VITE_ENABLE_MAINNET=false npm test`, as CI's two unit jobs;
          5. the e2e tests under a 2-CPU taskset on the dev build: `taskset -c 0,1 nice npx playwright test --project=extension --workers=2`, then `taskset -c 0,1 nice npm run e2e:data -- --workers=2`;
          6. the store build, `npm run build:store` (never `npm run package`, which writes the release zips), and step 5's extension run again on it.
-       - **About three hours** [measure: the first night says].
+       - **46 minutes** on warm targets, the first night (2026-11-30); planned as about three hours.
        - **The next session reads the summary.** A failure goes back to 3b, and the batch runs again another night. When it passes, the fixes' PR goes ready, and CI runs it all again on its own runners.
   4. **The live runs,** once 3d has passed, the fixes are merged, and the relay is deployed wherever seedelf-data changed:
      - **Preprod, two wallets:** the **Messages** item of development.md's *Preprod checklist before a release*.
@@ -596,7 +596,13 @@ Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own rec
     - **low and nits, docs and tests:** "can't spend funds" without the one-instance limit; the policy not updated for 56e's contract read at a switch-off or its unsealed note (now a Changes entry, 30 November 2026); who-paid's record; joint-security.md's stale worker line numbers (the worker is now cited by function); a test that holds rule 8's funds side by the module's own declaration; and the like.
   - **3c:** one fresh-context reviewer (Opus) on the merged fixes, then a last look at what it led to. It found the fixes' own slips: the whole read's bound counted every lane, so a long list was never read through (the lead had found and fixed it meanwhile); that read held the gate shut for its length on a slow relay (the gate now has a turn between its lanes); and a withdrawal the maker's new check refused was dropped for good (it now stays queued, and is made again later). Its last look found one more, in the lead's own fix for the gate's turn: the read waited between lanes for the runner to be through, so the relay could read from its own pages' times whether the pool had just held one of the key's envelopes. The turn is now one fixed length. #431's lesson again: a timing rule reads only the lanes' own schedule, never anything the runner does.
   - **What held** is in `gate56h/FIXES.md`: the keys' inventory and rule 8, nonces, labels, points and wiping; no envelope's contents in any request's timing; the relay's 200s through every crash; every seam between the spec, the crate, the bindings, the worker and both relays.
-  - **Left for 3d,** the overnight batch: both whole suites, clippy, and the e2e tests on the dev and store builds.
+  - **3d, the overnight batch, passed** (2026-11-30, at 8b625639, all 16 steps):
+    - seedelf-platform: fmt, clippy, and `cargo test --workspace`, 1,429 passed;
+    - the WebAssembly's Node tests, 94 passed;
+    - seedelf-data, offline: fmt, clippy, and 376 tests passed;
+    - typecheck, then Vitest: 4,882 passed on the mainnet build, 4,868 preprod-only;
+    - the e2e tests on two cores: 112 passed and 1 skipped on the dev build, the same on the store build, and the data layer's 3.
+  - **Then** #437 went ready, and CI ran it all again on its own runners.
 - **What stays a limit:** no person has reviewed any of it. The docs say "unaudited" where they do now, and SECURITY.md's scope stays as it is [choice]: its rule is a loss of funds, and its Messages line stays true.
 
 ### 56i ⬜ The opening
