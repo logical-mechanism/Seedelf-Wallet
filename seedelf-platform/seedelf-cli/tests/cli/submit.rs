@@ -50,6 +50,7 @@ async fn transfer_answered(answer: ResponseTemplate) -> (String, String) {
 
     let err = run(
         TransforArgs {
+            own_collateral: false,
             seedelfs: vec![SAMPLE_SEEDELF.to_string()],
             lovelaces: Some(vec![500_000_000]),
             assets: vec![],
@@ -142,6 +143,7 @@ async fn a_transfer_in_a_child_process() {
         .await;
     let sent = run(
         TransforArgs {
+            own_collateral: false,
             seedelfs: vec![SAMPLE_SEEDELF.to_string()],
             lovelaces: Some(vec![500_000_000]),
             assets: vec![],

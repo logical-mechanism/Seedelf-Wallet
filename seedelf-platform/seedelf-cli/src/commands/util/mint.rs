@@ -44,6 +44,14 @@ pub struct MintArgs {
     /// Optional repeated 'txId#txIdx'
     #[arg(long = "utxo", help = "The utxos to spend.", display_order = 4)]
     pub utxos: Option<Vec<String>>,
+
+    /// Put up your own collateral instead of giveme.my's.
+    #[arg(
+        long,
+        help = "Put up an ADA-only UTxO of at least 5 ADA at your External Wallet as the collateral, instead of giveme.my's: for when giveme.my can't help. Anyone can then tie this spend to that address.",
+        display_order = 20
+    )]
+    pub own_collateral: bool,
 }
 
 pub async fn run(args: MintArgs, network_flag: bool, variant: u64) -> Result<()> {
@@ -129,5 +137,5 @@ pub async fn run(args: MintArgs, network_flag: bool, variant: u64) -> Result<()>
         minted.lovelace.to_string().bright_white()
     );
 
-    spend::prove_and_submit(minted.spend, scalar, key, network_flag).await
+    spend::prove_and_submit(minted.spend, scalar, key, network_flag, args.own_collateral).await
 }

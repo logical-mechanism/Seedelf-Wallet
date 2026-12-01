@@ -76,6 +76,11 @@ async fn main() -> anyhow::Result<()> {
             .with_caps(config.edge_caps)
             .with_stopped(config.messaging_off.clone()),
     );
+    info!(
+        version = edge.geo().version(),
+        ranges = edge.geo().len(),
+        "places refused (451)"
+    );
     tokio::spawn(edge::keep(edge.clone()));
     let caps = config.edge_caps;
     info!(

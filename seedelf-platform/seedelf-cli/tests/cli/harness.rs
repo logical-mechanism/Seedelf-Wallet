@@ -32,7 +32,7 @@ use seedelf_crypto::register::Register;
 use seedelf_crypto::schnorr::{prove, random_scalar};
 use seedelf_koios::koios::{Asset, InlineDatum, ProtocolParameters, ReferenceScript, UtxoResponse};
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 /// All tests run against the contract `variant` 1 on the preprod network.
@@ -81,9 +81,11 @@ pub fn key_address_with_the_contracts_hash() -> String {
     .expect("key address bech32")
 }
 
-/// A deterministic, non-script preprod address usable as a payer / payee.
+/// A deterministic, non-script preprod address usable as a payer / payee: a
+/// base address, with a key stake part (the External Wallet's earlier form,
+/// which the tests' sizes were measured with).
 pub fn external_address() -> Address {
-    seedelf_core::address::dapp_address("11".repeat(28), PREPROD).expect("external address")
+    seedelf_core::address::legacy_dapp_address("11".repeat(28), PREPROD).expect("external address")
 }
 
 pub fn external_address_bech32() -> String {
@@ -120,6 +122,13 @@ pub fn a_multisig_address() -> Address {
 pub fn dapp_address_for(scalar: Scalar) -> Address {
     let vkey = seedelf_crypto::convert::secret_key_to_public_key(scalar);
     seedelf_core::address::dapp_address(vkey, PREPROD).expect("dapp address")
+}
+
+/// The External Wallet's earlier preprod address for a wallet scalar: the
+/// same key with the shared staking key, which `external sweep` still empties.
+pub fn legacy_dapp_address_for(scalar: Scalar) -> Address {
+    let vkey = seedelf_crypto::convert::secret_key_to_public_key(scalar);
+    seedelf_core::address::legacy_dapp_address(vkey, PREPROD).expect("legacy dapp address")
 }
 
 /// 32-byte tx hash fixtures: `tx_hash(n)` is distinct and valid hex per `n`.
@@ -552,6 +561,25 @@ impl Scenario {
         self.ledger.record(&utxos);
         Mock::given(method("POST"))
             .and(path("/api/v1/address_utxos"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&utxos))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mount `address_utxos` for a request naming exactly `addresses`, in
+    /// that order, and record the UTxOs in the ledger. Any other request gets
+    /// wiremock's 404.
+    pub async fn mount_address_utxos_for(
+        &mut self,
+        addresses: &[String],
+        utxos: Vec<UtxoResponse>,
+    ) {
+        self.ledger.record(&utxos);
+        Mock::given(method("POST"))
+            .and(path("/api/v1/address_utxos"))
+            .and(body_partial_json(
+                serde_json::json!({ "_addresses": addresses }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(&utxos))
             .mount(&self.server)
             .await;

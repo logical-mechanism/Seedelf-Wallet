@@ -123,6 +123,35 @@ describe("a relay stopped on purpose (W15, versions-upgrade#2)", { timeout: 60_0
     expect((await alice.messaging.thread("preprod", cid)).messages.at(-1)!.sent).toBe("pending");
   }, 120_000);
 
+  it("is held the same for a 451, said as Messages not offered in this place, and that ends with the stop", async () => {
+    const { relay, alice, bob } = await pair();
+    const cid = await talking(alice, bob);
+    const real = relay.fetch;
+    relay.fetch = async (url, init) => {
+      relay.calls.push(`${init.method} ${new URL(url).pathname}${new URL(url).search}`);
+      return new Response(JSON.stringify({ error: "not available in your region" }), { status: 451, headers: { "retry-after": "3600" } });
+    };
+    relay.calls.length = 0;
+    await synced(alice);
+    const overview = await alice.messaging.overview("preprod");
+    expect([overview.paused, overview.pausedHere]).toEqual([true, true]);
+    await expect(alice.messaging.start("preprod", BOB_SEEDELF, "a first message")).rejects.toThrow("Messages aren't available in your region.");
+    await alice.messaging.send("preprod", cid, "waiting");
+    await alice.messaging.whenIdle();
+    expect(posts(relay)).toEqual([]);
+    // A worker Chrome starts again: the session's copy says why too.
+    alice.restart();
+    expect((await alice.messaging.overview("preprod")).pausedHere).toBe(true);
+    // Answered again after a lock: the stop ends, and the reason with it.
+    relay.fetch = real;
+    await alice.wallet.lock();
+    await alice.wallet.unlock("correct horse battery");
+    await synced(alice);
+    const after = await alice.messaging.overview("preprod");
+    expect([after.paused, after.pausedHere]).toEqual([undefined, undefined]);
+    expect((await alice.messaging.thread("preprod", cid)).messages.at(-1)!.sent).toBe("posted");
+  });
+
   it("is asked again at each unlock, and once it answers, everything waiting goes", async () => {
     const { relay, alice, bob } = await pair();
     const cid = await talking(alice, bob);

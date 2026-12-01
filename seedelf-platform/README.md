@@ -173,7 +173,9 @@ seedelf-cli sweep --address <NEW_WALLET_ADDRESS> --lovelace 25000000
 seedelf-cli external sweep
 ```
 
-The `external balance` command shows the external wallet's address.
+The `external balance` command shows the external wallet's address. It's your key's own address, with no stake part, so no one earns staking rewards on what it holds.
+
+Earlier versions gave it a shared staking key instead, delegated to the LOGIC stake pool, so the rewards on what sat there went to that key, not to you. The contract outputs the CLI made from January 2025 to May 2026 carry the same key until they're spent. `external balance` and `external sweep` still find and move what's at the earlier address, and sending your contract UTxOs to yourself (`sweep`) moves them to the contract's address with no stake part.
 
 ```bash
 seedelf-cli external balance
@@ -189,7 +191,7 @@ Both flows keep the dApp apart from your Seedelf. The new wallet is funded from 
 - **Your first Seedelf is tied to the wallet that paid for it.** `create` is paid by a browser wallet, in the open. `util mint` makes a new Seedelf from your balance, with no tie to that wallet as long as the balance it spends came from other people's payments: money you funded from that wallet yourself leads back to it. `remove` can then burn the first.
 - **`fund` is public on the payer's side.** The chain shows the browser wallet paying into the contract, and how much, though not which Seedelf it pays.
 - **The services see your IP address.** Koios reads the chain and submits your Seedelf spends, giveme.my puts up their collateral, and most commands ask `api.github.com` for the latest version (the update check). Koios and giveme.my can group your spends as one person's by that address.
-- **Spends from your balance need giveme.my.** While it doesn't answer, none can go out.
+- **Spends from your balance use giveme.my's collateral.** When it can't help (it's down, or it refuses), `transfer`, `sweep`, `remove` and `util mint` take `--own-collateral`: an ADA-only UTxO of at least 5 ADA at your External Wallet goes up instead, and comes back unless a script fails, which the CLI checks before it submits. Anyone can then tie that spend to the External Wallet's address. The contract never needs giveme.my.
 - **Change can tie spends together.** A spend's change comes back to you, so the spend that later uses it can be assumed to be yours too.
 - **A submit Koios doesn't confirm may still have gone through.** The CLI prints a transaction's id before it submits, and says so when Koios doesn't answer in time, answers with a server error, or answers with something other than the id. Look the id up before you run the command again: a second run builds and pays again.
 - **The CLI trusts Koios.** It runs no node. Koios can't spend your funds, since a spend needs your key's proof, but a Koios that lied could hide UTxOs, or report a wrong register for a Seedelf or a wrong address for an ADA Handle, and so redirect a payment.

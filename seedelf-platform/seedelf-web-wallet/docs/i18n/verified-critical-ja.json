@@ -595,6 +595,7 @@
     "messages.warn.clearSeedelfs",
     "settings.remove.warn.withdrawing",
     "messages.warn.withdrawalsChecking",
-    "settings.remove.warn.withdrawalsChecking"
+    "settings.remove.warn.withdrawalsChecking",
+    "messages.warn.notHere"
   ]
 }

@@ -51,6 +51,18 @@ jobs:
         with:
           toolchain: 1.98.1
 
+      # The built-in list of places answered 451 (api/data/geo-blocked.txt)
+      # is refreshed monthly (deploy/README.md's *The monthly list of
+      # places*). An old one is a warning on the run, never a stop: a fix
+      # must be able to go out first.
+      - name: Places list age
+        run: |
+          version=$(sed -n 's/^# version //p' api/data/geo-blocked.txt)
+          echo "places list: $version"
+          if [ "$version" \< "$(date -u -d '-45 days' +%Y-%m)" ]; then
+            echo "::warning::The list of places answered 451 is from $version: refresh it (deploy/README.md, The monthly list of places)."
+          fi
+
       # cargo build alone: cargo test relinks this path with the test
       # dependencies' features mixed in, a different binary.
       - name: Build

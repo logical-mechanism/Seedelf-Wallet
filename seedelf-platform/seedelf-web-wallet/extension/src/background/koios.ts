@@ -466,7 +466,7 @@ export interface Failure {
   status?: number;
   /** Nothing came back in time: a request that may have gone out. */
   timeout?: boolean;
-  /** What a 429's or a 503's Retry-After asked for (ms). */
+  /** What a 429's, a 451's or a 503's Retry-After asked for (ms). */
   retryAfterMs?: number;
   /** The server's own words for it (`{"error": …}`, the data layer's), or the submit's own trouble. */
   error?: string;
@@ -1248,12 +1248,14 @@ export class Koios {
       } catch (e) {
         throw new KoiosBusyError(unreachable(e), true, "silent", { status: response.status, timeout: isTimeout(e) });
       }
-      // The data layer's own refusal (an origin it doesn't know, a body it won't take): the node never saw it. A body
-      // too large or of the wrong type is refused before anything is read, in plain text, so it's known by status.
+      // The data layer's own refusal (an origin it doesn't know, a body it won't take, a place it isn't offered in):
+      // the node never saw it. A body too large or of the wrong type is refused before anything is read, in plain
+      // text, so it's known by status. A 451 says how long to stay away.
       if (!this.backend.retries && !response.ok && (serverWords(text) !== undefined || response.status === 413 || response.status === 415)) {
         throw new KoiosError(koiosTrouble(response.status, "submittx"), "silent", {
           status: response.status,
           error: serverWords(text),
+          ...(response.status === 451 ? { retryAfterMs: retryAfterMs(response, Date.now()) } : {}),
         });
       }
       // Found live: a Koios backend whose own node was down answered. The
@@ -1419,7 +1421,7 @@ export class Koios {
         const status = response?.status;
         throw new KoiosError(failure, status === 429 ? "rate-limited" : "silent", {
           ...(status === undefined ? { timeout: slow } : { status }),
-          ...(status === 429 || status === 503 ? { retryAfterMs: retryAfterMs(response, Date.now()) } : {}),
+          ...(status === 429 || status === 451 || status === 503 ? { retryAfterMs: retryAfterMs(response, Date.now()) } : {}),
           ...(response && !response.ok ? { error: serverWords(await response.text().catch(() => "")) } : {}),
         });
       }

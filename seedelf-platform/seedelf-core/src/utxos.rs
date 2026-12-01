@@ -7,8 +7,8 @@ use hex;
 use pallas_addresses::{Address, ShelleyPaymentPart};
 use seedelf_crypto::register::Register;
 use seedelf_koios::koios::{
-    ProtocolParameters, UtxoResponse, address_utxos, contains_policy_id, credential_utxos,
-    extract_bytes_with_logging,
+    ProtocolParameters, UtxoResponse, address_utxos, addresses_utxos, contains_policy_id,
+    credential_utxos, extract_bytes_with_logging,
 };
 use std::cmp::Reverse;
 
@@ -25,6 +25,17 @@ pub async fn get_credential_utxos(
 
 pub async fn get_address_utxos(address: &str, network_flag: bool) -> Result<Vec<UtxoResponse>> {
     let utxos: Vec<UtxoResponse> = address_utxos(address, network_flag)
+        .await
+        .context("Failed To Get Address UTxOs")?;
+    Ok(utxos)
+}
+
+/// The UTxOs at each of `addresses`, in one request.
+pub async fn get_addresses_utxos(
+    addresses: &[&str],
+    network_flag: bool,
+) -> Result<Vec<UtxoResponse>> {
+    let utxos: Vec<UtxoResponse> = addresses_utxos(addresses, network_flag)
         .await
         .context("Failed To Get Address UTxOs")?;
     Ok(utxos)

@@ -76,6 +76,31 @@ fn dapp_address_builds_key_address_on_each_network() {
     assert!(address::is_not_a_script(mainnet));
 }
 
+/// The External Wallet's address has no stake part; its earlier one, kept to
+/// find what's still there, carries the shared staking key.
+#[test]
+fn dapp_address_has_no_stake_part_and_the_legacy_one_the_shared_key() {
+    use pallas_addresses::{Address, ShelleyDelegationPart};
+    let pkh = "11".repeat(28);
+    for network_flag in [true, false] {
+        let Address::Shelley(now) = address::dapp_address(pkh.clone(), network_flag).unwrap()
+        else {
+            panic!("a Shelley address");
+        };
+        assert_eq!(now.delegation(), &ShelleyDelegationPart::Null);
+        let Address::Shelley(legacy) =
+            address::legacy_dapp_address(pkh.clone(), network_flag).unwrap()
+        else {
+            panic!("a Shelley address");
+        };
+        assert_eq!(legacy.payment(), now.payment(), "the same key spends both");
+        let ShelleyDelegationPart::Key(stake) = legacy.delegation() else {
+            panic!("the legacy address is staked to a key");
+        };
+        assert_eq!(hex::encode(stake), address::legacy_stake_key(network_flag));
+    }
+}
+
 #[test]
 fn dapp_address_rejects_bad_hex() {
     assert!(address::dapp_address("not-hex".to_string(), true).is_err());
@@ -88,9 +113,9 @@ fn dapp_address_rejects_wrong_length() {
 }
 
 #[test]
-fn stake_key_differs_per_network() {
-    let preprod = address::stake_key(true);
-    let mainnet = address::stake_key(false);
+fn legacy_stake_key_differs_per_network() {
+    let preprod = address::legacy_stake_key(true);
+    let mainnet = address::legacy_stake_key(false);
     assert_ne!(preprod, mainnet);
     // both should be 28-byte (56 hex char) hashes
     assert_eq!(preprod.len(), 56);

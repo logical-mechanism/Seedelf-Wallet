@@ -22,6 +22,10 @@
 //! **IPs exist only in memory:** a bucket per address while it's refilling,
 //! dropped once full. Nothing here logs one.
 //!
+//! **Not offered everywhere:** an address in a place US sanctions cover
+//! comprehensively (`geo`) is answered 451 before it takes a bucket. Only a
+//! day's count of refusals per place is written to the journal.
+//!
 //! **Messaging is apart** (web wallet chunk 54's 54c): the relay's routes,
 //! `/messaging/…`, have buckets, caps and totals of their own, so catching
 //! up on messages never makes the wallet's other reads wait, and a traffic
@@ -33,7 +37,7 @@
 //! (`Edge::with_messaging_off`): every relay route answers 410 Gone, and the
 //! rest go on.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -51,8 +55,9 @@ use axum::response::{IntoResponse, Response};
 use http_body::{Frame, SizeHint};
 use serde::{Deserialize, Serialize};
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tracing::warn;
+use tracing::{info, warn};
 
+use crate::geo::Places;
 use crate::serve::{Line, Peer};
 
 /// A bucket holds this many units, and refills this many a second. A
@@ -333,6 +338,19 @@ pub struct Edge {
     /// The relay's pools stopped (`DATA_MESSAGING_OFF`): their routes answer
     /// 410 Gone, and every relay route does once all are.
     stopped: Stopped,
+    /// The places the API isn't offered in (`geo`): their addresses are
+    /// answered 451.
+    geo: &'static Places,
+    /// Today's refusals per place, for the day's one journal line: a count,
+    /// never an address or a time.
+    refused: Mutex<Refused>,
+}
+
+/// Each place's refusals since the day's line was last written.
+#[derive(Default)]
+struct Refused {
+    day: i64,
+    by_place: BTreeMap<&'static str, u64>,
 }
 
 /// Which of the relay's pools Seedelf Messaging is stopped for
@@ -435,6 +453,53 @@ impl Edge {
             messaging_egress: Egress::new(None, None),
             reserve: Reserve::DEFAULT,
             stopped: Stopped::none(),
+            geo: Places::bundled(),
+            refused: Mutex::new(Refused {
+                day: day_of(unix_now()),
+                by_place: BTreeMap::new(),
+            }),
+        }
+    }
+
+    /// The places refused, in place of the built-in list: for tests.
+    pub fn with_geo(mut self, geo: &'static Places) -> Self {
+        self.geo = geo;
+        self
+    }
+
+    pub fn geo(&self) -> &'static Places {
+        self.geo
+    }
+
+    /// The place `ip` is in, if the API isn't offered there; counted for the
+    /// day's line.
+    fn refused_place(&self, ip: IpAddr) -> Option<&'static str> {
+        let place = self.geo.place(ip)?;
+        *self
+            .refused
+            .lock()
+            .expect("refused lock")
+            .by_place
+            .entry(place)
+            .or_default() += 1;
+        Some(place)
+    }
+
+    /// Once a UTC day, the day's refusals per place, in one journal line, then
+    /// forgotten. Nothing is written on a day with none.
+    fn log_refused(&self, now: i64) {
+        let mut refused = self.refused.lock().expect("refused lock");
+        if day_of(now) == refused.day {
+            return;
+        }
+        refused.day = day_of(now);
+        let counts = std::mem::take(&mut refused.by_place);
+        if !counts.is_empty() {
+            let counts: Vec<String> = counts
+                .iter()
+                .map(|(place, n)| format!("{place} {n}"))
+                .collect();
+            info!(refused = %counts.join(", "), "requests refused by place, the day before");
         }
     }
 
@@ -838,6 +903,19 @@ pub async fn limit(State(edge): State<Arc<Edge>>, mut request: Request, next: Ne
     // A request with no address (none reaches the server so) takes no bucket
     // and no place in flight.
     let ip = edge.client(&request);
+    // From a place the API isn't offered in (`geo`): refused before anything
+    // of the address is kept, and the wallet reads Koios instead. An hour's
+    // `Retry-After` keeps it from asking again at once.
+    if !health
+        && let Some(ip) = ip
+        && edge.refused_place(ip).is_some()
+    {
+        return refuse(
+            StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS,
+            "not available in your region",
+            3600,
+        );
+    }
     let mut flying = None;
     if let Some(ip) = ip {
         // Before the bucket: a request refused here costs its address nothing.
@@ -1402,6 +1480,7 @@ pub async fn keep(edge: Arc<Edge>) {
         edge.sweep(Instant::now());
         edge.egress.flush();
         edge.messaging_egress.flush();
+        edge.log_refused(unix_now());
     }
 }
 
@@ -1454,6 +1533,35 @@ mod tests {
 
     fn edge() -> Edge {
         Edge::new(true, vec![], Egress::new(None, None))
+    }
+
+    /// A refusal is counted per place, never per address, and the counts are
+    /// forgotten once the day's line is written.
+    #[test]
+    fn refusals_are_counted_per_place_and_forgotten_each_day() {
+        let places: &'static Places = Box::leak(Box::new(
+            Places::parse("# version 2026-12\n198.51.100.0 198.51.100.255 IR\n").unwrap(),
+        ));
+        let edge = edge().with_geo(places);
+        let day = edge.refused.lock().unwrap().day;
+        assert_eq!(
+            edge.refused_place("198.51.100.7".parse().unwrap()),
+            Some("IR")
+        );
+        assert_eq!(
+            edge.refused_place("198.51.100.8".parse().unwrap()),
+            Some("IR")
+        );
+        assert_eq!(edge.refused_place("203.0.113.7".parse().unwrap()), None);
+        let counts = |edge: &Edge| edge.refused.lock().unwrap().by_place.clone();
+        assert_eq!(counts(&edge).into_iter().collect::<Vec<_>>(), [("IR", 2)]);
+        // The same day writes nothing and keeps the count.
+        edge.log_refused(day * 86_400 + 60);
+        assert_eq!(counts(&edge).get("IR"), Some(&2));
+        // The next day writes the line and starts again.
+        edge.log_refused((day + 1) * 86_400);
+        assert!(counts(&edge).is_empty());
+        assert_eq!(edge.refused.lock().unwrap().day, day + 1);
     }
 
     #[test]

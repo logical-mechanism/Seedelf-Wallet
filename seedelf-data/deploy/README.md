@@ -179,6 +179,25 @@ An earlier form of this step moved the node's and db-sync's traffic into the tun
 - **After a db-sync upgrade,** compare its insert options with `home/db-sync-insert-options.json`.
 - **After a db-sync resync,** once it has caught up, run `home/db-sync-indexes.sql` again: a new database has only db-sync's own indexes. Resync from an empty database, with `home/db-sync-insert-options.json`'s options. The crowds, and the token pools' incremental reads of the holder, rely on `tx_out`'s `consumed` mode: it keeps every output and writes each block's outputs in chain order, so each read can start above the output and transaction IDs already read. Neither `prune` nor `bootstrap` does.
 - **At every wallet release,** refresh the token decimals (`api/data/token-decimals.json`, built in) along with the wallet's own token list, then deploy.
+- **Once a month,** refresh [the list of places](#the-monthly-list-of-places) and deploy.
+
+### The monthly list of places
+
+The API answers 451 to addresses in the places US sanctions cover comprehensively ([the edge](../README.md#the-edge)), from a list built into the binary. DB-IP publishes its free databases on the 1st of each month; refresh after that, on a branch, then merge and deploy:
+
+```bash
+# any machine, from seedelf-data/
+M=$(date -u +%Y-%m) && T=$(mktemp -d) \
+  && curl -sSf -o "$T/dbip-country-lite-$M.csv.gz" "https://download.db-ip.com/free/dbip-country-lite-$M.csv.gz" \
+  && curl -sSf -o "$T/dbip-city-lite-$M.csv.gz" "https://download.db-ip.com/free/dbip-city-lite-$M.csv.gz" \
+  && python3 -I scripts/geo-blocked.py "$T/dbip-country-lite-$M.csv.gz" "$T/dbip-city-lite-$M.csv.gz" > "$T/geo-blocked.txt" \
+  && mv "$T/geo-blocked.txt" api/data/geo-blocked.txt && rm -r "$T" && git diff --stat api/data/geo-blocked.txt
+```
+
+- The script stops, writing nothing, if a country or region has no range: DB-IP may have renamed a region. Check its region names (the city database's fifth column) and update `REGIONS` in the script.
+- The tests check that the list parses and places each country and region, so a bad list never builds into a deploy.
+- After the deploy, `/health`'s `geo` says the list's month.
+- **When the places change** (OFAC adds or lifts a comprehensive program), change `COUNTRIES` or `REGIONS` in the script, refresh, and say so in the wallet's privacy policy and `docs/privacy.md` in the same PR.
 
 ### Stopping Messages
 
@@ -444,5 +463,20 @@ else
   echo "the API starts after: $(systemctl show seedelf-data-api -p After | grep -o 'time-sync\.target' || echo 'not time-sync.target')"
   echo "which waits for: $wait, $(systemctl is-enabled "$wait"), $(systemctl show "$wait" -p TimeoutStartUSec)"
 fi
+SCRIPT
+```
+
+**4. The journal kept 14 days.** The API's lines, Caddy's and the system's own go to journald, which otherwise keeps them until the disk's share runs out: months, on this droplet. None names a client (*What it sees and keeps* in the API's README), but how long they're kept is said in the privacy docs, so it's set: 14 days, and at most 500 MB. The drop-in is `edge/journald-seedelf.conf`. It should print `MaxRetentionSec=14day SystemMaxUse=500M`, then the journal's size after a vacuum:
+
+```bash
+# seedelf-data-layer (the VPS)
+hostname && sudo bash -euo pipefail <<'SCRIPT'
+d=/etc/systemd/journald.conf.d
+mkdir -p "$d"
+printf '[Journal]\nMaxRetentionSec=14day\nSystemMaxUse=500M\n' > "$d/seedelf.conf"
+systemctl restart systemd-journald
+echo "$(systemd-analyze cat-config systemd/journald.conf | grep -E '^(MaxRetentionSec|SystemMaxUse)=' | tr '\n' ' ')"
+journalctl --vacuum-time=14d > /dev/null
+echo "journal now: $(journalctl --disk-usage)"
 SCRIPT
 ```

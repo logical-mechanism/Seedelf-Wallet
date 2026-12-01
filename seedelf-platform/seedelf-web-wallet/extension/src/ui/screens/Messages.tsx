@@ -528,10 +528,14 @@ function ListPane({
         )}
 
         {/* The relay's off switch (W15, fix A) stands in for "can't reach": it's on purpose, and an update is coming;
-            with when the wallet next asks the server, where the worker gives it. */}
+            with when the wallet next asks the server, where the worker gives it. Its 451, Messages not offered in this
+            device's place, is held the same and said as that. */}
         {on && overview?.paused && (
           <Callout tone="warn" testId="messages-paused">
-            {joinSentences([t("messages.warn.paused"), askAt !== undefined && t("messages.warn.pausedAskAt", { when: momentOf(askAt) })])}
+            {joinSentences([
+              t(overview.pausedHere ? "messages.warn.notHere" : "messages.warn.paused"),
+              askAt !== undefined && t("messages.warn.pausedAskAt", { when: momentOf(askAt) }),
+            ])}
           </Callout>
         )}
         {on && overview?.offline && (

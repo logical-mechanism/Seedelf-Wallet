@@ -9,6 +9,7 @@ import { useT } from "../../i18n";
 import type { Status } from "../../shared/rpc";
 import { Callout } from "../components/Callout";
 import { NetworkPicker, OnNetwork } from "../components/NetworkPicker";
+import { TERMS } from "../links";
 import { openInTab, view } from "../view";
 import { Create } from "./Create";
 import { Restore } from "./Restore";
@@ -70,6 +71,11 @@ export function Onboarding({
             {t("welcome.opensTab")}
           </p>
         )}
+        <p className="note center">
+          <a href={TERMS} target="_blank" rel="noreferrer" data-testid="welcome-terms">
+            {t("welcome.terms")}
+          </a>
+        </p>
       </div>
       <NetworkPicker status={status} onChanged={onNetwork} />
     </section>

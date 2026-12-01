@@ -20,7 +20,8 @@
 // past a few words (the 1.10.0 gate's W5). A price is said as the relay names
 // it: whether it's paid is the worker's (messaging.ts `postOne`, under the
 // bindings' ceiling, W17). What a later relay may send is read so it holds no
-// more than it says (W15, W16): a 410 is the relay's off switch, an envelope
+// more than it says (W15, W16): a 410 is the relay's off switch (and a 451,
+// the relay not offered in this device's place, is held the same), an envelope
 // of a size this version doesn't know is stepped over, an answer it doesn't
 // know is said as one, and a 429 holds what its words name. What a status
 // says is kept with it (`RelayDown.status`): the worker's off switch ends only
@@ -156,7 +157,7 @@ export class RelayDown extends Error {
 export function relayAnswered(e: unknown): boolean {
   if (!(e instanceof RelayDown) || e.status === undefined) return false;
   const status = e.status;
-  return status !== 410 && !(status >= 500 && status <= 599 && status !== 503);
+  return status !== 410 && status !== 451 && !(status >= 500 && status <= 599 && status !== 503);
 }
 
 /** Not asked: what the caller said must still hold, right before the request, didn't. */
@@ -167,12 +168,24 @@ export class RelayHeldBack extends RelayNotAsked {}
 
 /**
  * The relay's off switch (W15, versions-upgrade#2): a 410 Gone on a page or a post, whatever its body. Messages are
- * stopped on purpose there, so the worker asks again only now and then, and posts nothing meanwhile.
+ * stopped on purpose there, so the worker asks again only now and then, and posts nothing meanwhile. `here`: a 451
+ * instead, the relay not offered in the place this device is in (seedelf-data's geo.rs), which the worker treats the
+ * same way and the screens word apart.
  */
 export class RelayStopped extends RelayDown {
-  constructor(message?: string) {
-    super(message, 410);
+  constructor(
+    message?: string,
+    readonly here = false,
+  ) {
+    super(message, here ? 451 : 410);
   }
+}
+
+/** The relay's stop for a 410 (its off switch) or a 451 (not offered in this place); undefined for any other status. */
+function stopFor(status: number): RelayStopped | undefined {
+  if (status === 410) return new RelayStopped("the relay's Messages are stopped");
+  if (status === 451) return new RelayStopped("the relay isn't offered in this place", true);
+  return undefined;
 }
 
 /**
@@ -558,9 +571,10 @@ export class RelayClient {
 
   /** Throws for a page's answer that isn't a page (`page`, `certificates`): the off switch, a 429's holds, any other. */
   private async pageRefused(response: Response, abort: AbortController): Promise<void> {
-    if (response.status === 410) {
+    const stop = stopFor(response.status);
+    if (stop) {
       drop(response);
-      throw new RelayStopped("the relay's Messages are stopped");
+      throw stop;
     }
     if (response.status === 429) {
       const error = (await this.wordsOf(response, abort))?.error;
@@ -648,8 +662,9 @@ export class RelayClient {
         drop(response);
         return { kind: "refused", status: response.status };
       case 410:
+      case 451:
         drop(response);
-        throw new RelayStopped("the relay's Messages are stopped");
+        throw stopFor(response.status) ?? new RelayStopped("the relay's Messages are stopped");
       default:
         drop(response);
         // A proxy's 502 or 504, or a 500: the relay wasn't reached, which is no answer (fix C). Any other status is one
@@ -735,8 +750,9 @@ export class RelayClient {
         drop(response);
         return { kind: "refused", status: response.status };
       case 410:
+      case 451:
         drop(response);
-        throw new RelayStopped("the relay's Messages are stopped");
+        throw stopFor(response.status) ?? new RelayStopped("the relay's Messages are stopped");
       default:
         drop(response);
         if (response.status >= 500 && response.status <= 599) throw new RelayDown(`the relay answered ${response.status}`, response.status);
@@ -806,8 +822,9 @@ export class RelayClient {
         drop(response);
         return { kind: "refused", status: response.status };
       case 410:
+      case 451:
         drop(response);
-        throw new RelayStopped("the relay's Messages are stopped");
+        throw stopFor(response.status) ?? new RelayStopped("the relay's Messages are stopped");
       default:
         drop(response);
         if (response.status >= 500 && response.status <= 599) throw new RelayDown(`the relay answered ${response.status}`, response.status);

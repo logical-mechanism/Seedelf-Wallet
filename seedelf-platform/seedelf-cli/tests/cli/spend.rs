@@ -35,6 +35,7 @@ async fn every_spend_is_signed_and_proven_by_a_fresh_one_time_key() {
         // 12 ADA: both UTxOs are spent, so both are proven.
         run(
             TransforArgs {
+                own_collateral: false,
                 seedelfs: vec![SAMPLE_SEEDELF.to_string()],
                 lovelaces: Some(vec![12_000_000]),
                 assets: vec![],

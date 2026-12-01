@@ -311,6 +311,7 @@
   "messages.warn.listedOff",
   "messages.warn.missing",
   "messages.warn.noReply",
+  "messages.warn.notHere",
   "messages.warn.offline",
   "messages.warn.openOn",
   "messages.warn.otherKey",

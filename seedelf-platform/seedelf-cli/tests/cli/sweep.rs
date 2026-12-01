@@ -17,6 +17,7 @@ const SCRIPT_WARNING: &str = "That's a script's address. This payment carries no
 
 fn sweep_args(address: String, lovelace: Option<u64>, all: bool) -> SweepArgs {
     SweepArgs {
+        own_collateral: false,
         address: Some(address),
         lovelace,
         all,
@@ -478,6 +479,7 @@ async fn sweep_to_the_contract_by_handle_in_a_child_process() {
         println!("BEGIN {case}");
         let swept = run(
             SweepArgs {
+                own_collateral: false,
                 address,
                 lovelace: Some(2_000_000),
                 all: false,

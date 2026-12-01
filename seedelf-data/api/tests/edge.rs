@@ -219,6 +219,51 @@ async fn no_answer_is_kept_in_a_browsers_cache_but_the_preflight_is() {
     assert!(!response.headers().contains_key(header::CACHE_CONTROL));
 }
 
+/// An address in a place US sanctions cover comprehensively is answered 451
+/// on the API's routes and the relay's, in words and with CORS the wallet can
+/// read, and an hour's `Retry-After`; `/health` still answers it, and the
+/// address next door isn't touched.
+#[tokio::test]
+async fn a_place_the_api_isnt_offered_in_is_answered_451() {
+    use seedelf_data_api::geo::Places;
+    let app = app(None);
+    let places = Places::bundled();
+    for code in ["IR", "CU", "KP", "UA-43", "UA-40", "UA-14", "UA-09"] {
+        let ip = places.first_of(code).unwrap().to_string();
+        for (method, path) in [
+            (Method::GET, "/api/v1/tip"),
+            (Method::POST, "/api/v1/submittx"),
+            (Method::GET, "/seedelf/v1/contract/snapshot"),
+            (Method::GET, "/messaging/v1/mainnet/list"),
+        ] {
+            let response = app.clone().oneshot(from(&ip, method, path)).await.unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS,
+                "{code} {path}"
+            );
+            assert_eq!(response.headers()[header::RETRY_AFTER], "3600");
+            assert_eq!(response.headers()["access-control-allow-origin"], WALLET);
+            assert_eq!(
+                body(response).await["error"],
+                "not available in your region"
+            );
+        }
+        let response = app
+            .clone()
+            .oneshot(from(&ip, Method::GET, "/health"))
+            .await
+            .unwrap();
+        assert_ne!(response.status(), StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS);
+        assert_eq!(body(response).await["geo"], places.version());
+    }
+    let response = app
+        .oneshot(from("203.0.113.7", Method::GET, "/api/v1/tip"))
+        .await
+        .unwrap();
+    assert_ne!(response.status(), StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS);
+}
+
 #[tokio::test]
 async fn past_the_months_ceiling_only_health_answers() {
     let app = app(Some(1));

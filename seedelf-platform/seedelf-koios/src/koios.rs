@@ -311,11 +311,20 @@ pub async fn credential_utxos(
 /// * `Ok(Vec<UtxoResponse>)` - A vector containing the UTXOs associated with the given address.
 /// * `Err(Error)` - If the API request or JSON parsing fails.
 pub async fn address_utxos(address: &str, network_flag: bool) -> Result<Vec<UtxoResponse>, Error> {
+    addresses_utxos(&[address], network_flag).await
+}
+
+/// The UTxOs at several addresses, in one request: [`address_utxos`]'s, for
+/// each of `addresses`.
+pub async fn addresses_utxos(
+    addresses: &[&str],
+    network_flag: bool,
+) -> Result<Vec<UtxoResponse>, Error> {
     let url: String = koios_url(network_flag, "address_utxos");
 
     // Prepare the request payload
     let payload: Value = serde_json::json!({
-        "_addresses": [address],
+        "_addresses": addresses,
         "_extended": true
     });
 

@@ -26,6 +26,8 @@ Only **the code** of the **latest tagged release** of **[this repository](https:
 
 **The bounty can only be rewarded in ADA**, paid to a Cardano mainnet address or a Seedelf that you give us. No identity verification is required. The developers determine the bounty amount for your report, which depends on the severity of the issue and other factors, and ranges from 1 USD to 10,000 USD (in terms of ADA).
 
+**US sanctions apply to the bounty,** which is paid from the US. Before paying we ask you to confirm that you aren't on a US sanctions list and aren't in, or ordinarily resident in, a country or region US sanctions cover as a whole (today Cuba, Iran, North Korea, and Ukraine's Crimea, Sevastopol, Donetsk and Luhansk), and we check the name or handle you report under against OFAC's public list. We can't pay where the law doesn't allow it.
+
 Clarifications on scope:
 
 - Custom builds are out of scope.
