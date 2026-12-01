@@ -582,7 +582,7 @@ describe("L1: Show my Seedelf goes once its certificate is listed (protocol.md Â
     expect((await bob.messaging.thread("preprod", cid)).conversation.revealed?.name).toBe(ALICE_SEEDELF);
   });
 
-  it("leaves a reveal unchecked at the reader's press where its Seedelf's certificates went past the copy's room", async () => {
+  it("checks a reveal on the relay's whole list where its Seedelf's certificates went past the copy's room (the 56h gate)", async () => {
     const { relay, alice, bob } = await pair();
     const cid = await talking(alice, bob);
     await alice.messaging.reveal("preprod", cid, ALICE_SEEDELF);
@@ -592,8 +592,12 @@ describe("L1: Show my Seedelf goes once its certificate is listed (protocol.md Â
     for (let i = 0; i < 6; i++) relay.putCertificate("preprod", strangers("5eed0e1f00" + "7700" + i.toString(16).padStart(2, "0")).certificates[0]!);
     bob.restart(undefined, { listRoomBytes: 1800 });
     await bob.messaging.checkReveals("preprod", cid);
-    expect((await listOf(bob)).trimmed).toBe(true);
-    expect((await bob.messaging.thread("preprod", cid)).messages.at(-1)).toMatchObject({ reveal: { status: "unchecked" } });
+    // His copy holds none of hers: the press read the relay's whole list again, and found her one.
+    const copy = await listOf(bob);
+    expect(copy.trimmed).toBe(true);
+    expect(copy.certificates).not.toContain(onList(relay, ALICE_SEEDELF)[0]!);
+    expect((await bob.messaging.thread("preprod", cid)).messages.at(-1)).toMatchObject({ reveal: { status: "verified", name: ALICE_SEEDELF } });
+    expect((await bob.messaging.thread("preprod", cid)).conversation.revealed?.name).toBe(ALICE_SEEDELF);
   });
 });
 
@@ -905,7 +909,7 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     expect((await alice.messaging.overview("preprod")).conversations).toEqual([]);
   });
 
-  it("4: a later certificate of a Seedelf the copy's room let go isn't kept alone: a first message to it is refused", async () => {
+  it("4: a later certificate of a Seedelf the copy's room let go isn't kept alone, and the relay's whole list decides (the 56h gate)", async () => {
     const relay = checkedRelay();
     const directory: Directory = new Map();
     const alice = await party(12, relay, directory, ALICE_SEEDELF);
@@ -915,14 +919,16 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     relay.putCertificate("preprod", certificates[0]!);
     for (let i = 0; i < 6; i++) relay.putCertificate("preprod", strangers("5eed0e1f00" + "7800" + i.toString(16).padStart(2, "0")).certificates[0]!);
     alice.restart(undefined, { listRoomBytes: 2400 });
-    // The first read lets Carol's go, the oldest.
-    await expect(alice.messaging.start("preprod", CAROL_SEEDELF, "first")).rejects.toThrow(NoCertificate);
+    // The first read lets Carol's go, the oldest: the press reads the relay's whole list again, which holds her one.
+    const first = await alice.messaging.start("preprod", CAROL_SEEDELF, "first");
+    await alice.messaging.whenIdle();
     expect((await listOf(alice)).certificates).not.toContain(certificates[0]!);
-    // Then her second key's, alone on the relay's next page: not kept, and still refused.
+    // Then her second key's, alone on the relay's next page: not kept alone on the copy, and the whole list now holds
+    // two keys' for her, so a first message is refused.
     relay.putCertificate("preprod", certificates[1]!);
     await expect(alice.messaging.start("preprod", CAROL_SEEDELF, "second")).rejects.toThrow(NoCertificate);
     expect((await listOf(alice)).certificates).not.toContain(certificates[1]!);
-    expect((await alice.messaging.overview("preprod")).conversations).toEqual([]);
+    expect((await alice.messaging.overview("preprod")).conversations.map((c) => c.cid)).toEqual([first]);
   });
 
   it("5: Start Messages again withdraws what a deleted choice listed, the made one too since a choice lists it (the 55h gate's W8)", async () => {

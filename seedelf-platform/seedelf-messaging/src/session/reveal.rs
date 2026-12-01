@@ -338,7 +338,9 @@ impl Conversation {
     /// one of its Seedelfs, made with it ([`Seedelf::handle`]); its datum's
     /// register is the one the chain gives the name now and its certificate
     /// is good, which the caller checks (§21.5). Its messaging register and
-    /// A must both be `key`'s ([`Error::NotForThisKey`]).
+    /// A must both be `key`'s ([`Error::NotForThisKey`]). It's checked before
+    /// it's returned, as its reader checks it, or it's refused
+    /// ([`Error::InvalidReveal`]) and nothing of it leaves.
     pub fn reveal(&self, key: &SecretKey, seedelf: &Handle) -> Result<Reveal, Error> {
         self.reveal_with(key, seedelf, &mut OsDraw)
     }
@@ -349,6 +351,19 @@ impl Conversation {
         seedelf: &Handle,
         draw: &mut dyn Draw,
     ) -> Result<Reveal, Error> {
+        self.reveal_checked(key, seedelf, draw, &|_| {})
+    }
+
+    /// [`Conversation::reveal_with`], with `fault` applied to the proof
+    /// before the check: the tests' way of showing that a corrupted reveal is
+    /// never returned. Everywhere else `fault` does nothing.
+    pub(crate) fn reveal_checked(
+        &self,
+        key: &SecretKey,
+        seedelf: &Handle,
+        draw: &mut dyn Draw,
+        fault: &dyn Fn(&mut RevealProof),
+    ) -> Result<Reveal, Error> {
         if self.role != Role::Initiator || self.sends_first_contact() {
             return Err(Error::RevealNotAllowed);
         }
@@ -358,11 +373,28 @@ impl Conversation {
         {
             return Err(Error::NotForThisKey);
         }
-        let (proof, _) = Statement::of(self, seedelf).prove_seedelf(&x, draw);
-        Ok(Reveal {
+        let (mut proof, _) = Statement::of(self, seedelf).prove_seedelf(&x, draw);
+        fault(&mut proof);
+        let made = Reveal {
             seedelf: seedelf.clone(),
             proof,
-        })
+        };
+        // Read and checked as its reader does it, from the bytes that would
+        // leave: each point decoded, h_S hashed again, the statement built
+        // again, then the proof. Show my Seedelf pressed again makes the
+        // proof again, and a random source that repeats gives each the same
+        // nonce: a response or a share a fault changed, beside a good one,
+        // would be two answers to one nonce, which gives the messaging key
+        // away. The check reads only what the reveal and the conversation
+        // show.
+        match Reveal::from_bytes(seedelf.seedelf().chain(), &made.to_bytes()) {
+            Ok(read)
+                if read == made && Statement::of(self, &read.seedelf).verifies(&read.proof) =>
+            {
+                Ok(made)
+            }
+            _ => Err(Error::InvalidReveal),
+        }
     }
 
     /// Checks a reveal the other side sent (docs/protocol.md §19): whether

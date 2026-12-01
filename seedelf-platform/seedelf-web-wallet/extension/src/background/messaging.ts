@@ -425,6 +425,24 @@ export const LIST_PAGES_A_READ = 16;
  * the next press goes on from there.
  */
 export const LIST_READS_A_PRESS = 2;
+/**
+ * The most pages a press reads of the relay's whole list (`wholeList`, the 56h gate): mainnet's list at its cap, 64 MiB
+ * in pages of 64 KiB, and as many again for pages that came short. So a list the relay holds is read to its end.
+ */
+export const WHOLE_LIST_PAGES = 2048;
+/**
+ * The wait between two lanes of a press's read of the whole list (`betweenLanes`), ms: the gate's turn, the same
+ * whatever waits there.
+ */
+export const LANE_GAP_MS = 250;
+/** The most times a press's own post waits for the wallet's own rate limit, a lane having spent it each time since. */
+export const PRESS_POST_TRIES = 3;
+/**
+ * The most lanes in a row of such a read that the wallet's own rate limit lets read nothing, another lane having
+ * spent it since the wait. A lane that reads a page starts the count again: the limit slows the read, a page or so for
+ * each one it lets go, and never ends it.
+ */
+export const WHOLE_LIST_WAITS = 64;
 
 /**
  * The waits before a certificate of the wallet's own is posted again after the relay answered that its register isn't
@@ -2113,6 +2131,15 @@ export class MessagingService {
   private withdrawnRemakes = new Map<string, { at: number | undefined; times: number }>();
   /** What each network's overview last read of its list record (`listShown`, L2), by unlock. */
   private shownList = new Map<NetworkName, { at: number; elsewhere: Set<string>; tooOften: Set<string>; listed: Set<string> }>();
+  /**
+   * How many posting runs are under way on each network (`postCertificateNow`), each holding the list's copy from its look at the
+   * queue to its answer's settlement: a lock's run meanwhile leaves that copy where it is (`forgetShown`, the 56h gate),
+   * and `leftHeld` names the networks whose copy it left so, for the run's end to let go.
+   */
+  private listsHeld = new Map<NetworkName, number>();
+  private leftHeld = new Set<NetworkName>();
+  /** The networks whose last posting run had its post held back by the wallet's own rate limit (`postAtPress`). */
+  private postsHeldBack = new Set<NetworkName>();
   /** The contract's reading a viewless withdrawals' pass asked for (`readView`), by network: its unlock, when, and whether it runs. */
   private viewReads = new Map<NetworkName, { opened: number | undefined; at: number; running: boolean }>();
   /**
@@ -3035,10 +3062,10 @@ export class MessagingService {
       // The wallet's own certificates set right against it, this Seedelf's among them; a read that didn't reach the
       // list's end leaves it for the next sync.
       await this.askList(network);
-      if (read) await this.certifyNow(network, read);
+      if (read) await this.certifyNow(network, read, true);
     } else if (open) {
       // Off: its certificates withdrawn from the list (protocol.md §21.7, chunk 55's call 9), at once (W8).
-      if (await this.reconcile(network, pairKey(name, pair)).catch(quietly)) this.behind(this.postCertificates(network));
+      if (await this.reconcile(network, pairKey(name, pair)).catch(quietly)) this.behind(this.postAtPress(network));
       await this.alarmAsNeeded();
     }
     this.notify(network);
@@ -4800,8 +4827,13 @@ export class MessagingService {
    * (its own). Several with one m_S are one.
    */
   private goodFor(network: NetworkName, held: ListState, name: string, register: RegisterHex): Map<string, string> {
+    return this.goodAmong(network, held.certificates, name, register);
+  }
+
+  /** `goodFor`, among `certificates` by their listing digests: the copy's, or the relay's whole list's (`wholeList`). */
+  private goodAmong(network: NetworkName, certificates: Iterable<[string, string]>, name: string, register: RegisterHex): Map<string, string> {
     const good = new Map<string, string>();
-    for (const [digest, certificate] of held.certificates) {
+    for (const [digest, certificate] of certificates) {
       const named = certificateNames(certificate);
       if (!named || named.name !== name || !sameRegister(named.register, register)) continue;
       const messaging = this.checkedCertificate(network, digest, certificate);
@@ -5171,12 +5203,34 @@ export class MessagingService {
   /**
    * The list read, then the wallet's own certificates set right, then one posted where it's due: what a sync's lane asks
    * for after it ends (`sync`), and a Seedelf's turn-on. A read that didn't reach the list's end leaves it all for the
-   * next sync.
+   * next sync. `press`: a Seedelf's turn-on, whose post goes at the press (§21.8), so it waits for the wallet's own rate
+   * limit before its lane (`postAtPress`); a sync's never waits.
    */
-  private async certifyNow(network: NetworkName, read?: ListRead): Promise<void> {
+  private async certifyNow(network: NetworkName, read?: ListRead, press = false): Promise<void> {
     const ended = read ?? (await this.readList(network));
     if (ended !== "ended") return;
-    if (await this.certify(network)) await this.postCertificates(network);
+    if (await this.certify(network)) await (press ? this.postAtPress(network) : this.postCertificates(network));
+  }
+
+  /**
+   * A press's own post, a Seedelf turned on or off at its switch (the 56h gate's worker lens): the wallet's own rate
+   * limit waited for before the post's lane, never in it (56e), as Show my Seedelf's is (`ownCertificate`). No lane
+   * waits on the limit, and a sync's lane spends it on the pool's pages first: while the pool was being caught up,
+   * the press's post was held back and left, with no word, for whichever lane came once the pages were read, minutes
+   * on, the Seedelf shown as on and reached by no writer.
+   */
+  private async postAtPress(network: NetworkName): Promise<void> {
+    // The wait counts nothing, so a lane that starts between it and the post (a tick's, while the post's stamp is
+    // solved) can spend the limit again: the post is then held back once more, and the press waits again.
+    // And a posting run already under way, a sync lane's that looked at the queue before the press's entry joined it,
+    // is the one `postCertificates` hands back: the press's own run follows it.
+    for (let tries = 0; tries < PRESS_POST_TRIES; tries++) {
+      await this.deps.relay(network).ready(POST_UNITS);
+      this.postsHeldBack.delete(network);
+      const joined = this.certificatePosts.has(network);
+      await this.postCertificates(network);
+      if (!this.postsHeldBack.delete(network) && !joined) return;
+    }
   }
 
   /**
@@ -5224,6 +5278,27 @@ export class MessagingService {
    * 410), a withdrawal alone goes, once the stop's hour is up (X-L7): the post is the probe, the switch on or off.
    */
   private async postCertificateNow(network: NetworkName, pin: PhrasePin): Promise<void> {
+    // The list's copy is this run's from here to its answer's settlement: a lock's run leaves it (`forgetShown`).
+    this.listsHeld.set(network, (this.listsHeld.get(network) ?? 0) + 1);
+    try {
+      await this.postHeld(network, pin);
+    } finally {
+      const left = (this.listsHeld.get(network) ?? 1) - 1;
+      if (left > 0) this.listsHeld.set(network, left);
+      else {
+        this.listsHeld.delete(network);
+        // The copy a lock's run left for this run: let go now, as that run would have, unless it has a write to make
+        // or the wallet is unlocked again.
+        if (this.leftHeld.delete(network)) {
+          const held = this.lists.get(network);
+          if (held && !held.dirty && (await this.deps.wallet.state().catch(() => "locked")) !== "unlocked") this.lists.delete(network);
+        }
+      }
+    }
+  }
+
+  /** `postCertificateNow`'s run. */
+  private async postHeld(network: NetworkName, pin: PhrasePin): Promise<void> {
     const stop = await this.stopOf(network);
     if (stop && stop.probe > this.mono()) return;
     if ((this.certificateAfter.get(network) ?? 0) > this.mono()) return;
@@ -5237,11 +5312,10 @@ export class MessagingService {
     const on = await this.isOn(network);
     const held = await this.listFor(network, pin);
     const now = this.deps.now();
-    // A clock set back since the queue's times were written holds nothing past its own spacing (W5).
-    if (this.clockBack(held, now)) {
-      held.dirty = true;
-      await this.writeList(network, held, false);
-    }
+    // A clock set back since the queue's times were written holds nothing past its own spacing (W5). And a copy with a
+    // write still to make, a settlement a lock caught (the 56h gate), is written before anything is decided on it.
+    if (this.clockBack(held, now)) held.dirty = true;
+    if (held.dirty) await this.writeList(network, held, false);
     const listing = (this.listingAfter.get(network) ?? 0) > this.mono();
     const head = held.queue.find((q) => q.after <= now && q.parked === undefined && (q.withdraw || (on && !stop && !listing)));
     if (!head) {
@@ -5279,6 +5353,21 @@ export class MessagingService {
         }
       });
       if (isRefused(made)) {
+        // The maker's own read of what it made refused it (`invalid_withdrawal`, the 56h gate): a fault while making
+        // it, which says nothing of the certificate. It stays queued and is made again later, MOVED_BACKOFF_MS apart
+        // then hourly, as an answer the wallet couldn't read leaves one, so the entries behind it go meanwhile.
+        // Dropped as the other refusals are, its certificate stayed listed with nothing left to take it down.
+        if (made.refused === "invalid_withdrawal") {
+          if (!held.queue.includes(head)) return;
+          const given = this.deps.now();
+          const tries = (head.tries ?? 0) + 1;
+          head.set = given;
+          head.tries = tries;
+          head.after = given + (MOVED_BACKOFF_MS[tries - 1] ?? PAUSED_ASK_MS);
+          held.dirty = true;
+          await this.writeList(network, held, false);
+          return;
+        }
         await this.settledEntry(network, held, head, "dropped", listed);
         return;
       }
@@ -5320,6 +5409,8 @@ export class MessagingService {
           await this.setStop(network);
           return;
         }
+        // The wallet's own limit held the post back: a press's post waits for it again (`postAtPress`).
+        if (e instanceof RelayHeldBack) this.postsHeldBack.add(network);
         if (e instanceof RelayNotAsked) return;
         if (relayAnswered(e) && (await this.endStop(network))) this.notify(network);
         if (e instanceof RelayUnknown) {
@@ -5475,7 +5566,9 @@ export class MessagingService {
     held.dirty = true;
     await this.writeList(network, held, false);
     if (again) await this.askList(network);
-    if (!held.queue.some((q) => q.withdraw)) {
+    // The mark goes only once the settlement is stored (the 56h gate): one the browser refused to write stays in
+    // memory, and the next run writes it before it looks at the queue.
+    if (!held.dirty && !held.queue.some((q) => q.withdraw)) {
       await this.unmarkIfDone(network, held);
       // The last withdrawal gone: the alarm, which ran on for it, stops where nothing else needs it.
       if (head.withdraw) await this.alarmAsNeeded();
@@ -5895,19 +5988,121 @@ export class MessagingService {
   }
 
   /**
+   * The relay's whole list read again for a press, from its start to its end (the 56h gate): the certificates it holds
+   * for the Seedelfs `wanted` (each a `pairKey`), by their listing digests, a removal taking its own out. For a press
+   * whose copy let certificates go (`trimmed`): the copy's room holds some 600 certificates and the relay's list far
+   * more, so a Seedelf listed before the copy's oldest would read as taking no messages, and whoever lists a few
+   * hundred Seedelfs after it could make it so for every writer.
+   *
+   * Read whole, never by name, and to its end whatever it finds, as the copy's reads are: whether it's made hangs on
+   * the copy alone, never on which Seedelfs the press is about, so the relay learns nothing of them. Nothing of it is
+   * kept or written: the copy is as it was.
+   *
+   * Lanes of LIST_PAGES_A_READ pages at most, the wallet's own rate limit waited for before each, never in one (56e):
+   * a page the limit holds back ends its lane, and the next reads on from there. Past the limit's first window that's a
+   * page or so a lane, as each earlier page's units come free, however long the list. Between lanes the gate has a
+   * turn of a fixed length (`betweenLanes`), so the read never holds it shut for its own. A gap's page starts from the
+   * list's oldest entry (the relay renumbered under the read): what was found goes, and the read goes on. `more`: not
+   * at the end after WHOLE_LIST_PAGES, or WHOLE_LIST_WAITS lanes in a row that read nothing. `failed` as a copy's read
+   * fails: the relay stopped, the day's reading, no answer, a page that moved nothing, or `mayAsk` saying no.
+   */
+  private async wholeList(
+    network: NetworkName,
+    wanted: ReadonlySet<string>,
+    mayAsk: () => Promise<boolean>,
+  ): Promise<{ read: "ended"; certificates: Map<string, string> } | { read: "more" | "failed" }> {
+    if (await this.stopOf(network, true)) return { read: "failed" };
+    if ((await this.heldUntil(SESSION_READ_AFTER, network, DAY_READ_MAX_MS)) !== undefined) return { read: "failed" };
+    const relay = this.deps.relay(network);
+    const pool = NETWORKS[network].relay.pool;
+    const found = new Map<string, string>();
+    let cursor: string | undefined;
+    let pages = 0;
+    // Lanes in a row that read nothing.
+    let idle = 0;
+    while (pages < WHOLE_LIST_PAGES && idle <= WHOLE_LIST_WAITS) {
+      // The rate limit waited for before the lane, never in it (56e).
+      await relay.ready(LIST_PAGE_UNITS);
+      const before = pages;
+      this.laneStart(network);
+      try {
+        for (let n = 0; n < LIST_PAGES_A_READ && pages < WHOLE_LIST_PAGES; n++) {
+          let page: CertificatePage;
+          try {
+            page = await relay.certificates(cursor, mayAsk);
+          } catch (e) {
+            await this.relayRefused(network, e);
+            // The wallet's own limit, a lane having spent it since the wait: this lane ends, and the next reads on.
+            if (e instanceof RelayHeldBack) break;
+            if (e instanceof RelayDown) return { read: "failed" };
+            throw e;
+          }
+          pages++;
+          const answering = this.offline.delete(network);
+          if ((await this.endStop(network)) || answering) this.notify(network);
+          this.listPrices.set(network, page.price);
+          if (page.gap) found.clear();
+          for (const entry of page.entries) {
+            if ("removed" in entry) {
+              found.delete(entry.removed);
+              continue;
+            }
+            const named = certificateNames(entry.certificate);
+            if (named?.network !== NETWORK_BYTE[network] || !wanted.has(pairKey(named.name, named.register))) continue;
+            found.set(this.listingDigest(pool, entry.certificate), entry.certificate);
+          }
+          const asked = cursor;
+          cursor = page.cursor;
+          if (!page.more) return { read: "ended", certificates: found };
+          // A page that says more follows but moved nothing is a relay that isn't §21.7's. A gap's page is no such
+          // page, whatever its cursor: it began again from the list's oldest entry.
+          if (page.cursor === asked && !page.gap) return { read: "failed" };
+        }
+      } finally {
+        this.laneEnd(network);
+      }
+      idle = pages === before ? idle + 1 : 0;
+      await this.betweenLanes();
+    }
+    return { read: "more" };
+  }
+
+  /**
+   * Between two lanes of one press's long read (`wholeList`, the 56h gate's review of its fixes): a wait of one fixed
+   * length, in which what waits at the gate gets its turn of the wallet's queue: a screen's read, another press, the
+   * runner's steps. The wallet's own limit spaces the lanes only once its window is full, and never where the relay
+   * answers slowly: run back to back, they held the gate shut for the read's whole length, the takes waiting behind it.
+   *
+   * Never a wait for the runner to be through, nor for anything else whose length hangs on what a lane found (56e's
+   * rule, `skipNear`): the next lane's first request would then come later where the pool had held one of the key's
+   * envelopes, and the relay, which serves both, would read that from its own pages' times. A step under way as the
+   * wait ends is the one thing a lane off the grids can still meet, as any press's can.
+   */
+  private async betweenLanes(): Promise<void> {
+    await (this.deps.sleep ? this.deps.sleep(LANE_GAP_MS) : this.pause(LANE_GAP_MS));
+  }
+
+  /**
    * The one certificate a first message to the Seedelf `name` at `register` is written on (protocol.md §21.5, §21.8):
-   * from the list's copy, read to its end at the press (`start`), exactly one m_S among the good certificates for that
-   * pair, `register` being the press's own read of the contract. None, or two, is NoCertificate, before any work is
-   * done or anything posted: a Seedelf whose certificates went past the copy's room is none too, the safe way, since
-   * they go by their Seedelf, every one or none (`listToStored`). Gated: the copy is read as no lane runs. One a lane's
-   * read left part of the list since the press's read ended (`behind`: a gap's page, then a page that failed) is
-   * ListBehind, never decided on (the third review's W-C): pressed again, the read goes on from there.
+   * exactly one m_S among the good certificates for that pair, `register` being the press's own read of the contract.
+   * None, or two, is NoCertificate, before any work is done or anything posted. From the list's copy, read to its end
+   * at the press (`start`), where the copy holds the whole list. Where its room let certificates go (`trimmed`), the
+   * copy can't say a Seedelf has none: the relay's whole list is read again (`wholeList`, the 56h gate), whichever
+   * Seedelf is written to and whether the copy holds its certificates or not, and the certificate is taken from that.
+   * Gated: the copy is read as no lane runs. One a lane's read left part of the list since the press's read ended
+   * (`behind`: a gap's page, then a page that failed) is ListBehind, never decided on (the third review's W-C): pressed
+   * again, the read goes on from there.
    */
   private async certificateTo(network: NetworkName, name: string, register: RegisterHex): Promise<string> {
     const pin = phrasePin();
     const held = await this.listFor(network, pin, true);
     if (held.behind) throw new ListBehind();
-    const good = this.goodFor(network, held, name, register);
+    let good: Map<string, string>;
+    if (held.trimmed) {
+      const whole = await this.wholeList(network, new Set([pairKey(name, register)]), () => this.mayAsk(network, pin));
+      if (whole.read !== "ended") throw whole.read === "more" ? new ListBehind() : await this.unread(network);
+      good = this.goodAmong(network, whole.certificates, name, register);
+    } else good = this.goodFor(network, held, name, register);
     if (good.size !== 1) throw new NoCertificate();
     return [...good.values()][0]!;
   }
@@ -7757,7 +7952,9 @@ export class MessagingService {
       if (!meta) throw new Error(t("worker.messaging.noConversation"));
       const kept = await this.fileFor(network, inbox, meta);
       if (!kept) throw new Error(t("worker.messaging.noConversation"));
-      if (kept.history.some(isUnchecked)) return true;
+      // The Seedelfs the reveals that wait name: what a read of the relay's whole list looks for (the 56h gate).
+      const waiting = kept.history.filter(isUnchecked).map((entry) => pairKey(entry.reveal.name, entry.reveal.register));
+      if (waiting.length) return new Set(waiting);
       // Nothing waits: what the inbox says of it is set right from its record, and nothing is asked.
       const now = revealsOf(kept, meta.revealed);
       if (now.unchecked === meta.unchecked && now.revealed?.name === meta.revealed?.name && now.revealed?.at === meta.revealed?.at) return false;
@@ -7781,6 +7978,15 @@ export class MessagingService {
       // Why, in the words a first message's press says it (W6): the relay's stop, the day's reading, no answer.
       if (read === "failed") throw await this.unread(network, "check");
       if (read === "more") throw new ListBehind();
+      // Where the copy's room let certificates go, it can't say a Seedelf has none: the relay's whole list, read again
+      // (`wholeList`, the 56h gate), whichever Seedelfs the reveals name and whether the copy holds theirs or not.
+      let whole: Map<string, string> | undefined;
+      if ((await this.listFor(network, phrasePin(), true)).trimmed) {
+        await allowed();
+        const scanned = await this.wholeList(network, waits, () => this.mayAsk(network));
+        if (scanned.read !== "ended") throw scanned.read === "more" ? new ListBehind() : await this.unread(network, "check");
+        whole = scanned.certificates;
+      }
       await this.serial(async () => {
         const inbox = await this.inbox(network);
         const meta = inbox.conversations[cid];
@@ -7798,11 +8004,14 @@ export class MessagingService {
           const same = found?.generator === register.generator && found.publicValue === register.publicValue;
           // Verified only where the chain gives the name that register and exactly one good certificate names the
           // reveal's m_S, none another (§21.5): one from before m_S was carried (a development build's) fails.
-          const good = same && messaging !== undefined ? this.goodFor(network, list, name, register) : undefined;
+          // On the relay's whole list where it was read again for this Seedelf, the copy otherwise.
+          const scanned = whole !== undefined && waits.has(pairKey(name, register));
+          const good = same && messaging !== undefined ? (scanned ? this.goodAmong(network, whole!, name, register) : this.goodFor(network, list, name, register)) : undefined;
           const certified = good?.size === 1 && good.has(messaging!);
-          // None on a copy whose certificates went past its room (L1): they may have been among them, so it stays
-          // unchecked, to try again, never failed on what the copy no longer holds.
-          if (!certified && good?.size === 0 && list.trimmed) continue;
+          // None on a copy whose certificates went past its room (L1), with no read of the whole list for it (its room
+          // filled, or its reveal came, since this press looked): they may have been among them, so it stays unchecked,
+          // to try again, never failed on what the copy no longer holds.
+          if (!certified && good?.size === 0 && list.trimmed && !scanned) continue;
           const at: Entry = entry;
           at.reveal = certified ? { status: "verified", name } : { status: "failed" };
           decided = true;
@@ -8286,8 +8495,21 @@ export class MessagingService {
     this.shownList.clear();
     // The list record's copy names the wallet's own Seedelfs too (its pairs, intents, queue and notes; 56e's review,
     // F2): let go where it's written. One with a write still to make stays, for the next unlock of its phrase to write
-    // (`listFor`), since its queue may hold what no other record does.
-    for (const [network, held] of this.lists) if (!held.dirty) this.lists.delete(network);
+    // (`listFor`), since its queue may hold what no other record does. So does one a posting run holds (the 56h gate's
+    // worker lens): its post's answer, come after this, settles on that copy, which then has a write to make; let go
+    // here, the answer settled on a copy nothing kept, and the entry was posted again after the unlock. The run's end
+    // lets it go where it has none (`postCertificateNow`).
+    for (const [network, held] of this.lists) {
+      if (held.dirty) continue;
+      if (this.listsHeld.get(network)) this.leftHeld.add(network);
+      else this.lists.delete(network);
+    }
+    // And what memory alone keeps of the wallet's own pairs, each good for one unlock or one worker at most: its own
+    // m_S for each (by phrase), what the relay said it holds, the presses waiting for a pass, the remakes counted.
+    this.values.clear();
+    this.confirmed.clear();
+    this.pressedOn.clear();
+    this.withdrawnRemakes.clear();
   }
 
   /** Holds a copy of `inbox` as read or written in unlock `at`, for the overview (O8). */

@@ -45,8 +45,9 @@ export const PRIVATE_RECORDS = [
   "maybeSent.mainnet",
   "mintedBy.preprod",
   "mintedBy.mainnet",
-  // The register each Seedelf minted here was put under (minted-by.ts `rememberRegister`): the Seedelfs that take
-  // Seedelf Messaging's first messages by themselves (messaging.ts, the 1.10.0 gate's W8).
+  // The register each Seedelf minted here was put under (minted-by.ts `rememberRegister`): the pairs this browser made,
+  // none of which takes a first message of Seedelf Messaging's before its own switch is turned on (messaging.ts, the
+  // 55h gate's W8), and Remove's marks.
   "mintedAt.preprod",
   "mintedAt.mainnet",
   // The private index's settled view of this wallet (contract-scan.ts): mainnet only, as the data layer is.

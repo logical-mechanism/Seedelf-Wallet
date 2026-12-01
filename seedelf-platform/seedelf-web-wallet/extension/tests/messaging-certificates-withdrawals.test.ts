@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RegisterHex } from "../src/background/chain";
 import { RateLimit } from "../src/background/koios";
-import { ListBehind, NoCertificate } from "../src/background/messaging";
+import { ListBehind, MOVED_BACKOFF_MS, NoCertificate } from "../src/background/messaging";
 import { LIST_PAGE_UNITS, PAGE_UNITS } from "../src/background/relay";
 import { forgetRegisters, rememberRegister } from "../src/background/minted-by";
 import { WalletLocked } from "../src/background/wallet";
@@ -1359,3 +1359,57 @@ describe("the wallet's own rate limit, which no lane waits on (chunk 54's *Befor
     await alice.messaging.whenIdle();
   });
 });
+
+// A withdrawal the maker itself refused (the 56h gate's review of its fixes). Since that gate the crate reads a
+// withdrawal back, as the relay does, before it returns it, and refuses one that doesn't check (`invalid_withdrawal`):
+// a fault while making it, which says nothing of the certificate. The posting run took every refusal of the binding's
+// for a certificate that isn't the key's, and dropped the entry, the mark going with it: the certificate stayed listed,
+// with nothing left to take it down, and the Seedelf, turned off, read to every writer as taking messages.
+describe("a withdrawal its own maker refused once", { timeout: 120_000 }, () => {
+  it("stays queued, and a later run makes and posts it", async () => {
+    const relay = checkedRelay();
+    const bob = await party(24, relay, new Map(), BOB_SEEDELF);
+    await turnOn(bob);
+    expect(relay.certificatesIn("preprod")).toHaveLength(1);
+    const wasm = loadTestWasm();
+    let faults = 1;
+    bob.restart({
+      ...wasm,
+      messagingWithdrawal: (key, request) => (faults-- > 0 ? JSON.stringify({ refused: "invalid_withdrawal" }) : wasm.messagingWithdrawal(key, request)),
+    });
+    bob.trace.length = 0;
+    // Bob turns his Seedelf off: its withdrawal is made at once, and the maker refuses it this once.
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, false);
+    await bob.messaging.whenIdle();
+    expect(faults).toBeLessThanOrEqual(0);
+    // Still to go: in the stored queue, its mark standing, to be made again a first wait on (MOVED_BACKOFF_MS).
+    const stored = await bob.store.get<{ queue?: Array<{ withdraw?: true; tries?: number; after: number }> }>("messagingList.preprod");
+    const waiting = (stored?.queue ?? []).filter((q) => q.withdraw);
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({ tries: 1, after: clock.now + MOVED_BACKOFF_MS[0]! });
+    expect(bob.local.data.has("seedelf.private.messagingWithdraw.preprod")).toBe(true);
+    // Not before then: a run meanwhile posts nothing, and holds nothing behind it up.
+    await synced(bob);
+    expect(bob.trace.filter((s) => s === `POST ${WITHDRAWALS}`)).toEqual([]);
+    // Then a run, as a page's poll or the alarm makes one.
+    await busyFor(MOVED_BACKOFF_MS[0]! + 1000, bob);
+    await synced(bob);
+    expect(relay.certificatesIn("preprod")).toEqual([]);
+    expect(bob.trace.filter((s) => s === `POST ${WITHDRAWALS}`)).toHaveLength(1);
+  });
+
+  it("control: one the bindings refuse for its certificate still leaves the queue", async () => {
+    const relay = checkedRelay();
+    const bob = await party(24, relay, new Map(), BOB_SEEDELF);
+    await turnOn(bob);
+    const wasm = loadTestWasm();
+    bob.restart({ ...wasm, messagingWithdrawal: () => JSON.stringify({ refused: "not_for_this_key" }) });
+    bob.trace.length = 0;
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, false);
+    await bob.messaging.whenIdle();
+    const stored = await bob.store.get<{ queue?: Array<{ withdraw?: true }> }>("messagingList.preprod");
+    expect((stored?.queue ?? []).filter((q) => q.withdraw)).toEqual([]);
+    expect(bob.trace.filter((s) => s === `POST ${WITHDRAWALS}`)).toEqual([]);
+  });
+});
+

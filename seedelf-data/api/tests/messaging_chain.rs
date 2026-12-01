@@ -1931,3 +1931,89 @@ async fn a_withdrawal_stands_through_a_forget_while_the_lists_saves_fail() {
     assert_eq!(relay.health()["mainnet"]["certificates"], 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A record the sweep forgot stays forgotten once both files are written
+/// (the 56h gate's relay lens). The save wrote the withdrawn file from the
+/// snapshot the list's file was written from, which still held the record:
+/// it has to, until the list's file is written without it (the test
+/// above). But then the record was drained from memory with nothing owed to
+/// the withdrawn file, which kept it on disk; and the next start, as every
+/// deploy makes one, took it back in, one of its name's 16, until three
+/// more sweeps forgot it again. The withdrawn file is now written again
+/// once the list's file holds the forget; where that write fails, it's
+/// owed to the next save.
+#[tokio::test]
+async fn a_record_the_sweep_forgot_stays_forgotten_once_both_files_are_written() {
+    for second_write_fails in [false, true] {
+        let dir = std::env::temp_dir().join(format!(
+            "seedelf-gate-56h-forgot-{}-{second_write_fails}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (script, state) = mainnet_view().await;
+        let carol = Made::mainnet(&seedelf(3), 2, 3);
+        let moved = Made::mainnet(&seedelf(3), 5, 3).register();
+        script.lock().unwrap().outputs = vec![(carol.name.clone(), carol.register())];
+        {
+            let relay = Relay::with_pools(Some(&dir), &CHEAP_POOLS)
+                .with_view("mainnet", View::index(state.clone()));
+            let (app, relay) = app_with(relay, state.clone());
+            let (status, _, _) = post(
+                &app,
+                &path("mainnet"),
+                "203.0.113.7",
+                certificate_post("mainnet", &carol.bytes()),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            // Withdrawn by her own x_m: the withdrawn file holds her record
+            // before the 200.
+            let withdrawal = carol.withdrawal("mainnet", carol.x_m);
+            let body = paid(
+                seedelf_data_api::messaging::certificate::unlisting_digest("mainnet", &withdrawal),
+                &withdrawal,
+                1,
+            );
+            let (status, answer, _) = post(
+                &app,
+                "/messaging/v1/mainnet/withdrawals",
+                "203.0.113.7",
+                body,
+            )
+            .await;
+            assert_eq!(
+                (status, answer),
+                (StatusCode::OK, json!({ "withdrawn": true }))
+            );
+            relay.save(false);
+            assert_eq!(relay.health()["mainnet"]["withdrawn"], 1);
+            // Carol moves; three sweeps on new tips forget her record.
+            script.lock().unwrap().outputs = vec![(carol.name.clone(), moved.clone())];
+            for block in 2..=4 {
+                new_block(&state, block);
+                relay.sweep_once().await;
+            }
+            assert_eq!(relay.health()["mainnet"]["withdrawn"], 0);
+            if second_write_fails {
+                // The withdrawn file's writes fail for this save: the list's
+                // file is written with the forget, and the withdrawn file is
+                // owed. Then the disk is back, and the next save, with
+                // nothing changed in the list, writes it.
+                std::fs::create_dir(dir.join("messaging-mainnet.withdrawn.partial")).unwrap();
+                relay.save(false);
+                std::fs::remove_dir(dir.join("messaging-mainnet.withdrawn.partial")).unwrap();
+            }
+            // A clean stop, as a deploy makes.
+            relay.save(true);
+        }
+        // The deploy's start.
+        let relay = Relay::with_pools(Some(&dir), &CHEAP_POOLS);
+        let withdrawn = relay.health()["mainnet"]["withdrawn"].clone();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            withdrawn, 0,
+            "a record forgotten before a save that wrote both files came back at the next start (the withdrawn file's second write failing: {second_write_fails})"
+        );
+    }
+}

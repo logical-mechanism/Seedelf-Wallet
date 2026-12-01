@@ -701,6 +701,75 @@ fn malformed(bytes: &[u8]) -> Vec<((&'static str, Vec<u8>), Error)> {
     ]
 }
 
+/// A reveal is checked before it leaves the maker, as a certificate is
+/// (gate 56h). Show my Seedelf pressed again makes the proof again, and a
+/// random source that repeats gives each the same nonce: one a fault
+/// changed, beside a good one, is two answers to one nonce, which gives the
+/// messaging key away. A fault in a share or a response as it's made is
+/// refused, so nothing of it is returned. With no fault the checked maker
+/// gives exactly `reveal_with`'s.
+#[test]
+fn a_faulty_reveal_never_leaves_the_maker() {
+    let p = parties("reveal faulted");
+    let shown = alices_seedelf();
+    let stuck = || Stuck {
+        scalar: Scalar::from(5u64),
+        aux: [0x5a; 32],
+    };
+    let good = p.a.reveal_with(&p.alice, &shown, &mut stuck()).unwrap();
+    let unfaulted =
+        p.a.reveal_checked(&p.alice, &shown, &mut stuck(), &|_| {})
+            .unwrap();
+    assert_eq!(good, unfaulted);
+    let x_m = p.alice.scalar();
+    type Fault<'a> = dyn Fn(&mut RevealProof) + 'a;
+    let faults: [(&str, &Fault); 5] = [
+        ("z1 + 1", &|proof| proof.z1 += Scalar::from(1u64)),
+        ("z2 + 1", &|proof| proof.z2 += Scalar::from(1u64)),
+        ("c1 + 1", &|proof| proof.c1 += Scalar::from(1u64)),
+        ("c2 + 1", &|proof| proof.c2 += Scalar::from(1u64)),
+        // A fault in the real branch's share before the sum: z1 taken with
+        // c1 + 1, so its commitments are still the nonce's and only the
+        // challenge's check catches it. Beside the good one it gives the key:
+        // z1′ − z1 = x_m.
+        ("z1 under c1 + 1", &|proof| {
+            proof.c1 += Scalar::from(1u64);
+            proof.z1 += x_m;
+        }),
+    ];
+    for (label, fault) in faults {
+        assert_eq!(
+            p.a.reveal_checked(&p.alice, &shown, &mut stuck(), fault)
+                .err(),
+            Some(Error::InvalidReveal),
+            "{label}"
+        );
+    }
+}
+
+/// The one maker (gate 56h): `reveal` and `reveal_with` each hand everything
+/// to the checked maker, and no other code sums a reveal's response, so the
+/// fault test above, which calls the checked maker, holds the path the
+/// wallet runs.
+#[test]
+fn every_made_reveal_goes_through_the_checked_maker() {
+    let source = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/session/reveal.rs"),
+    )
+    .unwrap();
+    let source: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    for body in [
+        "pub fn reveal(&self, key: &SecretKey, seedelf: &Handle) -> Result<Reveal, Error> { self.reveal_with(key, seedelf, &mut OsDraw) }",
+        "pub(crate) fn reveal_with( &self, key: &SecretKey, seedelf: &Handle, draw: &mut dyn Draw, ) -> Result<Reveal, Error> { self.reveal_checked(key, seedelf, draw, &|_| {}) }",
+        "Ok(read) if read == made && Statement::of(self, &read.seedelf).verifies(&read.proof) => { Ok(made) } _ => Err(Error::InvalidReveal),",
+    ] {
+        assert!(source.contains(body), "reveal.rs no longer reads `{body}`");
+    }
+    // The real branch's response is summed in one place, and the reveal's prover called from one.
+    assert_eq!(source.matches("z1: k + c1 * x").count(), 1);
+    assert_eq!(source.matches(".prove_seedelf(").count(), 1);
+}
+
 /// The nonce's hedge (joint-security.md, rule 2). With every draw held
 /// still, two reveals of one statement are one proof, and anything the
 /// challenge covers that changes, changes the nonce. Two challenges on one

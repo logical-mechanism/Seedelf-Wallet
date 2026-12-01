@@ -266,6 +266,46 @@ fn a_repeated_draw_gives_the_identical_withdrawal() {
     assert_ne!(commitment(&other_aux.to_bytes(), &first).0, t_once);
 }
 
+/// A withdrawal is checked before it leaves the maker, as a certificate is
+/// (gate 56h). The wallet makes one again at each post, and a random source
+/// that repeats gives each the same nonce: one a fault changed, beside a
+/// good one, is two answers to one nonce, which gives x_m away. A fault in
+/// its challenge or its response as it's made is refused, so nothing of it
+/// is returned. With no fault the checked maker gives exactly `make_with`'s.
+#[test]
+fn a_faulty_withdrawal_never_leaves_the_maker() {
+    let alice = key("alice");
+    let stuck = || Stuck {
+        scalar: Scalar::from(5u64),
+        aux: [0x5a; 32],
+    };
+    let (_, certificate, _) = alices(test_chain(), &name(32), "a posting");
+    let good = Withdrawal::make_with(&alice, &certificate, &mut stuck()).unwrap();
+    let unfaulted = Withdrawal::make_checked(&alice, &certificate, &mut stuck(), &|_| {}).unwrap();
+    assert_eq!(good, unfaulted);
+    type Fault = dyn Fn(&mut Withdrawal);
+    let faults: [(&str, &Fault); 4] = [
+        ("z + 1", &|made| *made.proof_mut().1 += Scalar::from(1u64)),
+        ("c + 1", &|made| *made.proof_mut().0 += Scalar::from(1u64)),
+        // A fault in the challenge before the sum: z taken with c + 1, so the
+        // commitment is still the nonce's and only the challenge's check
+        // catches it. Beside the good one it gives x_m: z′ − z = x_m.
+        ("z under c + 1", &|made| {
+            let (c, z) = made.proof_mut();
+            *c += Scalar::from(1u64);
+            *z += key("alice").scalar();
+        }),
+        ("z zero", &|made| *made.proof_mut().1 = Scalar::from(0u64)),
+    ];
+    for (label, fault) in faults {
+        assert_eq!(
+            Withdrawal::make_checked(&alice, &certificate, &mut stuck(), fault).err(),
+            Some(Error::InvalidWithdrawal),
+            "{label}"
+        );
+    }
+}
+
 /// The refusals of `Withdrawal::from_bytes`, in its order, from `good`, a
 /// good withdrawal read under preprod and checked against `against`: its
 /// length (98), its version, its network, then c and z below q. Where two
