@@ -53,7 +53,7 @@ if x == 0: derivation error                 probability ≈ 2^-255
 
 ### Messages' key (chunk 55)
 
-[protocol.md](../../seedelf-messaging/docs/protocol.md) §21; the owner, 2026-11-26. Seedelf Messaging has a key of its own, `x_m`, so a flaw in how Messages reads and writes can't spend funds: `x_m` spends nothing. `x` still makes each Seedelf's certificate, the one place a flaw in Messages could reach it. Whoever stole `x_m` could still read messages, pose to you as anyone and to anyone as you (a verified reveal included), tell which listed Seedelfs are yours, and take your listings down as often as you post them; it can't be rotated yet, so only a new phrase leaves a stolen one behind. It's a sibling of v1, never a change to it: v1 and its vectors stay as they are.
+[protocol.md](../../seedelf-messaging/docs/protocol.md) §21; the owner, 2026-11-26. Seedelf Messaging has a key of its own, `x_m`, so a flaw in how Messages reads and writes can't spend funds: `x_m` spends nothing. `x` still makes each Seedelf's certificate, the one place a flaw in Messages' cryptography could reach it. A flaw that read the memory of the one WebAssembly instance is another matter: it holds `x` and each network's `x_m` together, and reading the chain already puts strangers' bytes beside `x` there, with Messages on or off ([joint-security.md](../../seedelf-messaging/docs/joint-security.md) §4.4). Whoever stole `x_m` could still read messages, pose to you as anyone and to anyone as you (a verified reveal included), tell which listed Seedelfs are yours, and take your listings down as often as you post them; it can't be rotated yet, so only a new phrase leaves a stolen one behind. It's a sibling of v1, never a change to it: v1 and its vectors stay as they are.
 
 ```text
 seed  = the BIP39 seed v1 uses
@@ -67,7 +67,7 @@ if x_m == 0: derivation error               generation: 0x00 until a rotation
 ```
 
 - **Another salt and info** over the same seed, so `x_m` and `x` are independent: neither says anything about the other.
-- **Per network:** unlike `x`, one phrase has a different `x_m` on preprod and on mainnet, so a flaw found on preprod reads no mainnet message.
+- **Per network:** unlike `x`, one phrase has a different `x_m` on preprod and on mainnet, so a flaw found in preprod's cryptography reads no mainnet message. Both sit in the one instance, so a flaw that read its memory would reach both.
 - **Bound to each Seedelf by a certificate:** a proof by `x` and `x_m` together that names the Seedelf's register and its messaging register. The relay holds the certificates, and one is made when a Seedelf is turned on, with Messages on, or reused if one exists (turning Messages on makes none); turning that Seedelf off withdraws it, and turning Messages off withdraws them all.
 - **One implementation:** `seedelf-crypto`'s `messaging_key_v1`, which the extension uses through WebAssembly (`MessagingKey.fromEntropy`): at each unlock it derives one for each network Messages is open on, at account 0 as `x` is, and frees them at a lock with the other keys ([architecture.md](architecture.md#seedelf-messaging)).
 - **Frozen when Messages opens on mainnet,** as v1 was when wallets first existed. Its vectors are `seedelf-crypto/tests/vectors/seedelf_messaging_key_v1.json`.
