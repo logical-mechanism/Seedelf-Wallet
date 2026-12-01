@@ -747,6 +747,29 @@ fn a_faulty_reveal_never_leaves_the_maker() {
     }
 }
 
+/// The one maker (gate 56h): `reveal` and `reveal_with` each hand everything
+/// to the checked maker, and no other code sums a reveal's response, so the
+/// fault test above, which calls the checked maker, holds the path the
+/// wallet runs.
+#[test]
+fn every_made_reveal_goes_through_the_checked_maker() {
+    let source = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/session/reveal.rs"),
+    )
+    .unwrap();
+    let source: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    for body in [
+        "pub fn reveal(&self, key: &SecretKey, seedelf: &Handle) -> Result<Reveal, Error> { self.reveal_with(key, seedelf, &mut OsDraw) }",
+        "pub(crate) fn reveal_with( &self, key: &SecretKey, seedelf: &Handle, draw: &mut dyn Draw, ) -> Result<Reveal, Error> { self.reveal_checked(key, seedelf, draw, &|_| {}) }",
+        "Ok(read) if read == made && Statement::of(self, &read.seedelf).verifies(&read.proof) => { Ok(made) } _ => Err(Error::InvalidReveal),",
+    ] {
+        assert!(source.contains(body), "reveal.rs no longer reads `{body}`");
+    }
+    // The real branch's response is summed in one place, and the reveal's prover called from one.
+    assert_eq!(source.matches("z1: k + c1 * x").count(), 1);
+    assert_eq!(source.matches(".prove_seedelf(").count(), 1);
+}
+
 /// The nonce's hedge (joint-security.md, rule 2). With every draw held
 /// still, two reveals of one statement are one proof, and anything the
 /// challenge covers that changes, changes the nonce. Two challenges on one

@@ -315,6 +315,30 @@ describe("the read of the relay's whole list (`wholeList`)", { timeout: 120_000 
     }
   });
 
+  it("leaves the gate a turn between its lanes: a screen's read gets through while a long list is read", async () => {
+    const { relay, alice, bob } = await pair();
+    const cid = await talking(alice, bob);
+    // Three lanes' worth of pages, each answered with no wait: nothing but the read's own gap spaces them.
+    fill(relay, "7b", 40);
+    relay.listPageCount = 1;
+    relay.calls.length = 0;
+    const pagesNow = () => relay.calls.filter((c) => c.includes(CERTIFICATES)).length;
+    const whole = wholeList(alice, [pairKey(BOB_SEEDELF, bob.own[0]!.register)]);
+    // A thread's read, which waits at the gate while a lane runs.
+    let readAt = -1;
+    const thread = alice.messaging.thread("preprod", cid).then((t) => {
+      readAt = pagesNow();
+      return t;
+    });
+    expect((await whole).read).toBe("ended");
+    expect((await thread).conversation.cid).toBe(cid);
+    const pages = pagesNow();
+    expect(pages).toBeGreaterThan(40);
+    // Answered between two lanes, not after the last.
+    expect(readAt).toBeGreaterThan(0);
+    expect(readAt).toBeLessThan(pages);
+  });
+
   it("is `failed` where the relay doesn't answer or the wallet may not ask, and a press then says why", async () => {
     const { relay, alice, bob } = await pair();
     const bobs = pairKey(BOB_SEEDELF, bob.own[0]!.register);
