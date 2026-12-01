@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 
 import { RateLimit } from "../src/background/koios";
-import { PAGES_A_SYNC } from "../src/background/relay";
+import { PAGES_A_SYNC, POST_UNITS } from "../src/background/relay";
 import { BOB_SEEDELF, checkedRelay, clock, party, type Party, synced, turnOn } from "./messaging-harness";
 
 const ENVELOPES = "/messaging/v1/preprod/envelopes";
@@ -59,6 +59,38 @@ describe("a Seedelf's switch during a catch-up of the pool (the 56h gate)", { ti
       expect(posts(bob, CERTIFICATES)).toBe(1);
       expect(relay.certificatesIn("preprod")).toHaveLength(1);
       expect(limit.slept()).toBeGreaterThan(0);
+    } finally {
+      delete relay.limit;
+    }
+  });
+
+  it("waits again where a lane spent the limit between the wait and the post", async () => {
+    const relay = checkedRelay();
+    const bob = await party(24, relay, new Map(), BOB_SEEDELF);
+    await bob.messaging.switch("preprod", true);
+    await bob.messaging.whenIdle();
+    const limit = limited(relay);
+    try {
+      // The window full, and full again the first time the wait for the post ends: a tick's lane that read the pool's
+      // pages while the post's stamp was being solved.
+      await relay.limit!.take(280);
+      const free = relay.limit!.free.bind(relay.limit!);
+      let spent = false;
+      relay.limit!.free = async (units) => {
+        await free(units);
+        if (units === POST_UNITS && !spent) {
+          spent = true;
+          clock.now += 30_000;
+          expect(await relay.limit!.takeNow(280)).toBe(true);
+        }
+      };
+      bob.trace.length = 0;
+      await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, true);
+      await bob.messaging.whenIdle();
+      expect(spent).toBe(true);
+      expect(posts(bob, CERTIFICATES)).toBe(1);
+      expect(relay.certificatesIn("preprod")).toHaveLength(1);
+      expect(limit.slept()).toBeGreaterThanOrEqual(60_000);
     } finally {
       delete relay.limit;
     }

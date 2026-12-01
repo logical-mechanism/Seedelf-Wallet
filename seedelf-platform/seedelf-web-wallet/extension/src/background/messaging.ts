@@ -430,6 +430,8 @@ export const LIST_READS_A_PRESS = 2;
  * in pages of 64 KiB, and as many again for pages that came short. So a list the relay holds is read to its end.
  */
 export const WHOLE_LIST_PAGES = 2048;
+/** The most times a press's own post waits for the wallet's own rate limit, a lane having spent it each time since. */
+export const PRESS_POST_TRIES = 3;
 /**
  * The most lanes in a row of such a read that the wallet's own rate limit lets read nothing, another lane having
  * spent it since the wait. A lane that reads a page starts the count again: the limit slows the read, a page or so for
@@ -2131,6 +2133,8 @@ export class MessagingService {
    */
   private listsHeld = new Map<NetworkName, number>();
   private leftHeld = new Set<NetworkName>();
+  /** The networks whose last posting run had its post held back by the wallet's own rate limit (`postAtPress`). */
+  private postsHeldBack = new Set<NetworkName>();
   /** The contract's reading a viewless withdrawals' pass asked for (`readView`), by network: its unlock, when, and whether it runs. */
   private viewReads = new Map<NetworkName, { opened: number | undefined; at: number; running: boolean }>();
   /**
@@ -5211,8 +5215,14 @@ export class MessagingService {
    * on, the Seedelf shown as on and reached by no writer.
    */
   private async postAtPress(network: NetworkName): Promise<void> {
-    await this.deps.relay(network).ready(POST_UNITS);
-    await this.postCertificates(network);
+    // The wait counts nothing, so a lane that starts between it and the post (a tick's, while the post's stamp is
+    // solved) can spend the limit again: the post is then held back once more, and the press waits again.
+    for (let tries = 0; tries < PRESS_POST_TRIES; tries++) {
+      await this.deps.relay(network).ready(POST_UNITS);
+      this.postsHeldBack.delete(network);
+      await this.postCertificates(network);
+      if (!this.postsHeldBack.delete(network)) return;
+    }
   }
 
   /**
@@ -5376,6 +5386,8 @@ export class MessagingService {
           await this.setStop(network);
           return;
         }
+        // The wallet's own limit held the post back: a press's post waits for it again (`postAtPress`).
+        if (e instanceof RelayHeldBack) this.postsHeldBack.add(network);
         if (e instanceof RelayNotAsked) return;
         if (relayAnswered(e) && (await this.endStop(network))) this.notify(network);
         if (e instanceof RelayUnknown) {
