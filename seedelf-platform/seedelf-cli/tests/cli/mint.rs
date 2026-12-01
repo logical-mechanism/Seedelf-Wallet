@@ -25,6 +25,7 @@ async fn mint_creates_one_seedelf_and_conserves_value() {
 
     run(
         MintArgs {
+            own_collateral: false,
             label: Some("integration".to_string()),
             generator: None,
             public_value: None,
@@ -64,6 +65,7 @@ async fn mint_under(generator: String, public_value: String) -> (anyhow::Error, 
     scenario.mount_submit().await;
     let refused = run(
         MintArgs {
+            own_collateral: false,
             label: Some("someone".to_string()),
             generator: Some(generator),
             public_value: Some(public_value),
@@ -153,6 +155,7 @@ async fn mint_for(
 
     run(
         MintArgs {
+            own_collateral: false,
             label: Some(label.to_string()),
             generator: Some(recipient.generator.clone()),
             public_value: Some(recipient.public_value.clone()),

@@ -185,6 +185,7 @@ struct Went {
 
 fn sweep_args(lovelace: Option<u64>, all: bool, utxos: Option<Vec<String>>) -> SweepArgs {
     SweepArgs {
+        own_collateral: false,
         address: Some(external_address_bech32()),
         lovelace,
         all,
@@ -239,6 +240,7 @@ async fn run(command: Command, strangers_prefix: &str, tokens: usize) -> Went {
         Command::TransferTen | Command::TransferTenFromOwnUtxo => {
             transfer::run(
                 TransforArgs {
+                    own_collateral: false,
                     seedelfs: vec![SAMPLE_SEEDELF.to_string()],
                     lovelaces: Some(vec![TEN_ADA]),
                     assets: vec![],
@@ -252,6 +254,7 @@ async fn run(command: Command, strangers_prefix: &str, tokens: usize) -> Went {
         Command::Mint | Command::MintFromOwnUtxo => {
             mint::run(
                 MintArgs {
+                    own_collateral: false,
                     label: Some("r2cli".to_string()),
                     generator: None,
                     public_value: None,
@@ -407,6 +410,7 @@ async fn a_strangers_piles_holding_the_token_sent_dont_crowd_out_the_users() {
             let result = if command == "transfer" {
                 transfer::run(
                     TransforArgs {
+                        own_collateral: false,
                         seedelfs: vec![SAMPLE_SEEDELF.to_string()],
                         lovelaces: Some(vec![FIFTY_ADA]),
                         assets: vec![snek_spec(100)],
@@ -477,6 +481,7 @@ async fn what_brings_most_is_taken_whatever_it_holds() {
                 "transfer" => {
                     transfer::run(
                         TransforArgs {
+                            own_collateral: false,
                             seedelfs: vec![SAMPLE_SEEDELF.to_string()],
                             lovelaces: Some(vec![HUNDRED_ADA]),
                             assets: vec![],
@@ -545,6 +550,7 @@ async fn a_token_sent_is_found_past_the_first_20() {
         let result = if transfer_it {
             transfer::run(
                 TransforArgs {
+                    own_collateral: false,
                     seedelfs: vec![SAMPLE_SEEDELF.to_string()],
                     lovelaces: Some(vec![TEN_ADA]),
                     assets: vec![sent.clone()],
@@ -651,6 +657,7 @@ async fn utxos_a_spend_never_takes_hold_no_place_among_the_20() {
             Command::TransferTen => {
                 transfer::run(
                     TransforArgs {
+                        own_collateral: false,
                         seedelfs: vec![SAMPLE_SEEDELF.to_string()],
                         lovelaces: Some(vec![TEN_ADA]),
                         assets: vec![],
@@ -667,6 +674,7 @@ async fn utxos_a_spend_never_takes_hold_no_place_among_the_20() {
             _ => {
                 mint::run(
                     MintArgs {
+                        own_collateral: false,
                         label: Some("r2cli".to_string()),
                         generator: None,
                         public_value: None,

@@ -30,6 +30,7 @@ async fn remove_burns_token_and_returns_ada() {
 
     run(
         RemoveArgs {
+            own_collateral: false,
             seedelf: SAMPLE_SEEDELF.to_string(),
             address: external_address_bech32(),
         },
@@ -76,6 +77,7 @@ async fn remove_refused(
     scenario.mount_submit().await;
     let refused = run(
         RemoveArgs {
+            own_collateral: false,
             seedelf: SAMPLE_SEEDELF.to_string(),
             address,
         },
@@ -151,6 +153,7 @@ async fn remove_pays_a_key_address_staked_by_a_script_and_a_scripts_address() {
         scenario.mount_submit().await;
         run(
             RemoveArgs {
+                own_collateral: false,
                 seedelf: SAMPLE_SEEDELF.to_string(),
                 address: to.to_bech32().expect("bech32"),
             },
@@ -182,6 +185,7 @@ async fn remove_finds_no_seedelf_at_the_key_address_carrying_the_contracts_hash(
 
     let refused = run(
         RemoveArgs {
+            own_collateral: false,
             seedelf: SAMPLE_SEEDELF.to_string(),
             address: external_address_bech32(),
         },
