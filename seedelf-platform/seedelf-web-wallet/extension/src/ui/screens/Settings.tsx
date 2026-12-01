@@ -73,6 +73,7 @@ import { usePreferences } from "../preferences";
 import { asSentence } from "../sentence";
 import { connectorBlockedText, useConnectorSwitch } from "../sites";
 import { switchOpenIn, useWindowId, view } from "../view";
+import { TERMS } from "../links";
 import { Collateral } from "./Collateral";
 import { ConnectedSites } from "./ConnectedSites";
 
@@ -231,6 +232,9 @@ export function Settings({
         </a>
         <a className="menu-link" href={PRIVACY} target="_blank" rel="noreferrer">
           {t("settings.privacyPolicy")} <ExternalIcon size={12} />
+        </a>
+        <a className="menu-link" href={TERMS} target="_blank" rel="noreferrer" data-testid="settings-terms">
+          {t("settings.termsOfUse")} <ExternalIcon size={12} />
         </a>
       </section>
     </Screen>

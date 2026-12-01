@@ -78,7 +78,7 @@ Lovejoin is a mixer on Cardano, with its own contracts. A mix spends your boxes,
 - A notification centre: a private payment can't be found while the wallet is locked, so it would mostly repeat Activity.
 - `web+cardano` payment links (CIP-13), a phone feature.
 - Other chains than Cardano, and mobile. Support for Midnight, a privacy blockchain beside Cardano, is being planned.
-- Nothing that reports on you or ties you to an identity: no analytics, and no identity checks (AML/KYC), so no on-ramp, and no yield products or token claims that would need them.
+- Nothing that reports on you or asks who you are: no analytics and no accounts. So no on-ramp, yield products or token claims, which would need an identity.
 
 New features come from what users ask for.
 
@@ -102,7 +102,7 @@ New features come from what users ask for.
   - With Messages on (preprod only for now), messages go through that same server, whichever network the wallet shows and whatever Settings → Network says: it can't read them, and sees the IP address that reads and posts them, and when ([privacy.md](docs/privacy.md#seedelf-messaging)).
   - Spends from the private balance also go to giveme.my, a collateral service. It puts up the collateral such a spend needs, the same for everyone, so no collateral of yours ties your private spends to you.
   - CoinGecko is asked ADA's price on mainnet, unless the currency is set to none. Minswap sees a swap, and Blockfrost's IPFS gateway an NFT image you ask to see.
-  - There's no analytics and no telemetry. The [privacy policy](docs/store/privacy-policy.md) says what the wallet handles and every service it talks to.
+  - There's no analytics and no telemetry. The [privacy policy](docs/store/privacy-policy.md) says what the wallet handles and every service it talks to. The [terms of use](docs/store/terms-of-use.md) say what the wallet and its services are, and aren't.
 - **The protocol has known attacks,** such as watching whose collateral a transaction uses, or tracking IP addresses: the root README's [Wallet Limitations](../../README.md#wallet-limitations).
 - **Hardware wallets can't hold the private balance.** The Seedelf key is derived from the recovery phrase's seed, and a hardware wallet never lets its seed out. A device could hold the public account, but never the private balance.
 

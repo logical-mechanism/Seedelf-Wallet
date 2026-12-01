@@ -7,6 +7,7 @@ Everything the mainnet listing needs, laid out by the developer dashboard's tabs
 - **Mainnet, with preprod for testing.** The store's build (`npm run package`) opens on Cardano mainnet, where ADA is real money. The welcome screen, before a wallet exists, and Settings can switch it to preprod, Cardano's test network, and a strip on every screen says so while it's there.
 - **Lovejoin is on** on both networks for private sessions' returns (a Settings switch turns it off). Where it's chosen, the wallet says Lovejoin has had no third-party audit.
 - **The privacy policy** is [privacy-policy.md](privacy-policy.md) on `main`.
+- **The terms of use** are [terms-of-use.md](terms-of-use.md) on `main`, linked from the welcome screen and Settings.
 - **Seedelf Messaging is in the build,** on preprod only for now, as a test, and off until the user turns it on there; on mainnet its page has no switch. Its relay is on the wallet's own server, which needs no host permission (below).
 - **The Privacy practices form** should declare *Authentication information* and *Financial and payment information*, and, on this review's reading, *Location* and *Web history* too (see *Data usage* below). Whether Messages adds *Personal communications* is the owner's call; *Data usage* has the facts.
 - **What the texts say about privacy:** the description, the justifications and the policy say that giveme.my is ours, and what Koios and giveme.my, sites and Minswap can still see (the privacy-by-default review's record, [archive/plans/privacy-review.md](../archive/plans/privacy-review.md), §2.4, §2.5, §2.12). Recheck the data usage answers below before submitting.
@@ -78,6 +79,8 @@ How it works:
 • The wallet talks to a few services, and each sees your IP address. On mainnet, our own server reads the chain and submits your transactions, and logs neither your IP address nor what you ask; Koios, a public Cardano API, reads and submits on preprod, and on mainnet for anything ours can't answer, or for everything if you turn ours off in Settings. With Messages on (preprod only for now), ours also carries your sealed messages, whichever network the wallet shows and whatever that setting says. giveme.my, which we run, adds shared collateral to private payments, so your own address stays out of them, and sees each one. CoinGecko gives ADA's price on mainnet, unless you choose no currency. Minswap quotes and builds your swaps, only when you swap. Blockfrost's IPFS gateway gives an NFT's image, only when you press Show image on it. Lovejoin is a contract on the chain, reached through those servers.
 • It adds nothing to web pages unless you turn on connecting sites. Then it adds only the standard Cardano wallet entry (window.cardano) to https pages, and to pages served from this computer (localhost, 127.0.0.1), so any of those pages can see you use Seedelf Wallet, as with any Cardano wallet, and it asks you before anything is signed.
 • There's no sign-up, and no analytics or tracking.
+
+Use it lawfully: https://github.com/logical-mechanism/Seedelf-Wallet/blob/main/seedelf-platform/seedelf-web-wallet/docs/store/terms-of-use.md
 
 Open source (MIT): https://github.com/logical-mechanism/Seedelf-Wallet
 ```
