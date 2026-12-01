@@ -203,6 +203,25 @@ test("a MessagingKey has none of the funds methods, and only messagingCertificat
     messagingValue: ["MessagingKey"],
     messagingWithdrawal: ["MessagingKey"],
   });
+  // And nothing else in the module names a MessagingKey (the 56h gate's key lens): no export under another name, no
+  // method of another class. So rule 8's funds side holds by the module's own shape: the funds scan, which tests
+  // registers with a SeedelfKey's isOwned, can't be handed the messaging key by any call the wallet could make.
+  const constructors = /^static (fromEntropy|fromHex|fromPhrase|random)\([^)]*\): MessagingKey;$/;
+  const strays = (text) =>
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => /\bMessagingKey\b/.test(line))
+      .filter((line) => {
+        if (line === "export class MessagingKey {" || constructors.test(line)) return false;
+        const named = /^export function (messaging\w+)\([^)]*\): \w+;$/.exec(line);
+        return !(named && named[1] in Object.fromEntries(keyed));
+      });
+  assert.deepEqual(strays(declared), []);
+  // The check's own controls: an export under another name, another class's method, and a declaration over two lines.
+  assert.equal(strays(`${declared}\nexport function registerOwnedBy(key: MessagingKey, register: WasmRegister): boolean;\n`).length, 1);
+  assert.equal(strays(`${declared}\n    isOwnedBy(other: MessagingKey, register: WasmRegister): boolean;\n`).length, 1);
+  assert.equal(strays(`${declared}\nexport function messagingOther(\n    key: MessagingKey,\n): string;\n`).length, 1);
   // A SeedelfKey where the MessagingKey goes throws at the call, before the request is read.
   for (const [name, types] of keyed) {
     assert.throws(() => wasm[name](...types.map(() => x), "not json"), /expected instance of MessagingKey/, name);
