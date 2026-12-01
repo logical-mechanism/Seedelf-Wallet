@@ -81,9 +81,11 @@ pub fn key_address_with_the_contracts_hash() -> String {
     .expect("key address bech32")
 }
 
-/// A deterministic, non-script preprod address usable as a payer / payee.
+/// A deterministic, non-script preprod address usable as a payer / payee: a
+/// base address, with a key stake part (the External Wallet's earlier form,
+/// which the tests' sizes were measured with).
 pub fn external_address() -> Address {
-    seedelf_core::address::dapp_address("11".repeat(28), PREPROD).expect("external address")
+    seedelf_core::address::legacy_dapp_address("11".repeat(28), PREPROD).expect("external address")
 }
 
 pub fn external_address_bech32() -> String {
