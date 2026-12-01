@@ -430,7 +430,11 @@ export const LIST_READS_A_PRESS = 2;
  * in pages of 64 KiB, and as many again for pages that came short. So a list the relay holds is read to its end.
  */
 export const WHOLE_LIST_PAGES = 2048;
-/** The most times such a read waits again for the wallet's own rate limit, a lane having spent it meanwhile. */
+/**
+ * The most lanes in a row of such a read that the wallet's own rate limit lets read nothing, another lane having
+ * spent it since the wait. A lane that reads a page starts the count again: the limit slows the read, a page or so for
+ * each one it lets go, and never ends it.
+ */
 export const WHOLE_LIST_WAITS = 64;
 
 /**
@@ -5959,11 +5963,12 @@ export class MessagingService {
    * the copy alone, never on which Seedelfs the press is about, so the relay learns nothing of them. Nothing of it is
    * kept or written: the copy is as it was.
    *
-   * Lanes of LIST_PAGES_A_READ pages, the wallet's own rate limit waited for before each, never in one (56e): a page
-   * the limit holds back ends its lane, and the next reads on from there, WHOLE_LIST_WAITS times at most. A gap's page
-   * starts from the list's oldest entry (the relay renumbered under the read): what was found goes, and the read goes
-   * on. `more`: not at the end after WHOLE_LIST_PAGES, or the limit's waits used up. `failed` as a copy's read fails:
-   * the relay stopped, the day's reading, no answer, a page that moved nothing, or `mayAsk` saying no.
+   * Lanes of LIST_PAGES_A_READ pages at most, the wallet's own rate limit waited for before each, never in one (56e):
+   * a page the limit holds back ends its lane, and the next reads on from there. Past the limit's first window that's a
+   * page or so a lane, as each earlier page's units come free, however long the list. A gap's page starts from the
+   * list's oldest entry (the relay renumbered under the read): what was found goes, and the read goes on. `more`: not
+   * at the end after WHOLE_LIST_PAGES, or WHOLE_LIST_WAITS lanes in a row that read nothing. `failed` as a copy's read
+   * fails: the relay stopped, the day's reading, no answer, a page that moved nothing, or `mayAsk` saying no.
    */
   private async wholeList(
     network: NetworkName,
@@ -5977,9 +5982,12 @@ export class MessagingService {
     const found = new Map<string, string>();
     let cursor: string | undefined;
     let pages = 0;
-    for (let waits = 0; waits <= WHOLE_LIST_WAITS && pages < WHOLE_LIST_PAGES; waits++) {
+    // Lanes in a row that read nothing.
+    let idle = 0;
+    while (pages < WHOLE_LIST_PAGES && idle <= WHOLE_LIST_WAITS) {
       // The rate limit waited for before the lane, never in it (56e).
       await relay.ready(LIST_PAGE_UNITS);
+      const before = pages;
       this.laneStart(network);
       try {
         for (let n = 0; n < LIST_PAGES_A_READ && pages < WHOLE_LIST_PAGES; n++) {
@@ -6017,6 +6025,7 @@ export class MessagingService {
       } finally {
         this.laneEnd(network);
       }
+      idle = pages === before ? idle + 1 : 0;
     }
     return { read: "more" };
   }

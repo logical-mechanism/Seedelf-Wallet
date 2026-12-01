@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RegisterHex } from "../src/background/chain";
 import { RateLimit } from "../src/background/koios";
-import { NoCertificate } from "../src/background/messaging";
+import { NoCertificate, WHOLE_LIST_WAITS } from "../src/background/messaging";
 import { LIST_PAGE_UNITS } from "../src/background/relay";
 import type { NetworkName } from "../src/networks";
 import { loadTestWasm } from "./fakes";
@@ -289,6 +289,27 @@ describe("the read of the relay's whole list (`wholeList`)", { timeout: 120_000 
       // No page asked twice: each lane went on from the last one's cursor.
       const pages = relay.calls.filter((c) => c.includes(CERTIFICATES));
       expect(new Set(pages).size).toBe(pages.length);
+    } finally {
+      delete relay.limit;
+    }
+  });
+
+  it("reads a long list to its end at a page a lane, however many lanes the limit makes of it", async () => {
+    const { relay, alice, bob } = await pair();
+    // More pages than the read may wait idle in a row (WHOLE_LIST_WAITS), each a lane of its own: the limit lets one
+    // list page go in a window.
+    expect(WHOLE_LIST_WAITS).toBeLessThan(70);
+    fill(relay, "7a", 70);
+    relay.listPageCount = 1;
+    relay.limit = new RateLimit(LIST_PAGE_UNITS, 30_000, () => clock.now, async (ms) => {
+      clock.now += ms;
+    });
+    try {
+      relay.calls.length = 0;
+      const whole = await wholeList(alice, [pairKey(BOB_SEEDELF, bob.own[0]!.register)]);
+      expect(whole.read).toBe("ended");
+      expect(whole.read === "ended" ? whole.certificates.size : 0).toBe(1);
+      expect(relay.calls.filter((c) => c.includes(CERTIFICATES)).length).toBeGreaterThan(70);
     } finally {
       delete relay.limit;
     }
