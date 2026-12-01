@@ -901,6 +901,21 @@ fn save_list(pool: &Pool, clean: bool) -> bool {
     } else {
         list.not_saved(pool.config.name, &unsaved);
     }
+    // The list's file now holds the forgets, and the withdrawn file, written
+    // above from the same snapshot, still holds their records: it had to,
+    // until the list's file was written without them (56f's review). Left
+    // so, with nothing owed, the next start took each back in (`List::adopt`),
+    // one of its name's 16, until three more sweeps (the 56h gate). So it's
+    // written again, as the list stands now, or owed to the next save.
+    let again = (listed && forgets > 0).then(|| list.withdrawals_file());
+    drop(list);
+    if let Some(bytes) = again
+        && pool.withdrawn_file.is_some()
+        && !pool.withdrawn_unread.load(Ordering::Relaxed)
+    {
+        let written = write_withdrawn(pool, Some(bytes));
+        pool.withdrawn_owed.store(!written, Ordering::Relaxed);
+    }
     listed
 }
 

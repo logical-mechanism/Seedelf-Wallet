@@ -43,8 +43,10 @@
 //! row, each on a view that's changed since the last (a new tip, a new
 //! answer), so one passing view forgets nothing however often it's read.
 //! Bytes a list never saved (a listing a crash lost before the minute's
-//! save) or forgot (a file that won't read, `List::lost`) leave no digest:
-//! those can be listed again.
+//! save) leave no digest, and neither do those of a list both of whose
+//! files won't read: those can be listed again. A list file that won't read
+//! by itself (`List::lost`) forgets none: its withdrawn digests stand from
+//! their own file (`List::adopt`, 56f).
 //!
 //! **Cursors** are the pool's (pool.rs): each entry gets the next number,
 //! starting from the Unix time in microseconds when the list was loaded, so
