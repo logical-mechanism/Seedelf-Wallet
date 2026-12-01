@@ -23,7 +23,7 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
 
 ## Decisions for the owner (❓)
 
-1. ❓ **A Settings choice, or a per-spend choice at a giveme.my failure?** Recommended: the Settings choice above, which automated steps (parts, Lovejoin returns) follow too; a per-spend button would have to rebuild and re-review a spend that already failed, and can't serve the automated ones.
+1. ✅ **A Settings choice** (the owner, 2026-12-01: "having it be a setting for an option is a good one"), which automated steps (parts, Lovejoin returns) follow too, rather than a per-spend button at a giveme.my failure.
 2. ❓ **The session's collateral mix** (`buildCollateralMix`, `lovejoin::mix_giveme`): it exists to put a session's 5 ₳ into a box without naming anyone. With the account's collateral it would name the account. Recommended: with "your account's", skip that mix and bring the 5 ₳ back directly into the private balance, said on the review.
 3. ❓ **Which account:** the account Settings → Collateral set aside on (today one public account at a time). Recommended: the account shown, as Settings → Collateral does.
 
