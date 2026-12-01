@@ -63,6 +63,20 @@ pub struct Certificate {
     proof: CertificateProof,
 }
 
+#[cfg(test)]
+impl Certificate {
+    /// The proof, for a test's fault as the certificate is made.
+    pub(crate) fn proof_mut(&mut self) -> &mut CertificateProof {
+        &mut self.proof
+    }
+
+    /// A certificate of these parts, unchecked: what a test's fault stands
+    /// in the made one's place.
+    pub(crate) fn unchecked(handle: Handle, proof: CertificateProof) -> Self {
+        Self { handle, proof }
+    }
+}
+
 /// The AND-proof's challenge and two responses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct CertificateProof {
@@ -133,10 +147,13 @@ impl Certificate {
     /// the statement and aux, then k_x over the statement, T_m and aux. So
     /// one nonce never meets two challenges, whatever the random source does.
     ///
-    /// It's checked before it's returned, as any reader checks it, or it's
-    /// refused ([`Error::InvalidCertificate`]) and nothing of it leaves. A fault while
+    /// It's read before it's returned, as any reader reads it: from its
+    /// bytes, each point decoded and h_S hashed again
+    /// ([`Certificate::from_bytes`]). One that doesn't read so is refused
+    /// ([`Error::InvalidCertificate`]) and nothing of it leaves. A fault while
     /// making it (a flipped bit, a corrupted computation) could otherwise give
-    /// a z that, beside a good certificate on the same nonce, hands out x.
+    /// a z that, beside a good certificate on the same nonce, hands out x, or
+    /// a value of x_m on a base nobody hashed.
     pub fn make(
         spend: &SecretKey,
         messaging: &SecretKey,
@@ -154,15 +171,15 @@ impl Certificate {
         Self::make_checked(spend, messaging, seedelf, draw, &|_| {})
     }
 
-    /// [`Certificate::make_with`], with `fault` applied to the proof before
-    /// the check: the tests' way of showing that a corrupted certificate is
-    /// never returned. Everywhere else `fault` does nothing.
+    /// [`Certificate::make_with`], with `fault` applied to the certificate
+    /// before the check: the tests' way of showing that a corrupted
+    /// certificate is never returned. Everywhere else `fault` does nothing.
     pub(crate) fn make_checked(
         spend: &SecretKey,
         messaging: &SecretKey,
         seedelf: &Seedelf,
         draw: &mut dyn Draw,
-        fault: &dyn Fn(&mut CertificateProof),
+        fault: &dyn Fn(&mut Certificate),
     ) -> Result<Self, Error> {
         if spend.same_as(messaging) {
             return Err(Error::SameKey);
@@ -189,17 +206,23 @@ impl Certificate {
         });
         let t_x = (g * k_x).to_affine();
         let c = scalar_mod_q(&challenge(&statement, &t_x, &t_m));
-        let mut proof = CertificateProof {
-            c,
-            z_x: k_x + c * x,
-            z_m: k_m + c * x_m,
+        let mut made = Self {
+            handle,
+            proof: CertificateProof {
+                c,
+                z_x: k_x + c * x,
+                z_m: k_m + c * x_m,
+            },
         };
-        fault(&mut proof);
-        let made = Self { handle, proof };
-        // The check reads only what the certificate shows, so it says nothing
-        // of either key: a z or c changed by a fault gives other commitments
-        // than the hashed ones, and the challenge no longer matches.
-        if !made.verifies() {
+        fault(&mut made);
+        // The reader's own read (§21.4, step 7), of the bytes that would
+        // leave: each point decoded, h_S hashed again from the Seedelf, then
+        // the proof. It reads only what the certificate shows, so it says
+        // nothing of either key. A z or c a fault changed gives other
+        // commitments than the hashed ones, and a base a fault changed isn't
+        // the one a reader hashes: either way the challenge no longer
+        // matches. And what's returned is what was read, field for field.
+        if Self::from_bytes(seedelf.chain(), &made.to_bytes()).as_ref() != Ok(&made) {
             return Err(Error::InvalidCertificate);
         }
         Ok(made)
@@ -354,6 +377,15 @@ pub struct Withdrawal {
     z: Scalar,
 }
 
+#[cfg(test)]
+impl Withdrawal {
+    /// The challenge and the response, for a test's fault as the withdrawal
+    /// is made.
+    pub(crate) fn proof_mut(&mut self) -> (&mut Scalar, &mut Scalar) {
+        (&mut self.c, &mut self.z)
+    }
+}
+
 /// The withdrawal's statement: `version ‖ network ‖ digest`.
 fn withdrawal_statement(network: u8, digest: &[u8; 32]) -> [u8; 34] {
     let mut out = [0u8; 34];
@@ -407,7 +439,9 @@ impl Withdrawal {
     /// Withdraws `certificate`, one of the wallet's own: `messaging` is the
     /// messaging key x_m, never the Seedelf key. Refuses a certificate whose
     /// messaging value isn't `messaging`'s ([`Error::NotForThisKey`]): the
-    /// proof would be for a register that isn't the key's.
+    /// proof would be for a register that isn't the key's. It's checked
+    /// before it's returned, as the relay checks it, or it's refused
+    /// ([`Error::InvalidWithdrawal`]) and nothing of it leaves.
     pub fn make(messaging: &SecretKey, certificate: &Certificate) -> Result<Self, Error> {
         Self::make_with(messaging, certificate, &mut OsDraw)
     }
@@ -416,6 +450,18 @@ impl Withdrawal {
         messaging: &SecretKey,
         certificate: &Certificate,
         draw: &mut dyn Draw,
+    ) -> Result<Self, Error> {
+        Self::make_checked(messaging, certificate, draw, &|_| {})
+    }
+
+    /// [`Withdrawal::make_with`], with `fault` applied to the withdrawal
+    /// before the check: the tests' way of showing that a corrupted
+    /// withdrawal is never returned. Everywhere else `fault` does nothing.
+    pub(crate) fn make_checked(
+        messaging: &SecretKey,
+        certificate: &Certificate,
+        draw: &mut dyn Draw,
+        fault: &dyn Fn(&mut Withdrawal),
     ) -> Result<Self, Error> {
         let register = *certificate.handle().register();
         if !matches_register(messaging, &register) {
@@ -431,12 +477,23 @@ impl Withdrawal {
         });
         let t = (register.generator() * k).to_affine();
         let c = scalar_mod_q(&withdrawal_challenge(&statement, &register, &t));
-        Ok(Self {
+        let mut made = Self {
             network,
             digest,
             c,
             z: k + c * x_m,
-        })
+        };
+        fault(&mut made);
+        // Read and checked as the relay does it, from the bytes that would
+        // leave, against the certificate it names. The wallet makes a
+        // withdrawal again at each post, and a random source that repeats
+        // gives each the same nonce: a z or c a fault changed, beside a good
+        // one, would be two answers to one nonce, which gives x_m away. The
+        // check reads only what the withdrawal and the certificate show.
+        match Self::from_bytes(certificate.seedelf().chain(), &made.to_bytes()) {
+            Ok(read) if read == made && read.check(certificate).is_ok() => Ok(made),
+            _ => Err(Error::InvalidWithdrawal),
+        }
     }
 
     /// A withdrawal from exactly its bytes, read under `chain`: 98 bytes,

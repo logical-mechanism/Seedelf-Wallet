@@ -701,6 +701,52 @@ fn malformed(bytes: &[u8]) -> Vec<((&'static str, Vec<u8>), Error)> {
     ]
 }
 
+/// A reveal is checked before it leaves the maker, as a certificate is
+/// (gate 56h). Show my Seedelf pressed again makes the proof again, and a
+/// random source that repeats gives each the same nonce: one a fault
+/// changed, beside a good one, is two answers to one nonce, which gives the
+/// messaging key away. A fault in a share or a response as it's made is
+/// refused, so nothing of it is returned. With no fault the checked maker
+/// gives exactly `reveal_with`'s.
+#[test]
+fn a_faulty_reveal_never_leaves_the_maker() {
+    let p = parties("reveal faulted");
+    let shown = alices_seedelf();
+    let stuck = || Stuck {
+        scalar: Scalar::from(5u64),
+        aux: [0x5a; 32],
+    };
+    let good = p.a.reveal_with(&p.alice, &shown, &mut stuck()).unwrap();
+    let unfaulted =
+        p.a.reveal_checked(&p.alice, &shown, &mut stuck(), &|_| {})
+            .unwrap();
+    assert_eq!(good, unfaulted);
+    let x_m = p.alice.scalar();
+    type Fault<'a> = dyn Fn(&mut RevealProof) + 'a;
+    let faults: [(&str, &Fault); 5] = [
+        ("z1 + 1", &|proof| proof.z1 += Scalar::from(1u64)),
+        ("z2 + 1", &|proof| proof.z2 += Scalar::from(1u64)),
+        ("c1 + 1", &|proof| proof.c1 += Scalar::from(1u64)),
+        ("c2 + 1", &|proof| proof.c2 += Scalar::from(1u64)),
+        // A fault in the real branch's share before the sum: z1 taken with
+        // c1 + 1, so its commitments are still the nonce's and only the
+        // challenge's check catches it. Beside the good one it gives the key:
+        // z1′ − z1 = x_m.
+        ("z1 under c1 + 1", &|proof| {
+            proof.c1 += Scalar::from(1u64);
+            proof.z1 += x_m;
+        }),
+    ];
+    for (label, fault) in faults {
+        assert_eq!(
+            p.a.reveal_checked(&p.alice, &shown, &mut stuck(), fault)
+                .err(),
+            Some(Error::InvalidReveal),
+            "{label}"
+        );
+    }
+}
+
 /// The nonce's hedge (joint-security.md, rule 2). With every draw held
 /// still, two reveals of one statement are one proof, and anything the
 /// challenge covers that changes, changes the nonce. Two challenges on one

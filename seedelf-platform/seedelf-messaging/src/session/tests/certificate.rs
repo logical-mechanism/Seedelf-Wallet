@@ -26,7 +26,7 @@ use crate::session::certificate::{
     challenge, nonce_m_message, nonce_x_message, statement,
 };
 use crate::session::seedelf::{
-    Chain, HANDLE_BASE_DST, NETWORK_MAINNET, NETWORK_PREPROD, POLICY_LEN, Seedelf,
+    Chain, HANDLE_BASE_DST, Handle, NETWORK_MAINNET, NETWORK_PREPROD, POLICY_LEN, Seedelf,
 };
 use crate::{Error, SecretKey};
 
@@ -805,6 +805,11 @@ fn a_repeated_draw_gives_the_identical_certificate() {
 /// faulty certificate beside a good one on the same nonce is two answers to
 /// one nonce, which can give x away. With no fault the checked maker gives
 /// exactly `make_with`'s certificate.
+///
+/// And the check is the reader's own read, of the bytes (gate 56h): a
+/// certificate made whole on a base that isn't the one a reader hashes, as a
+/// fault in the hash to the curve would leave it, agrees with itself and
+/// still never leaves.
 #[test]
 fn a_faulty_certificate_never_leaves_the_maker() {
     let (x, x_m) = (spend_key("alice"), key("alice"));
@@ -816,20 +821,31 @@ fn a_faulty_certificate_never_leaves_the_maker() {
     let good = Certificate::make_with(&x, &x_m, &seedelf, &mut stuck()).unwrap();
     let unfaulted = Certificate::make_checked(&x, &x_m, &seedelf, &mut stuck(), &|_| {}).unwrap();
     assert_eq!(good, unfaulted);
-    type Fault = dyn Fn(&mut CertificateProof);
-    let faults: [(&str, &Fault); 5] = [
-        ("z_x + 1", &|p| p.z_x += Scalar::from(1u64)),
-        ("z_m + 1", &|p| p.z_m += Scalar::from(1u64)),
-        ("c + 1", &|p| p.c += Scalar::from(1u64)),
+    let on_another_base = made_on_another_base(&x, &x_m, &seedelf);
+    type Fault<'a> = dyn Fn(&mut Certificate) + 'a;
+    let faults: [(&str, &Fault); 6] = [
+        ("z_x + 1", &|made| {
+            made.proof_mut().z_x += Scalar::from(1u64)
+        }),
+        ("z_m + 1", &|made| {
+            made.proof_mut().z_m += Scalar::from(1u64)
+        }),
+        ("c + 1", &|made| made.proof_mut().c += Scalar::from(1u64)),
         // A fault in the challenge before both sums: each z taken with c + 1,
         // so both commitments are still the nonces' and only the challenge's
         // check catches it.
-        ("both z under c + 1", &|p| {
-            p.z_x += spend_key("alice").scalar();
-            p.z_m += key("alice").scalar();
-            p.c += Scalar::from(1u64);
+        ("both z under c + 1", &|made| {
+            let proof = made.proof_mut();
+            proof.z_x += spend_key("alice").scalar();
+            proof.z_m += key("alice").scalar();
+            proof.c += Scalar::from(1u64);
         }),
-        ("z_x zero", &|p| p.z_x = Scalar::from(0u64)),
+        ("z_x zero", &|made| {
+            made.proof_mut().z_x = Scalar::from(0u64)
+        }),
+        ("made whole on another base", &|made| {
+            *made = on_another_base.clone()
+        }),
     ];
     for (label, fault) in faults {
         assert_eq!(
@@ -838,6 +854,70 @@ fn a_faulty_certificate_never_leaves_the_maker() {
             "{label}"
         );
     }
+}
+
+/// A certificate of `seedelf` as a fault in the hash to the curve would
+/// leave it: the base h′ isn't h_S, and everything after it is made on h′
+/// as the maker makes it, m′ = [x_m]h′ and a proof whose challenge is its
+/// own commitments'. It agrees with itself, which is all a check on the
+/// maker's own base would see, and no reader takes its bytes.
+fn made_on_another_base(x: &SecretKey, x_m: &SecretKey, seedelf: &Seedelf) -> Certificate {
+    let good = seedelf.handle(x_m).unwrap();
+    let base = (good.register().generator() * Scalar::from(2u64)).to_affine();
+    let value = (G1Projective::from(base) * x_m.scalar()).to_affine();
+    let handle = Handle::from_value(seedelf.clone(), base, value);
+    let stated = statement(&handle);
+    let (k_x, k_m) = (Scalar::from(7u64), Scalar::from(11u64));
+    let t_x = (seedelf.register().generator() * k_x).to_affine();
+    let t_m = (G1Projective::from(base) * k_m).to_affine();
+    let c = scalar_mod_q(&challenge(&stated, &t_x, &t_m));
+    let made = Certificate::unchecked(
+        handle,
+        CertificateProof {
+            c,
+            z_x: k_x + c * x.scalar(),
+            z_m: k_m + c * x_m.scalar(),
+        },
+    );
+    assert!(made.verifies(), "it agrees with itself");
+    assert_eq!(
+        Certificate::from_bytes(seedelf.chain(), &made.to_bytes()).err(),
+        Some(Error::InvalidCertificate),
+        "and no reader takes it"
+    );
+    made
+}
+
+/// The one maker (gate 56h): `make` and `make_with` each hand everything to
+/// the checked maker, and no other code builds a certificate from a proof
+/// just made, so the fault test above, which calls the checked maker, holds
+/// the path the wallet runs.
+#[test]
+fn every_made_certificate_goes_through_the_checked_maker() {
+    let source = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/session/certificate.rs"),
+    )
+    .unwrap();
+    let source: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    for body in [
+        "pub fn make( spend: &SecretKey, messaging: &SecretKey, seedelf: &Seedelf, ) -> Result<Self, Error> { Self::make_with(spend, messaging, seedelf, &mut OsDraw) }",
+        "pub(crate) fn make_with( spend: &SecretKey, messaging: &SecretKey, seedelf: &Seedelf, draw: &mut dyn Draw, ) -> Result<Self, Error> { Self::make_checked(spend, messaging, seedelf, draw, &|_| {}) }",
+        "pub fn make(messaging: &SecretKey, certificate: &Certificate) -> Result<Self, Error> { Self::make_with(messaging, certificate, &mut OsDraw) }",
+        "pub(crate) fn make_with( messaging: &SecretKey, certificate: &Certificate, draw: &mut dyn Draw, ) -> Result<Self, Error> { Self::make_checked(messaging, certificate, draw, &|_| {}) }",
+    ] {
+        assert!(source.contains(body), "certificate.rs no longer reads `{body}`");
+    }
+    // A proof's responses are summed in one place each: the checked makers.
+    assert_eq!(source.matches("k_x + c * x").count(), 1);
+    assert_eq!(source.matches("k_m + c * x_m").count(), 1);
+    assert_eq!(source.matches("k + c * x_m").count(), 1);
+    // And each is read back, as its reader reads it, before it's returned.
+    assert!(source.contains(
+        "if Self::from_bytes(seedelf.chain(), &made.to_bytes()).as_ref() != Ok(&made) { return Err(Error::InvalidCertificate); } Ok(made)"
+    ));
+    assert!(source.contains(
+        "Ok(read) if read == made && read.check(certificate).is_ok() => Ok(made), _ => Err(Error::InvalidWithdrawal),"
+    ));
 }
 
 /// Never a spending proof (§21.4). A certificate's x half is a Schnorr
