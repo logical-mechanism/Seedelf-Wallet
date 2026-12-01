@@ -2120,6 +2120,13 @@ export class MessagingService {
   private withdrawnRemakes = new Map<string, { at: number | undefined; times: number }>();
   /** What each network's overview last read of its list record (`listShown`, L2), by unlock. */
   private shownList = new Map<NetworkName, { at: number; elsewhere: Set<string>; tooOften: Set<string>; listed: Set<string> }>();
+  /**
+   * How many posting runs are under way on each network (`postCertificateNow`), each holding the list's copy from its look at the
+   * queue to its answer's settlement: a lock's run meanwhile leaves that copy where it is (`forgetShown`, the 56h gate),
+   * and `leftHeld` names the networks whose copy it left so, for the run's end to let go.
+   */
+  private listsHeld = new Map<NetworkName, number>();
+  private leftHeld = new Set<NetworkName>();
   /** The contract's reading a viewless withdrawals' pass asked for (`readView`), by network: its unlock, when, and whether it runs. */
   private viewReads = new Map<NetworkName, { opened: number | undefined; at: number; running: boolean }>();
   /**
@@ -3042,10 +3049,10 @@ export class MessagingService {
       // The wallet's own certificates set right against it, this Seedelf's among them; a read that didn't reach the
       // list's end leaves it for the next sync.
       await this.askList(network);
-      if (read) await this.certifyNow(network, read);
+      if (read) await this.certifyNow(network, read, true);
     } else if (open) {
       // Off: its certificates withdrawn from the list (protocol.md §21.7, chunk 55's call 9), at once (W8).
-      if (await this.reconcile(network, pairKey(name, pair)).catch(quietly)) this.behind(this.postCertificates(network));
+      if (await this.reconcile(network, pairKey(name, pair)).catch(quietly)) this.behind(this.postAtPress(network));
       await this.alarmAsNeeded();
     }
     this.notify(network);
@@ -5183,12 +5190,25 @@ export class MessagingService {
   /**
    * The list read, then the wallet's own certificates set right, then one posted where it's due: what a sync's lane asks
    * for after it ends (`sync`), and a Seedelf's turn-on. A read that didn't reach the list's end leaves it all for the
-   * next sync.
+   * next sync. `press`: a Seedelf's turn-on, whose post goes at the press (§21.8), so it waits for the wallet's own rate
+   * limit before its lane (`postAtPress`); a sync's never waits.
    */
-  private async certifyNow(network: NetworkName, read?: ListRead): Promise<void> {
+  private async certifyNow(network: NetworkName, read?: ListRead, press = false): Promise<void> {
     const ended = read ?? (await this.readList(network));
     if (ended !== "ended") return;
-    if (await this.certify(network)) await this.postCertificates(network);
+    if (await this.certify(network)) await (press ? this.postAtPress(network) : this.postCertificates(network));
+  }
+
+  /**
+   * A press's own post, a Seedelf turned on or off at its switch (the 56h gate's worker lens): the wallet's own rate
+   * limit waited for before the post's lane, never in it (56e), as Show my Seedelf's is (`ownCertificate`). No lane
+   * waits on the limit, and a sync's lane spends it on the pool's pages first: while the pool was being caught up,
+   * the press's post was held back and left, with no word, for whichever lane came once the pages were read, minutes
+   * on, the Seedelf shown as on and reached by no writer.
+   */
+  private async postAtPress(network: NetworkName): Promise<void> {
+    await this.deps.relay(network).ready(POST_UNITS);
+    await this.postCertificates(network);
   }
 
   /**
@@ -5236,6 +5256,27 @@ export class MessagingService {
    * 410), a withdrawal alone goes, once the stop's hour is up (X-L7): the post is the probe, the switch on or off.
    */
   private async postCertificateNow(network: NetworkName, pin: PhrasePin): Promise<void> {
+    // The list's copy is this run's from here to its answer's settlement: a lock's run leaves it (`forgetShown`).
+    this.listsHeld.set(network, (this.listsHeld.get(network) ?? 0) + 1);
+    try {
+      await this.postHeld(network, pin);
+    } finally {
+      const left = (this.listsHeld.get(network) ?? 1) - 1;
+      if (left > 0) this.listsHeld.set(network, left);
+      else {
+        this.listsHeld.delete(network);
+        // The copy a lock's run left for this run: let go now, as that run would have, unless it has a write to make
+        // or the wallet is unlocked again.
+        if (this.leftHeld.delete(network)) {
+          const held = this.lists.get(network);
+          if (held && !held.dirty && (await this.deps.wallet.state().catch(() => "locked")) !== "unlocked") this.lists.delete(network);
+        }
+      }
+    }
+  }
+
+  /** `postCertificateNow`'s run. */
+  private async postHeld(network: NetworkName, pin: PhrasePin): Promise<void> {
     const stop = await this.stopOf(network);
     if (stop && stop.probe > this.mono()) return;
     if ((this.certificateAfter.get(network) ?? 0) > this.mono()) return;
@@ -5249,11 +5290,10 @@ export class MessagingService {
     const on = await this.isOn(network);
     const held = await this.listFor(network, pin);
     const now = this.deps.now();
-    // A clock set back since the queue's times were written holds nothing past its own spacing (W5).
-    if (this.clockBack(held, now)) {
-      held.dirty = true;
-      await this.writeList(network, held, false);
-    }
+    // A clock set back since the queue's times were written holds nothing past its own spacing (W5). And a copy with a
+    // write still to make, a settlement a lock caught (the 56h gate), is written before anything is decided on it.
+    if (this.clockBack(held, now)) held.dirty = true;
+    if (held.dirty) await this.writeList(network, held, false);
     const listing = (this.listingAfter.get(network) ?? 0) > this.mono();
     const head = held.queue.find((q) => q.after <= now && q.parked === undefined && (q.withdraw || (on && !stop && !listing)));
     if (!head) {
@@ -5487,7 +5527,9 @@ export class MessagingService {
     held.dirty = true;
     await this.writeList(network, held, false);
     if (again) await this.askList(network);
-    if (!held.queue.some((q) => q.withdraw)) {
+    // The mark goes only once the settlement is stored (the 56h gate): one the browser refused to write stays in
+    // memory, and the next run writes it before it looks at the queue.
+    if (!held.dirty && !held.queue.some((q) => q.withdraw)) {
       await this.unmarkIfDone(network, held);
       // The last withdrawal gone: the alarm, which ran on for it, stops where nothing else needs it.
       if (head.withdraw) await this.alarmAsNeeded();
@@ -8392,8 +8434,21 @@ export class MessagingService {
     this.shownList.clear();
     // The list record's copy names the wallet's own Seedelfs too (its pairs, intents, queue and notes; 56e's review,
     // F2): let go where it's written. One with a write still to make stays, for the next unlock of its phrase to write
-    // (`listFor`), since its queue may hold what no other record does.
-    for (const [network, held] of this.lists) if (!held.dirty) this.lists.delete(network);
+    // (`listFor`), since its queue may hold what no other record does. So does one a posting run holds (the 56h gate's
+    // worker lens): its post's answer, come after this, settles on that copy, which then has a write to make; let go
+    // here, the answer settled on a copy nothing kept, and the entry was posted again after the unlock. The run's end
+    // lets it go where it has none (`postCertificateNow`).
+    for (const [network, held] of this.lists) {
+      if (held.dirty) continue;
+      if (this.listsHeld.get(network)) this.leftHeld.add(network);
+      else this.lists.delete(network);
+    }
+    // And what memory alone keeps of the wallet's own pairs, each good for one unlock or one worker at most: its own
+    // m_S for each (by phrase), what the relay said it holds, the presses waiting for a pass, the remakes counted.
+    this.values.clear();
+    this.confirmed.clear();
+    this.pressedOn.clear();
+    this.withdrawnRemakes.clear();
   }
 
   /** Holds a copy of `inbox` as read or written in unlock `at`, for the overview (O8). */
