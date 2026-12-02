@@ -3,7 +3,9 @@
 // part before it carried forward, an output of ADA alone to the wallet's own register (1.6.0, item 10b: "chain where
 // needed", the owner, 2026-10-21). giveme.my witnesses only what's on the ledger (Collateral-Provider's
 // WALLET_INTEGRATION.md, *Chained transactions*), so such a part waits until the one before it is in a block, then
-// goes as Send sends any (script-spend.ts `send`): giveme.my, the one-time key, Koios.
+// goes as Send sends any (script-spend.ts `send`): giveme.my, the one-time key, Koios. Under the account's collateral
+// (chunk 58) giveme.my isn't asked, and the part waits all the same: Koios answers from several nodes, and one whose
+// mempool hasn't the part before yet refuses it, which stops the rest of the payment (`step`).
 //
 // The parts that wait are held in session storage (`seedelf.waiting.<network>`), each kept under its own key so a new
 // review never takes it, and what they spend reserved (spent.ts) so nothing else builds on it: both written before

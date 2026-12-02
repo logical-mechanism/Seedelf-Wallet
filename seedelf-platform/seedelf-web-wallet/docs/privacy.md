@@ -124,8 +124,8 @@ A Seedelf is linked to whatever pays for it.
 - Parts that pay their own fee go one right after another.
 - A part with no ADA of its own to pay with (bundles of tokens being made private, say) spends what the part before carried forward: an output of ADA alone back into the private balance. So the chain shows the parts are one payer's, as they were anyway. The carry's history is the part before's (*Co-spending*).
 - A carry no later part spends stays in the private balance as change does, and the review counts it as change: a funding's note names it among the private change tied to the one-time account.
-- giveme.my witnesses only inputs on the ledger, so such a part waits until the one before is in a block, and the wallet sends it then, while it's unlocked (*Network*). A lock stops the rest, and what they'd have spent stays in the private balance.
-- Each part asks giveme.my and the Cardano server as any private spend does.
+- giveme.my witnesses only inputs on the ledger, so such a part waits until the one before is in a block, and the wallet sends it then, while it's unlocked (*Network*). It waits under your account's collateral too: the Cardano server may send it through a node that hasn't seen the part before yet. A lock stops the rest, and what they'd have spent stays in the private balance.
+- Each part asks giveme.my (unless your account's collateral goes up) and the Cardano server as any private spend does.
 
 ### Sending from the public account
 
@@ -289,7 +289,7 @@ A phrase can have more than one public account (CIP-1852 accounts), and the wall
 ### The public account's collateral
 
 - **It's put up by what the account signs anyway** (a Seedelf the account pays for), and by private spends only if you choose so in Settings, Collateral (rule 2). By default giveme.my lends its own, so no collateral of yours tags a private spend. Setting one by payment is a 5 ₳ payment from the account to itself, in the open.
-- **Put up for private spends,** it's in each one on chain, beside the private UTxOs it spends and the change it leaves: anyone can tie them to the account, as they can money made private from it. The account goes up whichever is shown when the review is built. The wallet records the tie in the change's history, so a later review says so when it spends that money with another account's. A private session funded so is tied to the account through its funding, and its collateral comes back with the rest; its return's history doesn't carry that tie yet. A box brought back from Lovejoin so is tied to the account as one it pays for is.
+- **Put up for private spends,** it's in each one on chain, beside the private UTxOs it spends and the change it leaves: anyone can tie them to the account, as they can money made private from it. The account goes up whichever is shown when the review is built. The wallet records the tie in the change's history, so a later review says so when it spends that money with another account's. A private session funded so is tied to the account through its funding: its collateral comes back with the rest, and what comes back from it, and a box it put into Lovejoin that no mix has moved since, carry the account in their history too. A box brought back from Lovejoin so is tied to the account as one it pays for is.
 - **giveme.my can't help everywhere:** it doesn't serve places US sanctions cover as a whole, and it can be down. Your account's collateral needs no service, so private spends still go.
 
 ### Staking and voting

@@ -86,7 +86,7 @@ import type {
   TokenQuantity,
   UnsentWhy,
 } from "../shared/rpc";
-import { merged, sessionClass, type HistoryClass } from "../shared/histories";
+import { madePrivate, merged, sessionClass, type HistoryClass } from "../shared/histories";
 import {
   DEFAULT_PREFERENCES,
   isLovejoinDelay,
@@ -535,6 +535,12 @@ interface SessionRecord {
   /** A site's private session (private CIP-30), rather than a swap. */
   site?: { origin: string };
   /**
+   * The public accounts whose collateral one of its fundings or top-ups put up, where Settings had the account's for
+   * private spends (chunk 58): each is beside it on chain, so what comes back from it carries that account in its
+   * history too (`sessionTied`). None: giveme.my's, as every session's before.
+   */
+  ties?: number[];
+  /**
    * A funding of it paid COLLATERAL_TAIL_RESERVE beside its collateral, for that collateral to be mixed on its way
    * into a 5 ₳ pool when it comes back (the owner, 2026-10-23, tailReserve): its boxes are counted on what's left
    * after it (ChainWay `collateralReserve`).
@@ -720,6 +726,8 @@ interface KeptFunding extends SessionOutSummary {
   builtAt: number;
   /** Signed as sent, once a submit went unanswered: Send sends it again as it is (pending.ts writeAhead). */
   sentCbor?: string;
+  /** The account's collateral it puts up, where Settings has it (chunk 58): Send signs for it, and the session is tied. */
+  own?: OwnCollateral;
 }
 
 interface KeptTx {
@@ -1318,6 +1326,14 @@ function collateralStandIn(address: string, keyHash: string): KoiosUtxo {
     is_spent: false,
   };
   return row;
+}
+
+/**
+ * Session `index`'s history where its fundings' collateral was the account's (chunk 58): the session's, with each of
+ * those public accounts, beside it on chain.
+ */
+export function sessionTied(index: number, ties: readonly number[]): HistoryClass {
+  return merged([sessionClass(index), ...ties.map(madePrivate)]);
 }
 
 /**
@@ -2576,6 +2592,8 @@ export class SessionService {
         s.txs = s.txs.filter((x) => x.txHash !== txHash || !x.unsent);
         if (!s.txs.some((x) => x.txHash === txHash)) s.txs.push(out);
         if (built.tailReserved) s.collateralReserve = true;
+        // Under the account's collateral, the session is tied to that account too (chunk 58).
+        if (built.own) s.ties = [...new Set([...(s.ties ?? []), built.own.account])];
       });
       // Looked for until it lands, as a funding is (runAll, final review F13).
       await this.deps.alarm?.start().catch(() => undefined);
@@ -5429,7 +5447,7 @@ export class SessionService {
     await this.deps.lovejoin?.restBack(network, built.index).catch((e: unknown) => {
       if (isTrap(e)) throw e;
     });
-    const written = await (this.deps.activity?.sent(network, pending, built, this.turnPin) ?? Promise.resolve()).then(
+    const written = await (this.deps.activity?.sent(network, pending, await this.tiedBack(network, built), this.turnPin) ?? Promise.resolve()).then(
       () => true,
       () => false,
     );
@@ -5462,7 +5480,7 @@ export class SessionService {
       if (!t.confirmed || !t.summary) continue;
       const pending: PendingTx = { kind: "session-back", network, txHash: t.txHash, submittedAt: t.at, confirmations: null };
       try {
-        await this.deps.activity?.sent(network, pending, t.summary, this.turnPin);
+        await this.deps.activity?.sent(network, pending, await this.tiedBack(network, t.summary), this.turnPin);
         written.add(t.txHash);
       } catch {
         // Tried again at the next reading.
@@ -5708,7 +5726,7 @@ export class SessionService {
       submittedAt: this.deps.now(),
       confirmations: null,
     };
-    const written = await (this.deps.activity?.sent(network, last, pending.summary, this.turnPin) ?? Promise.resolve()).then(
+    const written = await (this.deps.activity?.sent(network, last, await this.tiedBack(network, pending.summary), this.turnPin) ?? Promise.resolve()).then(
       () => true,
       () => false,
     );
@@ -6366,7 +6384,12 @@ export class SessionService {
    * is sent, and how many there are when there's more than one (`parts`). A part missing from Send's keeping is a
    * stale review, as a funding missing is.
    */
-  private async fundingRecords(network: NetworkName, index: number, key: string, first: Kept): Promise<Pick<SessionRecord, "txs" | "parts">> {
+  private async fundingRecords(
+    network: NetworkName,
+    index: number,
+    key: string,
+    first: Kept,
+  ): Promise<Pick<SessionRecord, "txs" | "parts" | "ties">> {
     const hashes = first.partHashes?.length ? first.partHashes : [first.txHash];
     const txs: RecordedTx[] = [];
     for (const [i, hash] of hashes.entries()) {
@@ -6374,7 +6397,8 @@ export class SessionService {
       if (!kept || kept.txHash !== hash || kept.network !== network) throw new StaleReviewError(t("sess.outNotReady"));
       txs.push(await this.outRecord(network, index, hash, kept.txCbor));
     }
-    return { txs, ...(hashes.length > 1 ? { parts: hashes.length } : {}) };
+    // Every part puts up the same account's collateral, the first's (buildFunding).
+    return { txs, ...(hashes.length > 1 ? { parts: hashes.length } : {}), ...(first.own ? { ties: [first.own.account] } : {}) };
   }
 
   /**
@@ -6609,6 +6633,25 @@ export class SessionService {
       if (book.next <= index) await this.save(network, { ...book, next: index + 1 });
       throw new StaleReviewError(t("sess.indexUsed"));
     }
+  }
+
+  /**
+   * The public accounts each session on `network` is tied to by the collateral its fundings put up (`ties`, chunk 58),
+   * for Lovejoin's way back of a box one deposited, unmixed since. From the device alone.
+   */
+  async ties(network: NetworkName): Promise<Map<number, number[]>> {
+    return new Map((await this.book(network)).sessions.flatMap((s) => (s.ties?.length ? [[s.index, s.ties] as const] : [])));
+  }
+
+  /**
+   * A return's summary as its history is written (activity.ts `sent`): with the session's history and the accounts its
+   * fundings' collateral tied it to, where there are any (chunk 58); as it is otherwise, which activity reads as the
+   * session's alone.
+   */
+  private async tiedBack<T extends { index?: number }>(network: NetworkName, summary: T): Promise<T> {
+    if (typeof summary?.index !== "number") return summary;
+    const ties = (await this.ties(network)).get(summary.index);
+    return ties ? { ...summary, origin: sessionTied(summary.index, ties) } : summary;
   }
 
   private async book(network: NetworkName): Promise<Book> {

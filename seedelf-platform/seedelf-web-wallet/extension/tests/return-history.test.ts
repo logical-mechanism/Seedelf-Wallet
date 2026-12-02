@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { Collateral } from "../src/background/collateral";
 import type { KoiosUtxo } from "../src/background/koios";
 import { Minswap } from "../src/background/minswap";
-import { SessionService } from "../src/background/sessions";
+import { SessionService, sessionTied } from "../src/background/sessions";
 import { txIdOf } from "./fixtures/cbor";
 import { sessionSwap, testBalances, vectors } from "./fakes";
 import { pastSpent } from "./swap-session";
@@ -195,6 +195,32 @@ describe("a session's return Koios didn't answer (independent review M7)", () =>
     await t.sessions.list("preprod", true);
     expect(await classOf(t, review.txHash)).toEqual({ id: "session:0", origin: "session" });
     expect((await recorded(t, review.txHash))!.summary).toBeUndefined();
+  });
+
+  // Chunk 58: a session funded under the public account's collateral is tied to that account on chain, so what comes
+  // back from it carries the account in its history too.
+  it("carries the accounts its fundings' collateral tied it to", async () => {
+    const t = await unlocked();
+    await t.store.set("sessions.preprod", {
+      next: 1,
+      sessions: [
+        {
+          index: 0,
+          ownStake: true,
+          createdAt: t.clock.now,
+          txs: [{ kind: "out", txHash: OUT, at: t.clock.now, confirmed: true }],
+          site: { origin: "https://example.org" },
+          ties: [0],
+        },
+      ],
+    });
+    t.koios.addedToAccounts.push(atSession(OUT, 0, "40000000"), atSession(OUT, 1, "5000000"));
+    const review = await t.sessions.backBuild("preprod", 0, true);
+    await t.sessions.backSubmit("preprod", review.txHash);
+    t.koios.spent.add(`${OUT}#0`).add(`${OUT}#1`);
+    await t.sessions.list("preprod", true);
+    expect(await classOf(t, review.txHash)).toEqual(sessionTied(0, [0]));
+    expect(sessionTied(0, [0]).id).toBe("public:0+session:0");
   });
 });
 

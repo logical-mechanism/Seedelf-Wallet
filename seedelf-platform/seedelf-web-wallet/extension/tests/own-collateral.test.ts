@@ -224,3 +224,19 @@ describe("a box's way back under the account's collateral (chunk 58)", CHAINS, (
     expect(entry?.origin?.id.split("+")).toContain("public:0");
   });
 });
+
+describe("a private session funded under the account's collateral (chunk 58)", () => {
+  it("records the account it's tied to, signed with giveme.my asked nothing", async () => {
+    const t = await unlocked();
+    await setAside(t);
+    await t.deps.preferences.set({ privateCollateral: "account" });
+    const review = await t.sessions.siteOutBuild("preprod", "https://example.org", "10000000", []);
+    expect(review.collateralAccount).toBe(0);
+    await t.sessions.siteOutSubmit("preprod", review.txHash, "https://example.org");
+    expect(t.collateral.asked).toHaveLength(0);
+    expect(t.koios.submitted).toHaveLength(1);
+    const book = (await t.store.get<{ sessions: Array<{ index: number; ties?: number[] }> }>("sessions.preprod"))!;
+    expect(book.sessions.find((s) => s.index === review.index)?.ties).toEqual([0]);
+    expect(await t.sessions.ties("preprod")).toEqual(new Map([[review.index, [0]]]));
+  });
+});

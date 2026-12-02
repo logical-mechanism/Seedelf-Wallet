@@ -1707,6 +1707,11 @@ export interface LovejoinDeps extends ScriptSpendDeps {
    */
   sessionIndices?: (network: NetworkName) => Promise<number[]>;
   /**
+   * The public accounts each private session on `network` is tied to by its fundings' collateral (sessions.ts `ties`,
+   * chunk 58): a box one deposited, unmixed since, comes back carrying them too. None: no session is.
+   */
+  sessionTies?: (network: NetworkName) => Promise<Map<number, number[]>>;
+  /**
    * The token pools the wallet reads on `network` beside the classic pool:
    * every shown pool discovery has found, from the device, with no request
    * (chunk 34's 34c). The same for every wallet, so no read names a pool of
@@ -8251,6 +8256,8 @@ export class LovejoinService {
     const before = await this.read(network);
     const told = before.origins?.[box.txHash];
     const oneTime = told && !told.public && mixedFor(told, poolOf(box)) === false ? await this.oneTimeKeys(network) : new Map<string, number>();
+    // The accounts a session's fundings' collateral tied it to (chunk 58), for a box it deposited, unmixed since.
+    const sessionTies = (await this.deps.sessionTies?.(network).catch(() => undefined)) ?? new Map<number, number[]>();
     let origin: HistoryClass | undefined;
     await this.update(network, (s) => {
       const time = takeDue(s, due, pool.id);
@@ -8278,7 +8285,7 @@ export class LovejoinService {
       const own = mixedBoxOf(s, box)
         ? mixedBox(built.txHash)
         : session !== undefined
-          ? merged([boxFrom(built.txHash), sessionClass(session)])
+          ? merged([boxFrom(built.txHash), sessionClass(session), ...(sessionTies.get(session) ?? []).map(madePrivate)])
           : deposited !== undefined || ownMixOf(s, box)
             ? boxFrom(built.txHash)
             : unplacedBox(built.txHash);
