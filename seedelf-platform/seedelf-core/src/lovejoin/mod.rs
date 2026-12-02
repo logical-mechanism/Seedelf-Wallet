@@ -1157,6 +1157,11 @@ fn mix_with(
                 .disclosed_signer(Hash::new(COLLATERAL_HASH)),
         };
         let built = tx.build_conway_raw().context("Failed To Build The Mix")?;
+        // The payer's own collateral states what it stakes (total_collateral.rs).
+        let built = match collateral {
+            MixCollateral::Own(c) => crate::total_collateral::patch(built, c.lovelace)?,
+            MixCollateral::Giveme => built,
+        };
         let reward = budgets.and_then(|b| b.withdraw(0)).unwrap_or(DRAFT_BUDGET);
         withdraw.patch(built, units(reward), &params.cost_model_v3)
     };
@@ -1747,6 +1752,13 @@ fn withdraw_declaring(
             let built = tx
                 .build_conway_raw()
                 .context("Failed To Build The Withdraw")?;
+            // A key's own collateral states what it stakes (total_collateral.rs):
+            // the paying account's, or the one lent to a box's own way back.
+            let built = match (payer, collateral, lent) {
+                (Some(_), Some(c), _) => crate::total_collateral::patch(built, c.lovelace)?,
+                (None, _, Some(c)) => crate::total_collateral::patch(built, c.coin.lovelace)?,
+                _ => built,
+            };
             let reward = budgets.and_then(|b| b.withdraw(0)).unwrap_or(DRAFT_BUDGET);
             WithdrawZero::new(
                 &protocol.mix_logic_hash,

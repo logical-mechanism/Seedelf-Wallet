@@ -185,6 +185,10 @@ fn puts_up_the_accounts(kind: &str, built: &Value) {
         "{kind}"
     );
     assert_eq!(back.value().coin(), 5_000_000 - total * 3 / 2, "{kind}");
+    // And the body states what that collateral stakes, 3/2 of the fee: so the ledger refuses the transaction, before
+    // any script runs, if the UTxO holds anything but the 5 ₳ the wallet was told (core's total_collateral.rs;
+    // 1.11.0's release review, three lenses). Without it, the ledger took whatever the UTxO really held less the return.
+    assert_eq!(tx.total_collateral(), Some(total * 3 / 2), "{kind}");
 
     let signed = sign(built, set_aside(5_000_000)).unwrap();
     assert_eq!(signed.tx_hash, built["txHash"].as_str().unwrap(), "{kind}");
@@ -246,6 +250,12 @@ fn without_it_giveme_my_puts_up_the_collateral_as_before() {
         let bytes = hex::decode(built["txCbor"].as_str().unwrap()).unwrap();
         let signers = build::required_signers(&bytes).unwrap();
         assert!(signers.contains(&Hash::new(COLLATERAL_HASH)), "{kind}");
+        // giveme.my's form is as it was: no total collateral (giveme.my checks the chain itself before it signs).
+        assert_eq!(
+            MultiEraTx::decode(&bytes).unwrap().total_collateral(),
+            None,
+            "{kind}"
+        );
         // And Send's signing with the account's collateral refuses it: it isn't put up.
         let err = sign(&built, set_aside(5_000_000)).unwrap_err().to_string();
         assert!(
@@ -255,16 +265,22 @@ fn without_it_giveme_my_puts_up_the_collateral_as_before() {
     }
 }
 
-/// Applied once the UTxOs are picked, by their guessed fee with giveme.my's collateral, the account's must never
-/// cost more, or a spend picked to pay would be short (`with_own_collateral`).
+/// Applied once the UTxOs are picked, by their guessed fee with giveme.my's collateral (`with_own_collateral`). The
+/// account's form is one required signer shorter (30 bytes), 28 longer in its return's base address, and 6 longer for
+/// the total collateral it states: 4 bytes more at most, far inside what the guess leaves over, so a spend picked to
+/// pay still pays. A fee is rounded up to an even figure, hence the one lovelace.
 #[test]
-fn the_accounts_collateral_never_costs_more_than_givemes() {
+fn the_accounts_collateral_costs_four_bytes_more_than_givemes_at_most() {
+    let per_byte = params()["min_fee_a"].as_u64().unwrap();
     let lent = requests(None);
     let own = requests(Some(set_aside(5_000_000)));
     for ((kind, giveme), (_, own)) in lent.into_iter().zip(own) {
         let giveme = fee(&build(kind, giveme).unwrap(), "size");
         let own = fee(&build(kind, own).unwrap(), "size");
-        assert!(own <= giveme, "{kind}: {own} > {giveme}");
+        assert!(
+            own <= giveme + 4 * per_byte + 1,
+            "{kind}: {own} > {giveme} + 4 bytes"
+        );
     }
 }
 

@@ -2612,10 +2612,12 @@ pub mod api {
 
     /// `spend` with `own`, Settings' "your account's" collateral (chunk 58: the public account's set-aside 5 ₳), put
     /// up in place of giveme.my's (`ScriptSpend::with_collateral`); as it is with none. Applied once the UTxOs are
-    /// picked, which their guessed fee did with giveme.my's: the account's never costs more, one required signer
-    /// fewer (30 bytes) against a return address at most 28 bytes longer, while the amount comes back in as few bytes
-    /// (under 4,294 ₳), so what pays with giveme.my's pays with it (`own_collateral_test.rs`). It must also cover 3/2
-    /// of the fee and come back as an output (`build::is_collateral_short`), which the finished spend checks.
+    /// picked, which their guessed fee did with giveme.my's. The account's form is one required signer shorter (30
+    /// bytes), at most 28 bytes longer in its return's address, and 6 longer for the total collateral it states
+    /// (core's `total_collateral`), while the amount comes back in as few bytes (under 4,294 ₳): 4 bytes more at
+    /// most, about 180 lovelace, far inside what the guess leaves over (its budgets run about 1.3× what the scripts
+    /// use), so what was picked to pay with giveme.my's pays with it (`own_collateral_test.rs`). It must also cover
+    /// 3/2 of the fee and come back as an output (`build::is_collateral_short`), which the finished spend checks.
     pub(crate) fn with_own_collateral(
         spend: ScriptSpend,
         own: Option<&PathedUtxo>,
@@ -6064,9 +6066,16 @@ pub mod api {
     /// path sign, and giveme.my is asked nothing. Refused unless this wallet
     /// built it with that one-time key (a required signer, which only the
     /// Seedelf key derives from the seed), its one collateral is `collateral`,
-    /// which it doesn't spend, the account's key is no required signer, and
-    /// `collateral` is under the account's key at its path: so the account's
-    /// key signs a spend of the wallet's own, for its collateral alone.
+    /// which it doesn't spend, every input it spends is a contract's
+    /// (`build::spends_scripts_alone`), the account's key is no required
+    /// signer, and `collateral` is under the account's key at its path. So the
+    /// account's key signs a spend of the wallet's own, and its signature
+    /// moves nothing of the account's but that collateral, which states what
+    /// it stakes (core's `total_collateral`): 3/2 of the fee, and the ledger
+    /// refuses the transaction if the UTxO holds anything but what the wallet
+    /// was told. (A certificate, a withdrawal or a native script's mint naming
+    /// that key isn't looked for: no builder adds one, and none moves the
+    /// account's money.)
     pub fn sign_script_spend_own(
         sk: impl Borrow<Scalar>,
         account: &CardanoAccount,
@@ -6101,6 +6110,11 @@ pub mod api {
         }
         if inputs.contains(&set_aside) {
             bail!("This transaction spends the account's set-aside collateral");
+        }
+        // Every input is a contract's (each carries its spend redeemer, which the ledger refuses on a key's UTxO), so
+        // the account's signature spends nothing of the account's, whatever transaction this is handed.
+        if !build::spends_scripts_alone(&bytes)? {
+            bail!("This transaction spends something that isn't a contract's");
         }
         let account_key = account.private_key(role, index)?.to_ed25519_private_key();
         let signed = build::add_witnesses(

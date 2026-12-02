@@ -10,6 +10,7 @@ pub mod note;
 pub mod orders;
 pub mod references;
 pub mod staking;
+pub mod total_collateral;
 pub mod transaction;
 pub mod utxos;
 pub mod withdraw_zero;

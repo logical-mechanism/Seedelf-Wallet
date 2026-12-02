@@ -217,13 +217,18 @@ pub fn value_size(output: &Output) -> u64 {
     size
 }
 
-/// What's patched into a built transaction, since Pallas can stage neither:
-/// staking (certificates, a withdrawal; see [`Staking::patch`]) and a note
-/// ([`Note::patch`]).
+/// What's patched into a built transaction, since Pallas can stage none of
+/// them: staking (certificates, a withdrawal; see [`Staking::patch`]), a note
+/// ([`Note::patch`]), and the total collateral of a key's own collateral
+/// ([`crate::total_collateral::patch`]).
 #[derive(Clone, Copy)]
 pub(crate) struct Patches<'a> {
     staking: &'a Staking,
     note: Option<&'a Note>,
+    /// What a key's own collateral input holds, as its builder read it: the
+    /// transaction then states its total collateral. `None` for giveme.my's
+    /// collateral, and for a transaction with none.
+    collateral: Option<u64>,
 }
 
 impl<'a> Patches<'a> {
@@ -232,10 +237,22 @@ impl<'a> Patches<'a> {
         Patches {
             staking,
             note: None,
+            collateral: None,
         }
     }
 
+    /// And the total collateral, where `lovelace` is what a key's own
+    /// collateral input holds; as it was with `None`.
+    pub(crate) fn own_collateral(mut self, lovelace: Option<u64>) -> Self {
+        self.collateral = lovelace;
+        self
+    }
+
     fn apply(&self, built: BuiltTransaction) -> Result<BuiltTransaction> {
+        let built = match self.collateral {
+            Some(lovelace) => crate::total_collateral::patch(built, lovelace)?,
+            None => built,
+        };
         let built = self.staking.patch(built)?;
         match self.note {
             Some(note) => note.patch(built),
@@ -865,7 +882,11 @@ pub fn account_send_many(
         params,
         available,
         recipients,
-        Patches { staking, note },
+        Patches {
+            staking,
+            note,
+            collateral: None,
+        },
         change_addr,
         SEND_SHORT,
         invalid_hereafter,
@@ -1230,13 +1251,16 @@ pub fn collateral_output(addr: Address, fee: u64) -> Result<Output> {
 }
 
 /// The collateral key's signature in giveme.my's answer, `{ "witness": hex }`:
-/// the witness's last 64 bytes.
+/// the witness's last 64 bytes. An answer that holds none is refused without
+/// being shown: whoever answers at giveme.my's name chooses its words, and a
+/// refusal that printed them would carry a stranger's message to the user
+/// (1.11.0's release review, its last look, F5).
 pub fn collateral_signature(answer: &Value) -> Result<[u8; 64]> {
     let witness = answer
         .get("witness")
         .and_then(Value::as_str)
         .filter(|w| w.len() >= 128)
-        .with_context(|| format!("The collateral service answered unexpectedly: {answer}"))?
+        .context("The collateral service's answer isn't its signature")?
         .as_bytes();
     hex::decode(&witness[witness.len() - 128..])
         .context("The collateral service's witness isn't hex")?
@@ -1319,6 +1343,36 @@ pub fn collateral_and_inputs(tx_cbor: &[u8]) -> Result<(Vec<OutPoint>, Vec<OutPo
         pairs(&mut body.collateral.iter().flat_map(|c| c.iter())),
         pairs(&mut body.inputs.iter()),
     ))
+}
+
+/// Whether every input `tx_cbor` spends carries a spend redeemer of its own.
+/// Each is then a script's: the ledger refuses a redeemer on a key's UTxO
+/// (an extra redeemer), and the body's script data hash holds the redeemers,
+/// so none can be added or dropped once it's signed. A key's signature on
+/// such a transaction spends nothing of that key's.
+pub fn spends_scripts_alone(tx_cbor: &[u8]) -> Result<bool> {
+    let tx = conway::Tx::decode_fragment(tx_cbor)
+        .map_err(|e| anyhow::anyhow!("The transaction isn't a Conway transaction: {e}"))?;
+    let inputs = tx.transaction_body.inputs.iter().count();
+    let mut spent: BTreeSet<u32> = BTreeSet::new();
+    match &tx.transaction_witness_set.redeemer {
+        None => {}
+        Some(conway::Redeemers::List(redeemers)) => {
+            for redeemer in redeemers.iter() {
+                if redeemer.tag == conway::RedeemerTag::Spend {
+                    spent.insert(redeemer.index);
+                }
+            }
+        }
+        Some(conway::Redeemers::Map(redeemers)) => {
+            for (key, _) in redeemers.iter() {
+                if key.tag == conway::RedeemerTag::Spend {
+                    spent.insert(key.index);
+                }
+            }
+        }
+    }
+    Ok(spent.len() == inputs && spent.iter().all(|index| (*index as usize) < inputs))
 }
 
 /// The execution budgets measured by redeemer, by Ogmios or in the wallet
@@ -1776,6 +1830,35 @@ impl ScriptSpend {
         self.with_account(key, &[], collateral)
     }
 
+    /// Sends the account's collateral back to `addr` rather than to where it
+    /// sat: another address of the same key on this network. The CLI's
+    /// External Wallet uses it: what sat at its earlier address, with a shared
+    /// staking key, comes back with none. Needs [`Self::with_account`] first.
+    pub fn collateral_back_to(mut self, addr: Address) -> Result<Self> {
+        let network_flag = self.chain.network_flag;
+        let account = self
+            .account
+            .as_mut()
+            .context("Only an account's collateral comes back to an address of its own")?;
+        let key = |a: &Address| match a {
+            Address::Shelley(s) => match s.payment() {
+                pallas_addresses::ShelleyPaymentPart::Key(k) => Some(*k),
+                pallas_addresses::ShelleyPaymentPart::Script(_) => None,
+            },
+            _ => None,
+        };
+        if !is_on_correct_network(addr.clone(), network_flag)
+            || key(&addr).is_none()
+            || key(&addr) != key(&account.collateral_addr)
+        {
+            bail!(
+                "A collateral comes back only to an address of the key that put it up, on this network"
+            );
+        }
+        account.collateral_addr = addr;
+        Ok(self)
+    }
+
     /// Sends what's left after the outputs and the fee to `addr`, an address
     /// on this network ([`is_payable_address`], which the caller checks),
     /// instead of back into the contract: everything, for sending the lot,
@@ -1931,8 +2014,11 @@ impl ScriptSpend {
             .context("Failed To Build The Draft Transaction")
     }
 
+    /// The staking patch, and the total collateral where an account's own
+    /// collateral goes up.
     fn patches(&self) -> Patches<'_> {
         Patches::staking(&self.staking)
+            .own_collateral(self.account.as_ref().map(|a| a.collateral_lovelace))
     }
 
     /// The unsigned transaction, with the budgets Ogmios measured on the
@@ -6196,7 +6282,7 @@ impl AccountMint {
     /// [`DRAFT_BUDGET`], and the fee is the estimate.
     pub fn draft(&self) -> Result<BuiltTransaction> {
         let fee = self.estimate()?.fee.total;
-        built_with(self.stage(fee, None)?, Patches::staking(&self.staking))
+        built_with(self.stage(fee, None)?, self.patches()?)
     }
 
     /// The unsigned transaction, with the policy's measured budget and the
@@ -6233,6 +6319,13 @@ impl AccountMint {
             .len()
     }
 
+    /// The staking patch, and the total collateral: the collateral is the
+    /// account's own.
+    fn patches(&self) -> Result<Patches<'_>> {
+        let (lovelace, _) = assets_of(vec![self.collateral.clone()])?;
+        Ok(Patches::staking(&self.staking).own_collateral(Some(lovelace)))
+    }
+
     fn settle(&self, budgets: &Budgets) -> Result<FinalAccountMint> {
         let budget = budgets
             .mint(0)
@@ -6247,14 +6340,14 @@ impl AccountMint {
         )?;
         let (fee, staged) = settle(
             self.signers(),
-            Patches::staking(&self.staking),
+            self.patches()?,
             |size| even(linear_fee(&self.chain.params, size) + compute + script_reference),
             |fee| self.stage(fee, Some(budgets)),
         )?;
         let (change_lovelace, change_tokens) = self.change(fee)?;
         let change_outputs = staged.outputs.as_ref().map_or(0, Vec::len) - 1;
         Ok(FinalAccountMint {
-            tx: built_with(staged, Patches::staking(&self.staking))?,
+            tx: built_with(staged, self.patches()?)?,
             fee: ScriptFee {
                 size: fee - compute - script_reference,
                 compute,
