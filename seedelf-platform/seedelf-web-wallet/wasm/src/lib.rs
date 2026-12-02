@@ -112,7 +112,7 @@ pub mod api {
         pub invalid_hereafter: Option<u64>,
     }
 
-    #[derive(Deserialize, Clone)]
+    #[derive(Deserialize, Clone, Debug)]
     pub struct PathedUtxo {
         pub utxo: UtxoResponse,
         /// 0 = receive chain, 1 = change chain.
@@ -1381,7 +1381,7 @@ pub mod api {
         let one_time = one_time_key(sk, &new_seed());
         let spend = ScriptSpend::new(chain, merge, &owner, key_hash(&one_time))?
             .with_account(key, rows, collateral)?;
-        let built = prove_with(sk, spend)?.measure_locally(known)?;
+        let built = prove_with(sk, spend, None)?.measure_locally(known)?;
         let session_key = accounts
             .private_key(Role::Receive, index)?
             .to_ed25519_private_key();
@@ -2456,6 +2456,11 @@ pub mod api {
         /// Each UTxO's history: a stealth mint takes received money first.
         #[serde(default)]
         pub classes: Classes,
+        /// Settings' "your account's" collateral for private spends (chunk 58): the public account's set-aside
+        /// UTxO with its key's path, put up in place of giveme.my's ([`with_own_collateral`]); `signScriptSpendOwn`
+        /// signs for it at Send. None for giveme.my's.
+        #[serde(default)]
+        pub own_collateral: Option<PathedUtxo>,
         /// The one-time key's seed from the draft (hex). The draft draws it.
         pub seed: Option<String>,
         /// Ogmios's answer to evaluating the draft.
@@ -2592,10 +2597,33 @@ pub mod api {
         Ok(())
     }
 
-    /// Proves every input of `spend` with `sk`, bound to its one-time key.
-    fn prove_with(sk: impl Borrow<Scalar>, spend: ScriptSpend) -> Result<ScriptSpend> {
+    /// Proves every input of `spend` with `sk`, bound to its one-time key, with `own` put up as its collateral in place
+    /// of giveme.my's when it's given ([`with_own_collateral`]). Every Seedelf spend a request asks for is proven
+    /// here, so none can leave the choice out.
+    fn prove_with(
+        sk: impl Borrow<Scalar>,
+        spend: ScriptSpend,
+        own: Option<&PathedUtxo>,
+    ) -> Result<ScriptSpend> {
         let sk = sk.borrow();
-        spend.proven(|register, vkh| schnorr::create_proof(register.clone(), *sk, vkh.to_string()))
+        with_own_collateral(spend, own)?
+            .proven(|register, vkh| schnorr::create_proof(register.clone(), *sk, vkh.to_string()))
+    }
+
+    /// `spend` with `own`, Settings' "your account's" collateral (chunk 58: the public account's set-aside 5 ₳), put
+    /// up in place of giveme.my's (`ScriptSpend::with_collateral`); as it is with none. Applied once the UTxOs are
+    /// picked, which their guessed fee did with giveme.my's: the account's never costs more, one required signer
+    /// fewer (30 bytes) against a return address at most 28 bytes longer, while the amount comes back in as few bytes
+    /// (under 4,294 ₳), so what pays with giveme.my's pays with it (`own_collateral_test.rs`). It must also cover 3/2
+    /// of the fee and come back as an output (`build::is_collateral_short`), which the finished spend checks.
+    pub(crate) fn with_own_collateral(
+        spend: ScriptSpend,
+        own: Option<&PathedUtxo>,
+    ) -> Result<ScriptSpend> {
+        match own {
+            None => Ok(spend),
+            Some(own) => spend.with_collateral(&own.utxo),
+        }
     }
 
     fn draft_of(spend: &ScriptSpend, seed: &[u8; 32]) -> Result<SpendDraft> {
@@ -2666,7 +2694,7 @@ pub mod api {
             &owner,
             signer,
         )?;
-        let spend = prove_with(sk, minted.spend.clone())?;
+        let spend = prove_with(sk, minted.spend.clone(), request.own_collateral.as_ref())?;
         minted.spend = spend.clone();
         Ok((spend, minted))
     }
@@ -2757,6 +2785,9 @@ pub mod api {
         /// Whether `mix_logic`'s credential is still to register: false when
         /// `account_info` says it is already.
         pub register: bool,
+        /// As [`MintRequest::own_collateral`].
+        #[serde(default)]
+        pub own_collateral: Option<PathedUtxo>,
     }
 
     /// Starting a Lovejoin pool paid by the public account
@@ -2981,7 +3012,7 @@ pub mod api {
             &owner,
             signer,
         )?;
-        let spend = prove_with(sk, launch.spend.clone())?;
+        let spend = prove_with(sk, launch.spend.clone(), request.own_collateral.as_ref())?;
         let built = measured(&spend)?;
         let pool = seedelf_core::lovejoin::launched_pool(
             chain.network_flag,
@@ -3189,6 +3220,11 @@ pub mod api {
         /// than nothing but for a token it sends ([`adding`]; chunk 51, r2a#3). Max itself spends every UTxO.
         #[serde(default)]
         pub most: bool,
+        /// Settings' "your account's" collateral for private spends (chunk 58): the public account's set-aside
+        /// UTxO with its key's path, put up in place of giveme.my's ([`with_own_collateral`]); `signScriptSpendOwn`
+        /// signs for it at Send. None for giveme.my's.
+        #[serde(default)]
+        pub own_collateral: Option<PathedUtxo>,
         /// The one-time key's seed from the draft (hex). The draft draws it.
         pub seed: Option<String>,
         /// Ogmios's answer to evaluating the draft.
@@ -3408,7 +3444,10 @@ pub mod api {
                     *signer,
                 )?
             };
-            return Ok((prove_with(sk, spend.carry()?)?, 0));
+            return Ok((
+                prove_with(sk, spend.carry()?, request.own_collateral.as_ref())?,
+                0,
+            ));
         }
         if plan.max {
             let only = &payments[0];
@@ -3416,7 +3455,10 @@ pub mod api {
                 build::max_inputs(&request.utxos, &only.tokens, MAX_WITHDRAW_UTXOS)?;
             let spend =
                 build::transfer_most(chain, &inputs, &only.register, &only.tokens, owner, *signer)?;
-            return Ok((prove_with(sk, spend)?, left));
+            return Ok((
+                prove_with(sk, spend, request.own_collateral.as_ref())?,
+                left,
+            ));
         }
         let spend = build::transfer_apart(
             chain,
@@ -3426,7 +3468,7 @@ pub mod api {
             owner,
             *signer,
         )?;
-        Ok((prove_with(sk, spend)?, 0))
+        Ok((prove_with(sk, spend, request.own_collateral.as_ref())?, 0))
     }
 
     /// Step 1 of paying a seedelf: checks the recipient, picks the UTxOs,
@@ -3492,7 +3534,7 @@ pub mod api {
                             &plan.owner,
                             plan.signer,
                         )?;
-                        prove_with(sk, spend)
+                        prove_with(sk, spend, request.own_collateral.as_ref())
                     })?;
                 (spend, 0, built)
             }
@@ -3661,6 +3703,11 @@ pub mod api {
         /// the rest carried forward to the wallet's own register.
         #[serde(default)]
         pub carry: bool,
+        /// Settings' "your account's" collateral for private spends (chunk 58): the public account's set-aside
+        /// UTxO with its key's path, put up in place of giveme.my's ([`with_own_collateral`]); `signScriptSpendOwn`
+        /// signs for it at Send. None for giveme.my's.
+        #[serde(default)]
+        pub own_collateral: Option<PathedUtxo>,
         /// The one-time key's seed from the draft (hex). The draft draws it.
         pub seed: Option<String>,
         /// Ogmios's answer to evaluating the draft.
@@ -3844,7 +3891,10 @@ pub mod api {
             } else {
                 build::sweep_many_from(chain, &request.utxos, &payments, &owner, signer)?
             };
-            return Ok((prove_with(sk, spend.carry()?)?, 0));
+            return Ok((
+                prove_with(sk, spend.carry()?, request.own_collateral.as_ref())?,
+                0,
+            ));
         }
         let (spend, left) = match what {
             Withdrawing::Everything(to) => {
@@ -3878,7 +3928,10 @@ pub mod api {
                 (spend, 0)
             }
         };
-        Ok((prove_with(sk, spend)?, left))
+        Ok((
+            prove_with(sk, spend, request.own_collateral.as_ref())?,
+            left,
+        ))
     }
 
     /// Step 1 of a withdrawal: checks the addresses, picks the UTxOs, proves
@@ -3947,7 +4000,7 @@ pub mod api {
                 let (spend, built) =
                     measured_or_more(short, &chain, &request.utxos, &needed, |inputs| {
                         let spend = build::sweep_many_from(&chain, inputs, to_pay, &owner, signer)?;
-                        prove_with(sk, spend)
+                        prove_with(sk, spend, request.own_collateral.as_ref())
                     })?;
                 (spend, 0, built)
             }
@@ -5756,6 +5809,11 @@ pub mod api {
         pub utxo: UtxoResponse,
         /// Where its ADA goes: a bech32 address on this network (`payable_address`), or `null` for the Seedelf balance.
         pub to: Option<String>,
+        /// Settings' "your account's" collateral for private spends (chunk 58): the public account's set-aside
+        /// UTxO with its key's path, put up in place of giveme.my's ([`with_own_collateral`]); `signScriptSpendOwn`
+        /// signs for it at Send. None for giveme.my's.
+        #[serde(default)]
+        pub own_collateral: Option<PathedUtxo>,
         /// The one-time key's seed from the draft (hex). The draft draws it.
         pub seed: Option<String>,
         /// Ogmios's answer to evaluating the draft.
@@ -5807,7 +5865,10 @@ pub mod api {
         if let Some(to) = &request.to {
             spend = spend.change_to(&payable_address(chain.network_flag, to)?);
         }
-        Ok((prove_with(sk, spend)?, name))
+        Ok((
+            prove_with(sk, spend, request.own_collateral.as_ref())?,
+            name,
+        ))
     }
 
     /// Step 1 of removing a seedelf: checks it's this wallet's, proves its
@@ -5984,6 +6045,77 @@ pub mod api {
         })
     }
 
+    /// Signing a finished script spend at Send whose collateral is the public
+    /// account's (chunk 58), as JSON from the extension.
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SignOwnRequest {
+        pub network: String,
+        /// The unsigned transaction a `build*` call returned with `ownCollateral`.
+        pub tx_cbor: String,
+        /// Its one-time key's seed.
+        pub seed: String,
+        /// The set-aside UTxO it was built with (`ownCollateral`), with its key's path.
+        pub collateral: PathedUtxo,
+    }
+
+    /// Signs a finished script spend whose collateral is the public account's
+    /// (chunk 58): the one-time key and the account's key at `collateral`'s
+    /// path sign, and giveme.my is asked nothing. Refused unless this wallet
+    /// built it with that one-time key (a required signer, which only the
+    /// Seedelf key derives from the seed), its one collateral is `collateral`,
+    /// which it doesn't spend, the account's key is no required signer, and
+    /// `collateral` is under the account's key at its path: so the account's
+    /// key signs a spend of the wallet's own, for its collateral alone.
+    pub fn sign_script_spend_own(
+        sk: impl Borrow<Scalar>,
+        account: &CardanoAccount,
+        request: SignOwnRequest,
+    ) -> Result<SignResult> {
+        let sk = sk.borrow();
+        let bytes =
+            hex::decode(&request.tx_cbor).map_err(|e| anyhow!("the transaction isn't hex: {e}"))?;
+        let key = one_time_key(sk, &seed_from_hex(&request.seed)?);
+        let hash = build::tx_id(&bytes)?;
+        let signers = build::required_signers(&bytes)?;
+        if !signers.contains(&key_hash(&key)) {
+            bail!("This transaction wasn't built with that one-time key");
+        }
+        let paths = check_paths(
+            account,
+            network_flag(&request.network)?,
+            std::slice::from_ref(&request.collateral),
+        )?;
+        let utxo = &request.collateral.utxo;
+        let (role, index) = paths[&(utxo.tx_hash.clone(), utxo.tx_index)];
+        if signers.contains(&account.key_hash(role, index)?) {
+            bail!("This transaction asks the account's key to sign for more than its collateral");
+        }
+        let set_aside = (
+            Hash::new(seedelf_core::transaction::decode_tx_hash(&utxo.tx_hash)?),
+            utxo.tx_index,
+        );
+        let (collateral, inputs) = build::collateral_and_inputs(&bytes)?;
+        if collateral != [set_aside] {
+            bail!("This transaction's collateral isn't the account's set-aside UTxO");
+        }
+        if inputs.contains(&set_aside) {
+            bail!("This transaction spends the account's set-aside collateral");
+        }
+        let account_key = account.private_key(role, index)?.to_ed25519_private_key();
+        let signed = build::add_witnesses(
+            &bytes,
+            &[
+                (key.public_key(), key.sign(hash)),
+                (account_key.public_key(), account_key.sign(hash)),
+            ],
+        )?;
+        Ok(SignResult {
+            tx_cbor: hex::encode(signed),
+            tx_hash: hex::encode(hash),
+        })
+    }
+
     /// Re-randomizes a register with a fresh random `d` applied to both points.
     pub fn rerandomize(register: &Register) -> Result<Register> {
         register.clone().rerandomize()
@@ -6066,6 +6198,7 @@ pub mod api {
                 ..base
             };
             let request = WithdrawRequest {
+                own_collateral: None,
                 network: "preprod".into(),
                 params,
                 utxos: vec![h.clone()],
@@ -7808,6 +7941,29 @@ pub fn build_lovejoin_withdraw(key: &SeedelfKey, request: &str) -> Result<String
     )
 }
 
+/// One of the wallet's boxes into a fresh register with the public account's
+/// set-aside collateral (`ownCollateral`) in place of giveme.my's, signed with
+/// its key: ready to submit (`lovejoin::WithdrawRequest` →
+/// `lovejoin::WithdrawResult`, chunk 58), from the classic pool or the token
+/// pool `poolRef` names.
+#[wasm_bindgen(js_name = buildLovejoinWithdrawOwn)]
+pub fn build_lovejoin_withdraw_own(
+    account: &WasmCardanoAccount,
+    key: &SeedelfKey,
+    request: &str,
+) -> Result<String, JsError> {
+    let named: lovejoin::PoolNamed = from_json(request)?;
+    to_json(
+        &lovejoin::withdraw_own_in(
+            &account.inner,
+            key.scalar(),
+            from_json(request)?,
+            named.pool_ref.as_ref(),
+        )
+        .map_err(js_error)?,
+    )
+}
+
 /// A withdraw with giveme.my's checked signature, ready to submit
 /// (`lovejoin::FinishRequest` → `lovejoin::FinishResult`).
 #[wasm_bindgen(js_name = finishLovejoinWithdraw)]
@@ -8137,6 +8293,23 @@ pub fn sign_script_spend(key: &SeedelfKey, request: &str) -> Result<String, JsEr
     let request: api::SignRequest = serde_json::from_str(request)
         .map_err(|e| JsError::new(&format!("bad signing request: {e}")))?;
     let result = api::sign_script_spend(key.scalar(), request).map_err(js_error)?;
+    serde_json::to_string(&result).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// Signs a finished Seedelf spend at Send whose collateral is the public
+/// account's set-aside UTxO (chunk 58, `api::SignOwnRequest` as JSON): the
+/// one-time key and the account's key at that UTxO's path sign, and giveme.my
+/// is asked nothing. Returns JSON (`api::SignResult`).
+#[wasm_bindgen(js_name = signScriptSpendOwn)]
+pub fn sign_script_spend_own(
+    key: &SeedelfKey,
+    account: &WasmCardanoAccount,
+    request: &str,
+) -> Result<String, JsError> {
+    let request: api::SignOwnRequest = serde_json::from_str(request)
+        .map_err(|e| JsError::new(&format!("bad signing request: {e}")))?;
+    let result =
+        api::sign_script_spend_own(key.scalar(), &account.inner, request).map_err(js_error)?;
     serde_json::to_string(&result).map_err(|e| JsError::new(&e.to_string()))
 }
 

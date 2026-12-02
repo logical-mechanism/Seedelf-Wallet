@@ -87,6 +87,7 @@ fn ada(first: u64, n: u64, lovelace: u64) -> Vec<UtxoResponse> {
 fn transfer(utxos: Vec<UtxoResponse>, tokens: Vec<TokenAmount>) -> TransferRequest {
     let r = fixture("../extension/tests/fixtures/transfer-preprod.json");
     TransferRequest {
+        own_collateral: None,
         network: "preprod".into(),
         params: params(),
         utxos,

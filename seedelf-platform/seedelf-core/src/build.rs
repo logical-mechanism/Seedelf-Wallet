@@ -1301,6 +1301,26 @@ pub fn required_signers(tx_cbor: &[u8]) -> Result<Vec<Hash<28>>> {
         .unwrap_or_default())
 }
 
+/// A UTxO's reference: its transaction id and its index there.
+pub type OutPoint = (Hash<32>, u64);
+
+/// A transaction's collateral inputs, and the inputs it spends: none of
+/// either when it has none.
+pub fn collateral_and_inputs(tx_cbor: &[u8]) -> Result<(Vec<OutPoint>, Vec<OutPoint>)> {
+    let tx = conway::Tx::decode_fragment(tx_cbor)
+        .map_err(|e| anyhow::anyhow!("The transaction isn't a Conway transaction: {e}"))?;
+    let body = &tx.transaction_body;
+    let pairs = |inputs: &mut dyn Iterator<Item = &conway::TransactionInput>| {
+        inputs
+            .map(|i| (i.transaction_id, i.index))
+            .collect::<Vec<OutPoint>>()
+    };
+    Ok((
+        pairs(&mut body.collateral.iter().flat_map(|c| c.iter())),
+        pairs(&mut body.inputs.iter()),
+    ))
+}
+
 /// The execution budgets measured by redeemer, by Ogmios or in the wallet
 /// ([`crate::eval`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1727,6 +1747,33 @@ impl ScriptSpend {
             collateral_addr,
         });
         Ok(self)
+    }
+
+    /// [`Self::with_account`] spending nothing of the account's: only
+    /// `collateral`, an ADA-only UTxO under a key on this network, goes up in
+    /// place of giveme.my's (Settings' choice of the public account's
+    /// collateral for private spends, chunk 58). Its key signs beside the
+    /// one-time key, and anyone can then tie the spend to that account.
+    pub fn with_collateral(self, collateral: &UtxoResponse) -> Result<Self> {
+        let network_flag = self.chain.network_flag;
+        let key = Address::from_bech32(&collateral.address)
+            .ok()
+            .and_then(|addr| match &addr {
+                Address::Shelley(s) if is_on_correct_network(addr.clone(), network_flag) => {
+                    match s.payment() {
+                        pallas_addresses::ShelleyPaymentPart::Key(k) => Some(*k),
+                        pallas_addresses::ShelleyPaymentPart::Script(_) => None,
+                    }
+                }
+                _ => None,
+            })
+            .with_context(|| {
+            format!(
+                "UTxO {}#{} isn't under a key on this network, so it can't be put up as collateral",
+                collateral.tx_hash, collateral.tx_index
+            )
+        })?;
+        self.with_account(key, &[], collateral)
     }
 
     /// Sends what's left after the outputs and the fee to `addr`, an address

@@ -393,6 +393,7 @@ fn the_boxes_come_back_one_by_one_through_giveme_my() {
     let built = lovejoin::withdraw(
         sk,
         WithdrawRequest {
+            own_collateral: None,
             network: "mainnet".into(),
             params: params(),
             pool: rows,

@@ -1,6 +1,6 @@
 # Chunk 58: private spends without giveme.my
 
-Status: ⬜ not started. Branch: `web-wallet/compliance` so far (the CLI half landed there); the wallet half can stay on it or take its own branch.
+Status: 🟡 58a done. Branch: `web-wallet/own-collateral`, from main after #438 (the CLI half landed there).
 
 ## Why
 
@@ -24,16 +24,20 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
 ## Decisions for the owner (❓)
 
 1. ✅ **A Settings choice** (the owner, 2026-12-01: "having it be a setting for an option is a good one"), which automated steps (parts, Lovejoin returns) follow too, rather than a per-spend button at a giveme.my failure.
-2. ❓ **The session's collateral mix** (`buildCollateralMix`, `lovejoin::mix_giveme`): it exists to put a session's 5 ₳ into a box without naming anyone. With the account's collateral it would name the account. Recommended: with "your account's", skip that mix and bring the 5 ₳ back directly into the private balance, said on the review.
-3. ❓ **Which account:** the account Settings → Collateral set aside on (today one public account at a time). Recommended: the account shown, as Settings → Collateral does.
+2. ✅ **The session's collateral mix** (`buildCollateralMix`, `lovejoin::mix_giveme`): it exists to put a session's 5 ₳ into a box without naming anyone. With the account's collateral it would name the account. The owner, 2026-12-01, took the recommendation: with "your account's", skip that mix and bring the 5 ₳ back directly into the private balance, said on the review. No WebAssembly change: a return asked with no `collateralPool` already brings the collateral back with the rest (58b).
+3. ✅ **Which account:** the account Settings → Collateral set aside on (today one public account at a time). The owner, 2026-12-01, took the recommendation: the account shown, as Settings → Collateral does.
 
 ## Steps
 
-### 58a. WebAssembly ⬜
+### 58a. WebAssembly ✅
 
-- Each builder of a Seedelf script spend takes an optional `ownCollateral` in its request (the account index and the set-aside UTxO): `buildTransfer`, `buildTransferParts`, `buildWithdraw`, `buildWithdrawParts`, `buildMint`, `buildRemove`, `buildLovejoinLaunch`, `buildLovejoinWithdraw`, `buildLovejoinWithdrawPrivate`, and the session funding's build. Each applies `with_account(account key hash, &[], utxo)` before `prove_with`, so the redeemer indexes and the fee count it.
-- `signScriptSpendOwn(keys, {txCbor, seed, account})`: the one-time key and the account's payment key sign; refused unless the transaction's collateral input is that account's set-aside UTxO and the one-time key is a required signer. No giveme.my witness is read.
-- Native tests per builder: the collateral input and return are the account's, giveme.my's key is no required signer, the budgets measured locally pass (the `with_account` merge's tests are the model, `wasm/tests/session_test.rs`).
+- Each builder of a Seedelf script spend takes an optional `ownCollateral` in its request, the set-aside UTxO with its key's path (`{ utxo, role, index }`, as Settings → Collateral's `PathedUtxo`): `buildTransfer`, `buildTransferParts`, `buildWithdraw`, `buildWithdrawParts` (the session funding's build too), `buildMint`, `buildRemove`, `buildLovejoinLaunch`, `buildLovejoinWithdrawPrivate`. `prove_with` takes it, so no Seedelf spend can leave the choice out, and applies core's new `ScriptSpend::with_collateral` (`with_account(key, &[], utxo)`, the key read from the UTxO's address).
+  - It goes in once the UTxOs are picked, which their guessed fee did with giveme.my's: the account's form never costs more (one required signer fewer, 30 bytes, against a return address at most 28 bytes longer), so what pays with giveme.my's pays with it. `own_collateral_test.rs` holds that.
+  - 3/2 of the fee and an output's least must come back from it, or the build is refused as `CollateralShort`.
+- `signScriptSpendOwn(seedelfKey, cardanoAccount, {network, txCbor, seed, collateral})` at Send: the one-time key and the account's key at the collateral's path sign. Refused unless the one-time key from the seed is a required signer, the transaction's one collateral is that set-aside UTxO, it doesn't spend it, the account's key is no required signer, and the path's key is the UTxO's. No giveme.my witness is read.
+- A box's own way back has no one-time key to bind a later signature to, so it's a new export, `buildLovejoinWithdrawOwn(cardanoAccount, seedelfKey, request)`: built and signed by the account's key in one call, ready to submit, as an account-paid transaction is. `buildLovejoinWithdraw` refuses `ownCollateral`. Core's Lovejoin withdraw takes an account's collateral for the box-paid and the private-paid ways back (`withdraw_account_collateral`, `AccountCollateral`).
+- [joint-security.md](../../../seedelf-messaging/docs/joint-security.md) §4 and rule 7 name `sign_script_spend_own` beside `sign_with_collateral_key` as a signer of the one-time key (use 8).
+- Tests: `wasm/tests/own_collateral_test.rs` (mint, transfer, withdraw, remove and both parts builders: the collateral and its return are the account's, the one-time key the only required signer, both signatures valid, the fee paying for the signed bytes; never more than giveme.my's; refusals), `lovejoin_test.rs` (both withdraws, each signed paying the ledger's minimum), `lovejoin_pools_test.rs` (a launch), `transfer.test.mjs` (the export across JavaScript, run with the wasm build).
 
 ### 58b. The worker ⬜
 

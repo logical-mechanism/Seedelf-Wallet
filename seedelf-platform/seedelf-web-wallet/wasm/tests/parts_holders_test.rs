@@ -102,6 +102,7 @@ fn transfer(
 ) -> TransferRequest {
     let r = fixture("../extension/tests/fixtures/transfer-preprod.json");
     TransferRequest {
+        own_collateral: None,
         network: "preprod".into(),
         params: params(),
         utxos: rows.iter().map(|(u, _)| u.clone()).collect(),
