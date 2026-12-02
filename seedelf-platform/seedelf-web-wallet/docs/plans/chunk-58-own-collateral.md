@@ -1,6 +1,6 @@
 # Chunk 58: private spends without giveme.my
 
-Status: 🟡 58a to 58d done; 58e has its unit tests, and waits for e2e, the live preprod run and the batch. Branch: `web-wallet/own-collateral`, from main after #438 (the CLI half landed there).
+Status: 🟡 58a to 58d done; 58e has its unit tests, e2e and live preprod runs, and waits for the batch (the owner's to start). Branch: `web-wallet/own-collateral`, from main after #438 (the CLI half landed there).
 
 ## Why
 
@@ -71,8 +71,18 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
 ### 58e. Tests 🟡
 
 - ✅ Worker unit tests for both choices on `script-spend.ts` and the Lovejoin sites (58b, 58c); an e2e run with giveme.my's fake answering 503, the choice switched, and a private payment sent.
+- ✅ An e2e run with giveme.my's fake answering 503, the choice switched, and a private payment sent (`e2e/extension.spec.ts`, "private payments with the account's collateral"): 5 of 5 on a dev build and 5 of 5 on a store build, one worker on two cores, in a worktree (the main tree's `dist/` untouched).
 - **Live on preprod with the dev test wallet before the PR** (the owner's rule for private spends): a private payment, a Make public, a mint, and a Lovejoin box brought back, each with the account's collateral, and one with giveme.my's, recorded here.
-- The batch of multicore runs (full Vitest, e2e, the wasm build) at the end, in one script the owner starts.
+  - ✅ 2026-12-02, wallet A, a dev build of b290261c through the UI (`e2e/live` flows), each confirmed. Koios's `tx_info` shows the collateral each put up: A's set-aside `0a4cc17f94…#0` (5 ₳ at A's own base address, back to it less 3/2 of the fee) for the account's, giveme.my's `ef18e00c41…#0` for giveme.my's.
+    - stealth mint, account's: `55438ae27914785a1d61d22738f698f8a0aeb7b2018e8952a92a3e3f2504736d` (fee 0.255722 ₳)
+    - private payment, account's: `d965effe4843db9f67b967e99acd73bb7fad425cd05f7c6ac3e1535b4033035d` (0.233522 ₳)
+    - Make public, account's: `974f6bb5e37a3f617060023f6357baa76e34ce934bd5581780cb15d85c15c582` (0.22987 ₳)
+    - private payment, giveme.my's: `29fbcf4bb5856c4d9c42397644bfaaabbc9973ad17b5b6ef2d94e9f301d0bc1f` (0.233912 ₳)
+    - removal into the private balance, account's: `e402c4cce4982d20c1a10871cc1d4c11a0348fe3e55980ee119da7934b6936ab` (0.245658 ₳)
+  - ✅ Lovejoin, the same day, through the worker's requests: two new boxes put into preprod's 5 ₳ pool (`47bece42…`) by a public Bootstrap, `0e09686aaccbd32dd8a6748d3a0952944dac4bd1dd4c13e7137ec26213d2b29d`, then those two alone brought back with the account's collateral, both in block 5480307 with A's `0a4cc17f94…#0` as the collateral. A's other boxes there weren't named.
+    - the box paying its own way (`buildLovejoinWithdrawOwn`): `a42c2bb9118d338537f96132ed97eb020b4287fe3c76f17c65014c3e4bfa2452` (fee 0.294714 ₳)
+    - the private balance paying (`signScriptSpendOwn`), spending the box and `29fbcf4bb5…#1`: `ce166500559844f28abe078983916b20ee61ae46f385a4bd284b725e75d41e47` (0.350348 ₳)
+- The batch of multicore runs (full Vitest, e2e, the wasm build) at the end, in one script the owner starts: `../Seedelf-Wallet-reviews/docs/own-collateral-overnight.sh` (outside git), the compliance branch's with seedelf-data's steps left out. ⬜ Not run yet.
 
 ## Outside this repo
 
