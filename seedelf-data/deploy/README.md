@@ -194,10 +194,10 @@ M=$(date -u +%Y-%m) && T=$(mktemp -d) \
   && mv "$T/geo-blocked.txt" api/data/geo-blocked.txt && rm -r "$T" && git diff --stat api/data/geo-blocked.txt
 ```
 
-- The script stops, writing nothing, if a country or region has no range: DB-IP may have renamed a region. Check its region names (the city database's fifth column) and update `REGIONS` in the script.
-- The tests check that the list parses and places each country and region, so a bad list never builds into a deploy.
+- **The script stops, printing no list,** if a country or region has no range, or covers less than half the IPv4 addresses it does in the committed list: DB-IP may have renamed a region. Its last lines say each place's ranges and addresses against the committed list's. Check DB-IP's region names (the city database's fifth column) and update `REGIONS` in the script; a real halving is passed with `GEO_ALLOW_SHRINK=1` before `python3`.
+- **A bad list doesn't serve.** The tests check that the list parses and places each country and region, on the refresh's PR. A deploy builds without running them, so the API checks the list again where it starts: one that doesn't parse, is empty, or has no range for a place stops it, and the deploy script puts the last build back.
 - After the deploy, `/health`'s `geo` says the list's month.
-- **When the places change** (OFAC adds or lifts a comprehensive program), change `COUNTRIES` or `REGIONS` in the script, refresh, and say so in the wallet's privacy policy and `docs/privacy.md` in the same PR.
+- **When the places change** (OFAC adds or lifts a comprehensive program), change `COUNTRIES` or `REGIONS` in the script and `PLACES` in `api/src/geo.rs`, refresh, and in the same PR change every place that names them: the wallet's privacy policy and `docs/privacy.md`, the terms of use (*Your part*), [SECURITY.md](../../SECURITY.md)'s bounty line, the store listing's regions ([docs/store/README.md](../../seedelf-platform/seedelf-web-wallet/docs/store/README.md)), this workspace's [README](../README.md#the-edge), and `api/tests/edge.rs`.
 
 ### Stopping Messages
 

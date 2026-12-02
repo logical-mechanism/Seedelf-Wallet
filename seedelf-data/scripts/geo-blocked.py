@@ -9,21 +9,25 @@ column, labelled under UA or RU: Crimea (UA-43), Sevastopol (UA-40), Donetsk
 (UA-14) and Luhansk (UA-09). A region is the whole oblast as the database
 names it, so some of Donetsk's and Luhansk's unoccupied parts are refused too.
 
-Refresh once a month (DB-IP publishes on the 1st), then commit and deploy:
+Refresh once a month (DB-IP publishes on the 1st), then commit and deploy.
+deploy/README.md's block ("The monthly list of places") is the one to run: it
+writes to a temporary file and moves it into place only when this script
+succeeds. Never redirect straight into api/data/geo-blocked.txt: the shell
+empties that file before the script runs, so a failure leaves it empty.
 
-    M=$(date -u +%Y-%m)
-    curl -sSfO https://download.db-ip.com/free/dbip-country-lite-$M.csv.gz
-    curl -sSfO https://download.db-ip.com/free/dbip-city-lite-$M.csv.gz
-    python3 scripts/geo-blocked.py dbip-country-lite-$M.csv.gz dbip-city-lite-$M.csv.gz \\
-        > api/data/geo-blocked.txt
-
-It stops, writing nothing, if any country or region matches no range: DB-IP
-renaming a region would otherwise drop it silently.
+It stops, printing no list, if any country or region matches no range (DB-IP
+renaming a region would otherwise drop it silently), or if any of them covers
+less than half the IPv4 addresses it does in the list beside it,
+api/data/geo-blocked.txt (a respelt name that leaves a place a fraction of
+itself would otherwise pass). Its last lines, on stderr, say how many ranges
+and IPv4 addresses each place has, against the list beside it. A real halving
+is passed with GEO_ALLOW_SHRINK=1, once it's been read.
 """
 
 import csv
 import gzip
 import ipaddress
+import os
 import pathlib
 import re
 import sys
@@ -70,6 +74,38 @@ def merged(ranges):
     return out
 
 
+def cover(ranges) -> dict:
+    """Each code's ranges and the IPv4 addresses they cover: {code: (ranges, addresses)}."""
+    out = {}
+    for start, end, code in ranges:
+        count, addresses = out.get(code, (0, 0))
+        if start.version == 4:
+            addresses += int(end) - int(start) + 1
+        out[code] = (count + 1, addresses)
+    return out
+
+
+def committed(path: pathlib.Path) -> list:
+    """The ranges of the list at `path`, as (start, end, code); none when there's no such file."""
+    if not path.is_file():
+        return []
+    ranges = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        fields = line.split()
+        if len(fields) == 3 and not line.startswith("#"):
+            ranges.append((ipaddress.ip_address(fields[0]), ipaddress.ip_address(fields[1]), fields[2]))
+    return ranges
+
+
+def halved(new: dict, old: dict) -> list:
+    """The codes covering less than half the IPv4 addresses they did, as words."""
+    return [
+        f"{code}: {new.get(code, (0, 0))[1]} IPv4 addresses, {addresses} before"
+        for code, (_, addresses) in sorted(old.items())
+        if new.get(code, (0, 0))[1] * 2 < addresses
+    ]
+
+
 def main(country_path: str, city_path: str) -> None:
     country_month = month_of(country_path, "country")
     city_month = month_of(city_path, "city")
@@ -88,10 +124,23 @@ def main(country_path: str, city_path: str) -> None:
     if missing:
         sys.exit(f"no range for {', '.join(missing)}: check DB-IP's names")
     ranges = merged(found)
+    now = cover(ranges)
+    before = cover(committed(pathlib.Path(__file__).resolve().parent.parent / "api/data/geo-blocked.txt"))
+    for code in sorted(now):
+        was = f", {before[code][0]} and {before[code][1]} before" if code in before else ""
+        print(f"{code}: {now[code][0]} ranges, {now[code][1]} IPv4 addresses{was}", file=sys.stderr)
+    shrunk = halved(now, before)
+    if shrunk and os.environ.get("GEO_ALLOW_SHRINK") != "1":
+        sys.exit(
+            "less than half of what the list beside this script covers, so nothing is written:\n  "
+            + "\n  ".join(shrunk)
+            + "\nCheck DB-IP's names (REGIONS); if the drop is real, run again with GEO_ALLOW_SHRINK=1"
+        )
     print("# The address ranges seedelf-data-api refuses with 451 (api/src/geo.rs): the countries")
     print("# and regions US sanctions cover comprehensively. Made by scripts/geo-blocked.py.")
-    print(f"# IP Geolocation by DB-IP (https://db-ip.com), CC BY 4.0: country lite {country_month},")
-    print(f"# city lite {city_month}.")
+    print("# IP Geolocation by DB-IP (https://db-ip.com), licensed CC BY 4.0")
+    print(f"# (https://creativecommons.org/licenses/by/4.0/): country lite {country_month}, city lite")
+    print(f"# {city_month}, cut down to these places, with neighbouring ranges joined.")
     print(f"# version {min(country_month, city_month)}")
     for start, end, code in ranges:
         print(f"{start} {end} {code}")

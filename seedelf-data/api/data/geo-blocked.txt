@@ -1,7 +1,8 @@
 # The address ranges seedelf-data-api refuses with 451 (api/src/geo.rs): the countries
 # and regions US sanctions cover comprehensively. Made by scripts/geo-blocked.py.
-# IP Geolocation by DB-IP (https://db-ip.com), CC BY 4.0: country lite 2026-12,
-# city lite 2026-12.
+# IP Geolocation by DB-IP (https://db-ip.com), licensed CC BY 4.0
+# (https://creativecommons.org/licenses/by/4.0/): country lite 2026-12, city lite
+# 2026-12, cut down to these places, with neighbouring ranges joined.
 # version 2026-12
 2.57.3.0 2.57.3.255 IR
 2.144.0.0 2.147.255.255 IR
