@@ -2649,6 +2649,88 @@ test("send to a Seedelf: paste its name, see it found, review, and nothing sent 
   expect(koios.submitted).toHaveLength(0);
 });
 
+// Chunk 58: giveme.my can't help (here a 503), its words say the account's collateral can go up instead, and with
+// Settings, Collateral's switch on, a private payment puts up the account's set-aside 5 ₳, its review says so, and Send
+// signs it with the account's key and the one-time key, asking giveme.my nothing.
+test("private payments with the account's collateral: giveme.my down, the Collateral switch, and a payment sent asking it nothing", async ({
+  context,
+  koios,
+}) => {
+  koios.evaluation = transferPreprod.evaluation;
+  koios.collateral = { status: 503, body: { detail: "Service Unavailable" } };
+  // A 5 ₳ of ADA alone at the 12-word phrase's own 0/0, which the wallet takes as its collateral.
+  const SET_ASIDE = "5a".repeat(32);
+  type Row = Record<string, unknown> & { address: string; payment_cred: string };
+  const accounts = koiosPreprod.accounts as Record<string, { account_utxos: Row[] }>;
+  const own = Object.values(accounts)
+    .flatMap((a) => a.account_utxos)
+    .find((u) => u.address === vector(12).preprod.receive_0);
+  expect(own, "a recorded row at the phrase's 0/0").toBeDefined();
+  koios.addedToAccounts.push({
+    ...own!,
+    tx_hash: SET_ASIDE,
+    tx_index: 0,
+    value: "5000000",
+    asset_list: [],
+    datum_hash: null,
+    inline_datum: null,
+    reference_script: null,
+  });
+  const page = await openApp(context);
+  await restore(page, vector(12).phrase);
+  await expect(page.getByTestId("seedelf-lovelace")).toHaveText("28 ₳");
+
+  const pay = async () => {
+    await page.getByRole("button", { name: "Send privately" }).click();
+    await page.getByLabel("Seedelf name").fill(transferPreprod.to);
+    await expect(page.getByTestId("transfer-to-note")).toContainText("Found");
+    await page.getByLabel("Amount", { exact: true }).fill("5");
+    await page.getByRole("button", { name: "Review" }).click();
+    await expect(page.getByTestId("transfer-review")).toContainText("Amount5 ₳");
+  };
+
+  // giveme.my's: down, nothing sent, and its words say where the other way is.
+  await pay();
+  await expect(page.getByTestId("giveme-note")).toContainText("giveme.my lends the collateral, free: 5 ₳ of its own.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("alert")).toContainText("couldn't take it just now");
+  await expect(page.getByTestId("review-stale")).toContainText(
+    "Settings, Collateral can put up your public account's 5 ₳ instead, which ties the transaction to that account.",
+  );
+  expect(koios.collateralAsked).toBe(1);
+  expect(koios.submitted).toHaveLength(0);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+
+  // The switch, off by default, said both ways.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Collateral" }).click();
+  await expect(page.getByTestId("collateral-status")).toHaveText("Set: 5 ₳ kept aside for running contracts.");
+  const toggle = page.getByRole("switch", { name: "Put it up for private payments too" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("collateral-private-note")).toContainText("Private payments use giveme.my's collateral instead");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("collateral-private-note")).toContainText(
+    "Private payments put up this 5 ₳ instead of giveme.my's, so they need no service, and anyone can tie each one to this account.",
+  );
+  await snap(page, "collateral-private");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByTestId("seedelf-lovelace")).toHaveText("28 ₳");
+
+  // The account's: the review says whose collateral goes up, and Send goes with giveme.my still down.
+  await pay();
+  await expect(page.getByTestId("giveme-note")).toContainText(
+    "Your public account's set-aside 5 ₳ is the collateral, as Settings has it, so anyone can tie this transaction to that account.",
+  );
+  await snap(page, "transfer-review-own-collateral");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByTestId("pending-tx")).toContainText("Private payment sent. Waiting for the network");
+  expect(koios.collateralAsked).toBe(1);
+  expect(koios.submitted).toHaveLength(1);
+});
+
 test("withdraw: more UTxOs than one transaction spends go as several, said on the review (the owner's test of 1.6.0)", async ({
   context,
   koios,

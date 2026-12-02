@@ -21,7 +21,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 
 const withPrefs = (prefs: Partial<Preferences>, node: ReturnType<typeof createElement>) =>
   renderToStaticMarkup(
-    createElement(PreferencesContext.Provider, { value: { prefs: { ...DEFAULT_PREFERENCES, ...prefs }, loaded: true, set: async () => DEFAULT_PREFERENCES } }, node),
+    createElement(PreferencesContext.Provider, { value: { prefs: { ...DEFAULT_PREFERENCES, ...prefs }, loaded: true, set: async () => undefined } }, node),
   );
 
 describe("the Collateral page's switch for private payments (chunk 58)", () => {
