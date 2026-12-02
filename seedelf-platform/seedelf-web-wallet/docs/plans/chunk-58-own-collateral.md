@@ -1,6 +1,6 @@
 # Chunk 58: private spends without giveme.my
 
-Status: 🟡 58a done. Branch: `web-wallet/own-collateral`, from main after #438 (the CLI half landed there).
+Status: 🟡 58a to 58d done; 58e has its unit tests, and waits for e2e, the live preprod run and the batch. Branch: `web-wallet/own-collateral`, from main after #438 (the CLI half landed there).
 
 ## Why
 
@@ -39,28 +39,38 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
 - [joint-security.md](../../../seedelf-messaging/docs/joint-security.md) §4 and rule 7 name `sign_script_spend_own` beside `sign_with_collateral_key` as a signer of the one-time key (use 8).
 - Tests: `wasm/tests/own_collateral_test.rs` (mint, transfer, withdraw, remove and both parts builders: the collateral and its return are the account's, the one-time key the only required signer, both signatures valid, the fee paying for the signed bytes; never more than giveme.my's; refusals), `lovejoin_test.rs` (both withdraws, each signed paying the ledger's minimum), `lovejoin_pools_test.rs` (a launch), `transfer.test.mjs` (the export across JavaScript, run with the wasm build).
 
-### 58b. The worker ⬜
+### 58b. The worker ✅
 
-- Preference `privateCollateral: "giveme" | "account"`, default `"giveme"`, kept like the others (`shared/preferences.ts`).
-- `script-spend.ts`: with `"account"`, the build carries the set-aside UTxO, and Send skips `deps.collateral(network).witness` and calls `signScriptSpendOwn`. With no set-aside UTxO, the review refuses in words that point at Settings → Collateral.
-- `lovejoin.ts`'s three giveme.my sites (a box's withdraw, the private-paid escape hatch, the collateral tail's witness) follow the choice; the tail per decision 2.
-- giveme.my's refusals, outages and 451 say in their message that Settings can put up the account's collateral instead.
-- **A 451 from giveme.my** (not offered in this place, `{"detail": "not available in your region"}`) is neither an outage nor a refusal of the user's money: `script-spend.ts` mustn't `forgetContractView` on it (today any non-busy `CollateralRefusedError` makes the next read a full contract scan), and its words point at the Settings choice.
-- No new requests: the set-aside UTxO is already read for Settings → Collateral and the account's balance.
+- Preference `privateCollateral: "giveme" | "account"`, default `"giveme"`, kept like the others (`shared/preferences.ts`, `background/preferences.ts`).
+- `script-spend.ts` `privateCollateral(deps, network)`: with `"account"`, the set-aside UTxO of the account active now, with its path, from the last reading (Settings → Collateral's own rule, `coins.account(…, own)`), or `NoOwnCollateral` in words pointing at Settings → Collateral when that account has none. Every private spend's build reads it first and carries `ownCollateral` (mint, transfer and Make public in parts, remove, a pool's start from the private balance, a session's funding and top-ups): the kept spend holds it (`Kept.own`), its review says whose (`collateralAccount`), and its change's history takes that account (`ownTies`, `public:<n>`), as a Make public to it does, since the account is beside it on chain.
+- Send (`send`): a kept spend with `own` goes through `signOwn` (`signScriptSpendOwn` under the account it was built on, `wallet.withAccount`), giveme.my asked nothing; any other through `signGiveme`, as before.
+- `lovejoin.ts` `withdrawOne`: a box paying its own way back builds and signs with `buildLovejoinWithdrawOwn`; one the private balance pays carries `ownCollateral` and signs with `signScriptSpendOwn`. Either way the account is the way back's payer, so its `ties` and history name it. Bring every box back now takes `NoOwnCollateral` as one that refuses every box.
+- Decision 2: `mixesCollateral(prefs)` (`shared/preferences.ts`) is `lovejoinCollateral` and not the account's: sessions' `collateralIntoPool` and Lovejoin's two readers of the switch take it, so no new collateral's mix is built; one already built still goes under giveme.my's.
+- giveme.my's errors each end with `worker.collateral.orAccount` (Settings, Collateral can put up the account's 5 ₳ instead, which ties the transaction to it).
+- **A 451** is `CollateralRefusedError.notHere`: no `forgetContractView` (`signGiveme`), `refusedBy` → `givemeNotHere` and `UnsentWhy` `givemeNotHere`, with words of its own on the stale review and the session refusal (`review.stale.warn.givemeNotHere`, `review.session.warn.givemeNotHere`, `review.session.why.givemeNotHere`); a collateral's mix stops at once rather than waiting `GIVEME_BEHIND_MS`, as do a payment's parts; Bring every box back now takes it as refusing every box.
+- No new requests.
+- Tests: `tests/own-collateral.test.ts` (both choices on Make public with the real WebAssembly, signed and submitted; the refusal with none set aside, and with Reclaim; the 451's words and the kept view; Settings' rules; a box's way back both ways, built and signed for real); `tests/collateral.test.ts` (the words).
+- **Not done, for the review:** a session funded under the account's collateral is tied to that account on chain, which its funding's change records, but the session's return still comes back as `session:<n>` alone: spent beside another account's money later, the review wouldn't name the first account. A payment's parts still wait for each parent's block, which only giveme.my's ledger-only view needs.
 
-### 58c. The screens ⬜
+### 58c. The screens ✅
 
-- Settings → Collateral: the choice, one line each, short (the owner's rule on UI text).
-- Every review that shows `GivemeNote` shows the account's instead when it's chosen: a `.privacy.` key ("Your account's collateral goes up: anyone can tie this spend to your public account"), back-translated blind.
+- Settings → Collateral: **Put it up for private payments too**, a switch, off by default, with the privacy note beside it saying what each way ties (`collateral.privacy.giveme`, `collateral.privacy.ownOn`). On with none set aside, a warning that private payments wait for it (`collateral.warn.ownNone`); Reclaim's warning adds that they won't go without it (`collateral.warn.reclaimingOwn`). A switch rather than two choices: one short line, as Settings' other switches.
+- Every review that shows `GivemeNote` passes the summary's `collateralAccount`: with it, the note is the account's, as a privacy callout (`review.privacy.ownCollateral`, `…Funding`, and its ⓘ, `review.privacy.ownCollateralHint`, since giveme.my's ⓘ says none of yours is used).
+- Settings → Lovejoin's switch for a session's collateral is off and disabled while the account's is chosen, saying why (`settings.lovejoin.privacy.collateralOwn`); the switch's own value is kept.
+- The 451's words on the stale review and a session's refusal (58b).
+- Every critical key back-translated blind, recorded in `verified-critical-{es,ja}.json` (no correction); provenance recorded for every new key.
+- Tests: `tests/own-collateral-screens.test.ts` (the switch both ways, the note both ways), `tests/settings.test.ts` (Lovejoin's switch), `tests/preferences.test.ts`.
 
-### 58d. Docs ⬜
+### 58d. Docs ✅
 
-- `privacy.md` (*Network*, giveme.my's bullet; *Known links*), the privacy policy's giveme.my entry and a dated Changes entry, `flows.md`, `keys-and-accounts.md` (the account key signs a private spend's collateral).
-- **A page for when the services stop**, `docs/if-the-services-stop.md`, linked from the README and the terms: install from the store or build from source and load it unpacked (`extension/README.md`); restore from the phrase; Settings → Network → Koios only; Settings → Collateral → your account's; the public account restores in any CIP-1852 wallet; what doesn't come back (Messages, which has no other relay).
+- `privacy.md`: *In short* (the services, and a link to avoid), the words, rule 2 (the choice, never the wallet's, and what the account's key signs), rule 7, *The public account's collateral* (what it ties, the session's return not carrying it yet), *Network*, a private swap's funding, Lovejoin's way back.
+- The privacy policy: *In short*, the table, giveme.my's entry, and a Changes entry dated 2 December 2026; the terms of use: *Our services* links the new page, with a Changes entry.
+- `flows.md` (the Collateral page), `keys-and-accounts.md` (the account's key signs a private spend's collateral), `architecture.md`.
+- **`docs/if-the-services-stop.md`**, linked from the README and the terms: keep the wallet (store, or build from source and load it unpacked), restore from the phrase, Koios only, the account's collateral, the public account in other wallets, and Messages, which doesn't come back.
 
-### 58e. Tests ⬜
+### 58e. Tests 🟡
 
-- Worker unit tests for both choices on `script-spend.ts` and the Lovejoin sites; an e2e run with giveme.my's fake answering 503, the choice switched, and a private payment sent.
+- ✅ Worker unit tests for both choices on `script-spend.ts` and the Lovejoin sites (58b, 58c); an e2e run with giveme.my's fake answering 503, the choice switched, and a private payment sent.
 - **Live on preprod with the dev test wallet before the PR** (the owner's rule for private spends): a private payment, a Make public, a mint, and a Lovejoin box brought back, each with the account's collateral, and one with giveme.my's, recorded here.
 - The batch of multicore runs (full Vitest, e2e, the wasm build) at the end, in one script the owner starts.
 
@@ -68,6 +78,6 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
 
 giveme.my (`logical-mechanism/Collateral-Provider`, which deploys on every push to `main`) needs, on a branch the owner merges:
 
-- the same 451 for sanctioned places as the data layer (offline list; its view, before the throttle);
+- ✅ the same 451 for sanctioned places as the data layer (offline list; its view, before the throttle): Collateral-Provider PR #49, measured 2026-12-02. On DigitalOcean App Platform the client's address is `do-connecting-ip` alone (the TCP peer is DigitalOcean's router, in 100.64.0.0/10, and `X-Forwarded-For` keeps whatever the caller sent in front), and every answer is `private` or `no-store`, since App Platform's edge serves cached public answers without asking the app. The data layer is a droplet behind Caddy, whose peer is the client: none of that applies to it;
 - gunicorn's access log off, or a format with no client or path;
 - its deploys behind an approval, as the data layer's are.

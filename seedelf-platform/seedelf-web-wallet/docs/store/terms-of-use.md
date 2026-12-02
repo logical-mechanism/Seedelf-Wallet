@@ -1,6 +1,6 @@
 # Seedelf terms of use
 
-**Effective 1 December 2026.** These terms cover Seedelf Wallet (the browser extension), the Seedelf CLI, and the services they use that Logical Mechanism LLC runs: the Cardano server at `mainnet.seedelf.logicalmechanism.io`, with its message relay, and giveme.my. Using any of them means you accept these terms. What changed, and when, is under *Changes* at the end.
+**Effective 2 December 2026.** These terms cover Seedelf Wallet (the browser extension), the Seedelf CLI, and the services they use that Logical Mechanism LLC runs: the Cardano server at `mainnet.seedelf.logicalmechanism.io`, with its message relay, and giveme.my. Using any of them means you accept these terms. What changed, and when, is under *Changes* at the end.
 
 ## What Seedelf is
 
@@ -12,7 +12,7 @@
 ## Our services
 
 - **What they do.** The Cardano server reads the blockchain for the wallet and passes on the transactions you've signed. giveme.my lends its own collateral to private transactions and signs for that collateral alone. The relay carries sealed messages. They're free.
-- **They're optional.** The wallet can read Cardano and send through Koios instead (Settings → Network), the CLI can put up your own collateral (`--own-collateral`), and the contracts never need any of them.
+- **They're optional.** The wallet can read Cardano and send through Koios instead (Settings → Network), the wallet and the CLI can put up your own collateral (Settings → Collateral, `--own-collateral`), and the contracts never need any of them. [If the services stop](../if-the-services-stop.md) says how to keep using the wallet without them.
 - **We may change, limit or stop them** at any time, for anyone or anywhere, including where the law requires it. We don't promise they're available.
 - **What they see and keep** is in the [privacy policy](privacy-policy.md).
 
@@ -38,4 +38,5 @@ Open an issue on [GitHub](https://github.com/logical-mechanism/Seedelf-Wallet/is
 
 If these terms change, we'll update this page and its date, and list the change here.
 
+- **2 December 2026:** the wallet can put up your own collateral too, and *Our services* links to what to do if they stop.
 - **1 December 2026:** the first version.
