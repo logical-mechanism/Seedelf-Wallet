@@ -121,6 +121,8 @@ On this branch, with the fixes:
   - **Tokens:** unchanged, 32 on mainnet and 2 on preprod.
   - **The DRep lists,** recorded 2026-12-02: mainnet names 443 of 1,046 (one committed DRep is no longer registered, 7 keep their committed names, 19 ask not to be listed); preprod 64 of 301 (one committed DRep now asks not to be listed).
   - **The pools' head start:** preprod gains one pool, v2 with 100 ₳ boxes (`b62e6dc5`), 5 to 6; mainnet keeps its 2. Both heights move. No mainnet pool is new, so there's nothing for the registry.
+    - It's the first v2 ADA pool bundled that isn't the 5 ₳ one. A return's spare ADA and its session's collateral still go into the 5 ₳ pool alone (`adaPoolOf` takes a box of exactly 5 ₳), and come back directly where the 100 ₳ pool is the only one: `lovejoin-retired.test.ts` holds both, and fails with that rule loosened.
+    - On preprod, ADA's tile lists it beside the 5 ₳ pool from a wallet's first look, as it would once discovery found it.
   - **The data layer's decimals:** unchanged, 1,179 tokens.
   - **The store images:** not made again. The five show none of the changed screens.
 - **The CLI and the contracts are 0.9.0** (the toml files, `Cargo.lock`, RELEASE.md's lines, the root CLAUDE.md's "today"). What changed in the published crates' API since 0.8.0:
@@ -141,6 +143,13 @@ On the finished tree, before its commit, each on two cores:
   - Vitest's whole suite, once, mid-round: 4,955 passed and 3 failed, each accounted for and passing since (two older tests count what the Collateral page asks the worker, and now count the status line's request; one ran during a deliberate fail-first check);
   - then, on the finished tree, every changed or new test file (14 files, 299 tests) and the guards and their neighbours, the translations', the words', the wiring's and the lists' among them (56 files, 748 tests).
 - **Not run by the lead: the multicore batch.** Both builds' whole Vitest suites, the e2e tests on the dev and store builds, and the release's two long tests are in one script outside git, `release-1.11.0-overnight.sh` in the reviews folder, the owner's to start. It tests the branch's tip. Until it or the PR's CI has run, the e2e tests haven't seen this tree: their fakes gained giveme.my's `/healthz`.
+
+## What the PR's CI found
+
+#441's first runs, on the checks the lead hadn't run:
+- **Three of the WebAssembly's Node tests** (`wasm/tests/mint`, `transfer` and `withdraw.test.mjs`) still expected giveme.my's answer inside a refused collateral signature, which F5 took out. The Rust test of the same call had moved with the fix; these run on the built module. They hold the new words now, and that the answer isn't in them.
+- **The advisories check** refused both lockfiles: every pin-project-lite before 0.2.19 was yanked on 2 December 2026, the day 0.2.19 came out. Not this PR's doing; it ran here because the PR changes a lockfile. Both lockfiles moved to 0.2.19 and nothing else, after a look at what it brings: no build script, no dependency, the macro's arms and its tests.
+- **The head start's new preprod pool** failed one unit test and one e2e test on both builds. The unit test is a guard, and it did its work: it refuses a bundled v2 pool of other values until a test says what a return does with it. That test is written (*The release prep*), the guard names the pool, and the e2e test counts ADA's pools from the head start instead of expecting two.
 
 ## The live runs
 
@@ -190,6 +199,7 @@ All on preprod with test wallet A, restored into a fresh profile each run, Chrom
 - **The same finding from three lenses is the one to fix at the root.** The total collateral was a low to the reviewer who read the builder, a medium to the one who read the CLI, and a high to the one who asked what a stranger at a lapsed name could do. Each was right about what it saw.
 - **A new field in a transaction moves fewer pins than feared, and a real network says more than any of them.** Two pinned tests moved in 950; the ledger taking the field on preprod is what showed it right.
 - **A reviewer resumed as the fixer of its own findings keeps what it learnt,** and each test is still seen failing first: the reproduction for cli#5 never reached its case, and that fix was dropped for want of one.
+- **A list's refresh is a change like any other.** The pools' head start was refreshed after the whole unit suite's one run, and only the guards the lead thought of ran after it: the one that mattered wasn't among them. After a refresh, run every test that reads the refreshed file, found by searching for its name.
 - **The fixes still broke where two met, and so did the lead's own words.** The last look's two mediums were a fix that didn't share the rule of the code it guarded (F1), and a figure the lead wrote into the users' page without building it (F2). A number in a page users act on gets a test.
 
 ## The IDs

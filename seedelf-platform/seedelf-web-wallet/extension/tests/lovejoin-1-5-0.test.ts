@@ -950,16 +950,22 @@ describe("1.5.0's Lovejoin, through token pools (chunk 34's gate)", SLOW, () => 
   describe("with the token pools every preprod wallet is handed shown (1.6.0's release review, x-compat#2)", () => {
     it("plans every return and mix as with the classic pool alone: every retired pool shown adds nothing, and the v2 pools are held apart (chunk 44; 1.8.0's release review, D6)", async () => {
       // Each pool handed is retired, as WebAssembly verifies it: none takes a box, so none adds a collateral's 5 ₳ pool,
-      // a token's way or a return's ADA pool. The v2 pools the head start bundles, held apart, are each a 5 ₳ ADA pool
-      // (adaPoolOf's), whose returns lovejoin-retired.test.ts tests: preprod's since 1.8.0's prep, and mainnet's once a
-      // refresh (`npm run lovejoin-pools`) bundles its launch. A refresh that bundles a v2 pool of other values (a
-      // token's) fails here, as no test here or there says what a return does with it.
+      // a token's way or a return's ADA pool. The v2 pools the head start bundles, held apart, are each an ADA pool:
+      // the 5 ₳ one (adaPoolOf's), whose returns lovejoin-retired.test.ts tests, preprod's since 1.8.0's prep, and
+      // mainnet's once a refresh (`npm run lovejoin-pools`) bundles its launch; and, on preprod since 1.11.0's refresh,
+      // one of 100 ₳ a box, which takes no return's ADA and no collateral, as that file tests too. A refresh that
+      // bundles a v2 pool of other values (a token's, another box size) fails here, as no test here or there says what
+      // a return does with it: write that test, then name the pool here.
+      const otherSizes: Record<string, string[]> = { preprod: ["100000000"], mainnet: [] };
       for (const network of ["preprod", "mainnet"] as const) {
         expect(shownPools(network).filter((p) => p.version === "v2")).toEqual([]);
         const v2 = v2Pools(network).map(({ version, boxLovelace, token }) => ({ version, boxLovelace, token }));
-        expect(v2).toEqual(v2.map(() => ({ version: "v2", boxLovelace: "5000000", token: undefined })));
+        const other = otherSizes[network]!;
+        const five = v2.filter((p) => !other.includes(p.boxLovelace));
+        expect(five).toEqual(five.map(() => ({ version: "v2", boxLovelace: "5000000", token: undefined })));
+        expect(v2.filter((p) => other.includes(p.boxLovelace))).toEqual(other.map((boxLovelace) => ({ version: "v2", boxLovelace, token: undefined })));
       }
-      expect(v2Pools("preprod")).toHaveLength(1);
+      expect(v2Pools("preprod")).toHaveLength(2);
       expect(nearly(await plans(headStart), asRetired(recorded.plans))).toEqual([]);
     });
 
