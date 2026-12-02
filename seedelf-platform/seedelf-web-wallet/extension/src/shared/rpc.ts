@@ -961,6 +961,11 @@ export type MintSource = "account" | "seedelf";
 
 /** A finished seedelf mint, waiting for the user to send it. Amounts are lovelace strings. */
 export interface MintSummary {
+  /**
+   * The public account whose set-aside collateral this spend puts up in giveme.my's place (Settings, chunk 58), which
+   * anyone can then tie it to; none under giveme.my's.
+   */
+  collateralAccount?: number;
   network: NetworkName;
   txHash: string;
   from: MintSource;
@@ -1027,6 +1032,11 @@ export interface SeedelfPaid extends Paid {
 
 /** A finished transfer, waiting for the user to send it. Amounts are lovelace strings. */
 export interface TransferSummary {
+  /**
+   * The public account whose set-aside collateral this spend puts up in giveme.my's place (Settings, chunk 58), which
+   * anyone can then tie it to; none under giveme.my's.
+   */
+  collateralAccount?: number;
   network: NetworkName;
   txHash: string;
   /** The seedelfs paid, in order. */
@@ -1102,6 +1112,11 @@ export interface WithdrawDestination {
 
 /** A finished withdrawal, waiting for the user to send it. Amounts are lovelace strings. */
 export interface WithdrawSummary {
+  /**
+   * The public account whose set-aside collateral this spend puts up in giveme.my's place (Settings, chunk 58), which
+   * anyone can then tie it to; none under giveme.my's.
+   */
+  collateralAccount?: number;
   network: NetworkName;
   txHash: string;
   /** The addresses paid, in order, and what each receives. */
@@ -1170,6 +1185,11 @@ export type RemoveTo = "account" | "seedelf";
 
 /** A finished seedelf removal, waiting for the user to send it. Amounts are lovelace strings. */
 export interface RemoveSummary {
+  /**
+   * The public account whose set-aside collateral this spend puts up in giveme.my's place (Settings, chunk 58), which
+   * anyone can then tie it to; none under giveme.my's.
+   */
+  collateralAccount?: number;
   network: NetworkName;
   txHash: string;
   /** The seedelf burned: its full token name, and its tag when it reads as text. */
@@ -2379,10 +2399,12 @@ export interface SessionScan {
  * `changed`, something it spends changed since the review; `unreachable`,
  * the collateral service couldn't be reached; `refused`, it answered and
  * didn't lend its collateral, with nothing the device knows of spent (blind
- * test §9.5); `givemeBusy`, it answered with an outage or a limit; `busy`,
- * the network turned it away for now; `network`, the network refused it.
+ * test §9.5); `givemeBusy`, it answered with an outage or a limit;
+ * `givemeNotHere`, it isn't offered where the request came from (a 451, chunk
+ * 58); `busy`, the network turned it away for now; `network`, the network
+ * refused it.
  */
-export type UnsentWhy = "changed" | "unreachable" | "refused" | "givemeBusy" | "busy" | "network";
+export type UnsentWhy = "changed" | "unreachable" | "refused" | "givemeBusy" | "givemeNotHere" | "busy" | "network";
 
 /**
  * A UTxO at a session's account that no return of the wallet's takes:
@@ -2888,6 +2910,11 @@ export interface LovejoinLaunchTerms {
 
 /** A pool's start, built, waiting for Send. Amounts in lovelace. */
 export interface LovejoinLaunchSummary {
+  /**
+   * The public account whose set-aside collateral this spend puts up in giveme.my's place (Settings, chunk 58), which
+   * anyone can then tie it to; none under giveme.my's.
+   */
+  collateralAccount?: number;
   network: NetworkName;
   txHash: string;
   /** Who pays: the private balance (the default), or the public account, which shows that link. */
@@ -3663,11 +3690,13 @@ export type ReplyCode = "stale" | "askAgain";
 /**
  * Who turned a `stale` refusal away, where the device can tell (blind test
  * §9.5): `giveme`, giveme.my refused it and nothing the device knows of spent
- * what it spends; `givemeBusy`, giveme.my answered with an outage or a limit.
+ * what it spends; `givemeBusy`, giveme.my answered with an outage or a limit;
+ * `givemeNotHere`, giveme.my isn't offered where the request came from (a 451,
+ * chunk 58), which the account's collateral (Settings) gets around.
  * Without it, something it spends was spent or changed since the review, or
  * it waited too long (background/collateral.ts `refusedBy`).
  */
-export type RefusedBy = "giveme" | "givemeBusy";
+export type RefusedBy = "giveme" | "givemeBusy" | "givemeNotHere";
 
 export type Reply<K extends RequestName> =
   | { ok: true; value: Requests[K]["result"] }

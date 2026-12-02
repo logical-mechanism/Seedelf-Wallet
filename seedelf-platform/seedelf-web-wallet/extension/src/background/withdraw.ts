@@ -44,6 +44,10 @@ import {
   keepParts,
   measureLocally,
   nothingToSpend,
+  ownRequest,
+  ownSummary,
+  ownTies,
+  privateCollateral,
   readContract,
   send,
   spentHistories,
@@ -101,12 +105,15 @@ export class WithdrawService {
     progress?.("checking");
     await settleMaybeSent(this.deps, network);
     progress?.("reading");
+    // Under giveme.my's collateral, or the account's where Settings has it, every part (chunk 58).
+    const own = await privateCollateral(this.deps, network);
     const { view, utxos, params, returning, waiting, classes } = await readContract(this.deps, network);
     const request = {
       network,
       params,
       utxos,
       classes,
+      ...ownRequest(own),
       payments: payments.map((p, i) => ({ to: destinations[i]!.address, lovelace: p.lovelace, tokens: p.tokens })),
     };
     if (request.utxos.length === 0) {
@@ -153,6 +160,7 @@ export class WithdrawService {
         inputs: inputs.length,
         ...(leftOut.length ? { leftOut } : {}),
         ...(histories ? { histories } : {}),
+        ...ownSummary(own),
       };
     };
     // A part's change is tied in the open to what it paid: paying one of the user's own public accounts, it's that
@@ -172,7 +180,9 @@ export class WithdrawService {
         ...summaryOf(p),
         txCbor: p.txCbor,
         seed: p.seed,
-        origin: merged([changeHistory(seen, p.inputs), ...tiedBy(p)]),
+        // The account whose collateral it puts up, beside it on chain, ties it too (chunk 58).
+        origin: merged([changeHistory(seen, p.inputs), ...tiedBy(p), ...ownTies(own)]),
+        ...(own ? { own } : {}),
       })),
     );
     const summary = summaryOf(whole(parts, { classes: seen, utxos }));
@@ -197,6 +207,8 @@ export class WithdrawService {
     progress?.("checking");
     await settleMaybeSent(this.deps, network);
     progress?.("reading");
+    // Under giveme.my's collateral, or the account's where Settings has it (chunk 58).
+    const own = await privateCollateral(this.deps, network);
     const { view, params } = await readContract(this.deps, network);
     // Any seedelf is found; WebAssembly refuses one that isn't this wallet's.
     const utxo = view.seedelfs[seedelf];
@@ -206,6 +218,7 @@ export class WithdrawService {
       params,
       utxo,
       to: to === "account" ? keys.cardano.receiveAddress(net, 0) : null,
+      ...ownRequest(own),
     }));
     progress?.("measuring");
     const finished = await measureLocally<RemoveResult>(this.deps, request, (keys, r) => wasm.buildRemove(keys.seedelf, r)).catch(
@@ -222,15 +235,23 @@ export class WithdrawService {
       const d = decimals.get(`${token.policyId}.${token.assetName}`);
       return d ? { ...token, decimals: d } : token;
     });
-    const summary: RemoveSummary = { ...rest, tokens, network, label: seedelfLabel(seedelf), to };
+    const summary: RemoveSummary = { ...rest, tokens, network, label: seedelfLabel(seedelf), to, ...ownSummary(own) };
     // Its ADA back in the private balance has the history of what paid for the Seedelf, and is tied in the open to the
     // Seedelf this removes, so the next stealth mint or a funding takes money others paid before it (chunk 51, the
     // owner's answer 2 to B15).
     const paidFor = (await classesOf(this.deps, network, [utxo]))[`${utxo.tx_hash}#${utxo.tx_index}`];
-    const origin = merged([...(paidFor ? [paidFor] : []), leftBy(rest.txHash)]);
+    // The account whose collateral it puts up ties it too (chunk 58).
+    const origin = merged([...(paidFor ? [paidFor] : []), leftBy(rest.txHash), ...ownTies(own)]);
     // The register it spends, the Seedelf's now: what Messages' certificates for it name, withdrawn as it's sent.
     const register = registerOf(utxo);
-    await keep(this.deps, SESSION_REMOVE, { ...summary, txCbor, seed, origin, ...(register ? { register } : {}) });
+    await keep(this.deps, SESSION_REMOVE, {
+      ...summary,
+      txCbor,
+      seed,
+      origin,
+      ...(register ? { register } : {}),
+      ...(own ? { own } : {}),
+    });
     return summary;
   }
 

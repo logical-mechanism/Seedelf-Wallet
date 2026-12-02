@@ -53,11 +53,11 @@ export async function refusalOf(err: unknown, index: number, txHash?: string): P
   );
   const by = refusedByOf(err);
   if (s?.stage === "failed" && s.unsent) {
-    // Its record says giveme.my refused it, or couldn't take it: the refusal says how when it's here, or the record.
-    const giveme =
-      s.unsentWhy === "refused" || s.unsentWhy === "givemeBusy"
-        ? { by: by ?? (s.unsentWhy === "givemeBusy" ? ("givemeBusy" as const) : ("giveme" as const)) }
-        : {};
+    // Its record says giveme.my refused it, couldn't take it, or isn't offered here (a 451, chunk 58): the refusal
+    // says how when it's here, or the record.
+    const recorded: Partial<Record<string, RefusedBy>> = { refused: "giveme", givemeBusy: "givemeBusy", givemeNotHere: "givemeNotHere" };
+    const named = s.unsentWhy && recorded[s.unsentWhy];
+    const giveme = named ? { by: by ?? named } : {};
     return { kind: "again", changed: s.unsentWhy === "changed", ...giveme, detail };
   }
   if (s) return { kind: "watch", detail };
@@ -110,8 +110,12 @@ export function SessionRefusedFoot({
   );
 }
 
-/** Why a funding that can go again didn't: giveme.my refused it (busy, or not), something it spends changed, or neither said. */
+/**
+ * Why a funding that can go again didn't: giveme.my refused it (busy, not offered here, or not), something it spends
+ * changed, or neither said.
+ */
 function againHeadline(refusal: Refusal): I18nKey {
+  if (refusal.by === "givemeNotHere") return "review.session.warn.givemeNotHere";
   if (refusal.by === "givemeBusy") return "review.session.warn.givemeBusy";
   if (refusal.by === "giveme") return "review.session.warn.giveme";
   return refusal.changed ? "review.session.warn.changed" : "review.session.warn.again";
@@ -122,6 +126,7 @@ const UNSENT_WHY: Record<UnsentWhy, I18nKey> = {
   unreachable: "review.session.why.unreachable",
   refused: "review.session.why.refused",
   givemeBusy: "review.session.why.givemeBusy",
+  givemeNotHere: "review.session.why.givemeNotHere",
   busy: "review.session.why.busy",
   network: "review.session.why.network",
 };

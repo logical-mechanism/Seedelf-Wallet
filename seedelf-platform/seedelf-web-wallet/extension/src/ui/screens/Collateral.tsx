@@ -2,7 +2,9 @@
 // aside. A transaction that runs a script puts it up, and would lose it only
 // if the script failed, which the wallet checks before sending; so it's kept
 // out of payments. Creating a seedelf from the Cardano account uses it;
-// Seedelf spends never do (giveme.my lends theirs).
+// Seedelf spends do only with its switch on (chunk 58): giveme.my lends
+// theirs by default, and on, they put this up instead, which ties each to the
+// account. The switch is the user's alone: nothing turns it on by itself.
 //
 // The status comes from the last reading. Setting it from a 5 ₳ UTxO the
 // account already holds, or reclaiming it, sends nothing. Otherwise setting
@@ -20,7 +22,7 @@
 // it again anyway (WaitingFoot).
 
 import { useCallback, useEffect, useState } from "react";
-import { useT } from "../../i18n";
+import { joinSentences, useT } from "../../i18n";
 
 import type { CollateralStatus, PendingTx, SendSummary } from "../../shared/rpc";
 import { call } from "../background";
@@ -32,6 +34,7 @@ import { TxDetailButton } from "../components/TxDetail";
 import { TxBanner } from "../components/TxBanner";
 import { formatAda, shortHex } from "../format";
 import { useNetwork } from "../network";
+import { usePreferences } from "../preferences";
 
 /** How often the page asks about its payment while it waits: Home's pace for a sent transaction. */
 const WATCH_EVERY_MS = 15_000;
@@ -107,6 +110,9 @@ export function Collateral({
 }) {
   const t = useT();
   const network = useNetwork();
+  const { prefs, loaded, set: setPrefs } = usePreferences();
+  // Private spends put this collateral up too (chunk 58).
+  const own = prefs.privateCollateral === "account";
   const [status, setStatus] = useState<CollateralStatus>();
   const [summary, setSummary] = useState<SendSummary>();
   const [busy, setBusy] = useState(false);
@@ -237,7 +243,7 @@ export function Collateral({
           <Row label={t("collateral.setBy")} value={t(status.by === "you" ? "collateral.setBy.you" : "collateral.setBy.wallet")} />
         </ReviewRows>
         <Callout tone="warn">
-          {t("collateral.warn.reclaiming")}
+          {joinSentences([t("collateral.warn.reclaiming"), own && t("collateral.warn.reclaimingOwn")])}
         </Callout>
       </>
     );
@@ -298,8 +304,29 @@ export function Collateral({
       hintTestId="collateral-note"
     >
       {body}
-      <Callout tone="privacy">
-        {t("collateral.privacy.giveme")}
+      {/* Whose collateral private spends put up (chunk 58): giveme.my's by default, this one with the switch on, which
+          ties each to the account. What each way does, beside it; a wait said where none is set aside to put up. */}
+      <div className="setting-row">
+        <span id="collateral-private-label">{t("collateral.forPrivate")}</span>
+        <button
+          type="button"
+          role="switch"
+          className="switch"
+          aria-checked={own}
+          aria-labelledby="collateral-private-label"
+          aria-describedby="collateral-private-note"
+          onClick={() => void setPrefs({ privateCollateral: own ? "giveme" : "account" }).catch((e: Error) => setError(e.message))}
+          disabled={!loaded}
+          data-testid="collateral-private-switch"
+        />
+      </div>
+      {own && status && status.state !== "set" && (
+        <Callout tone="warn" testId="collateral-own-none">
+          {t("collateral.warn.ownNone")}
+        </Callout>
+      )}
+      <Callout tone="privacy" testId="collateral-private-note">
+        <span id="collateral-private-note">{t(own ? "collateral.privacy.ownOn" : "collateral.privacy.giveme")}</span>
       </Callout>
     </Screen>
   );

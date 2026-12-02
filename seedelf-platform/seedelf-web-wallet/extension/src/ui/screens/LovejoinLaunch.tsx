@@ -254,7 +254,7 @@ export function LovejoinLaunch({
         </Callout>
         <LaunchBootstrapNote />
         {review.from === "private" && <HistoriesNote histories={review.histories} testId="lovejoin-launch-histories" />}
-        {review.from === "private" && <GivemeNote />}
+        {review.from === "private" && <GivemeNote account={review.collateralAccount} />}
         <TxDetailButton txHash={review.txHash} testId="lovejoin-launch-tx" />
         <p className="note" data-testid="lovejoin-unaudited">
           {LOVEJOIN_UNAUDITED()}

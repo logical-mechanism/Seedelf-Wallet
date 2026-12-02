@@ -665,7 +665,7 @@ function TopUp({
         {collateral && <TopUpCollateralNote summary={review} />}
         <Callout tone="privacy">{tr("sites.topUp.privacy.links")}</Callout>
         <HistoriesNote histories={review.histories} session={review.index} testId="top-up-histories" />
-        <GivemeNote funding />
+        <GivemeNote funding account={review.collateralAccount} />
       </Screen>
     );
   }

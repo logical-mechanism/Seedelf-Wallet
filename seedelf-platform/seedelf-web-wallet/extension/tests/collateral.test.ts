@@ -33,7 +33,11 @@ describe("giveme.my client", () => {
     // §9.5); a refusal with no words of giveme.my's still names its status.
     const down = new Collateral(URL_, async () => new Response("<html>", { status: 502 }));
     const outage = await down.witness("84a4").catch((e: unknown) => e);
-    expect((outage as Error).message).toBe("giveme.my, which lends the collateral, couldn't take this transaction just now (502).");
+    // Each says the account's collateral can go up instead (chunk 58).
+    expect((outage as Error).message).toBe(
+      "giveme.my, which lends the collateral, couldn't take this transaction just now (502). Settings, Collateral can put " +
+        "up your public account's 5 ₳ instead, which ties the transaction to that account.",
+    );
     expect(refusedBy(outage)).toBe("givemeBusy");
     const limited = new Collateral(URL_, async () => new Response("", { status: 429 }));
     expect(refusedBy(await limited.witness("84a4").catch((e: unknown) => e))).toBe("givemeBusy");
@@ -50,6 +54,7 @@ describe("giveme.my client", () => {
     expect(e).not.toBeInstanceOf(CollateralRefusedError);
     expect(refusedBy(e)).toBeUndefined();
     expect((e as Error).message).toContain("Couldn't reach giveme.my, which lends the collateral (Failed to fetch)");
+    expect((e as Error).message).toContain("Settings, Collateral can put up your public account's 5 ₳ instead");
 
     const garbled = new Collateral(URL_, async () => new Response("ok"));
     await expect(garbled.witness("84a4")).rejects.toThrow("isn't JSON");

@@ -22,7 +22,7 @@ import { t } from "../i18n";
 import type { NetworkName } from "../networks";
 import type { PendingTx } from "../shared/rpc";
 import { txInputs } from "./cbor";
-import { CollateralError } from "./collateral";
+import { CollateralError, CollateralRefusedError } from "./collateral";
 import { chainStatus } from "./feed";
 import { KoiosBusyError } from "./koios";
 import { MaybeSentWait, nameParts, onSettled, sentBefore, settleMaybeSent, startRuns, UNSEEN_AFTER_MS } from "./pending";
@@ -468,8 +468,10 @@ async function step(deps: ScriptSpendDeps, network: NetworkName, first: string, 
       // Another payment went maybe sent since that wait (a site's funding written ahead while giveme.my was asked):
       // it waits for that one too (1.6.0's review).
       if (e instanceof MaybeSentWait) return;
-      // Not sent, and maybe only for now: giveme.my's view of the chain behind Koios's, giveme.my or Koios busy.
-      const behind = e instanceof CollateralError || (e instanceof KoiosBusyError && !e.maybeSent);
+      // Not sent, and maybe only for now: giveme.my's view of the chain behind Koios's, giveme.my or Koios busy. Not
+      // giveme.my's 451, which no wait changes (chunk 58).
+      const notHere = e instanceof CollateralRefusedError && e.notHere;
+      const behind = (e instanceof CollateralError && !notHere) || (e instanceof KoiosBusyError && !e.maybeSent);
       if (behind && deps.now() - (seen ?? at) < GIVEME_BEHIND_MS) return;
       // Not sent now because it went already: the worker stopped while Koios was asked, and the watch settled it.
       if (!(await sentBefore(deps, network, hash).catch(() => false))) {

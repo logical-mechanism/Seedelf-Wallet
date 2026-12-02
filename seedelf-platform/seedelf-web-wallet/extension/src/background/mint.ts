@@ -35,11 +35,16 @@ import {
   measure,
   measureLocally,
   nothingToSpend,
+  ownRequest,
+  ownSummary,
+  ownTies,
+  privateCollateral,
   readContract,
   send,
   spentHistories,
   type Kept,
   type OutRef,
+  type OwnCollateral,
   type ScriptSpendDeps,
 } from "./script-spend";
 
@@ -114,8 +119,10 @@ export class MintService {
   ): Promise<MintSummary> {
     const { wasm } = this.deps;
     progress?.("reading");
+    // Under giveme.my's collateral, or the account's where Settings has it (chunk 58).
+    const own = await privateCollateral(this.deps, network);
     const { view, utxos, params, returning, waiting, classes } = await readContract(this.deps, network);
-    const request = { network, params, label, utxos, classes };
+    const request = { network, params, label, utxos, classes, ...ownRequest(own) };
     if (request.utxos.length === 0) {
       throw nothingToSpend(
         this.deps,
@@ -135,11 +142,15 @@ export class MintService {
     const histories = spentHistories(classes, finished.inputs, finished.classesMixed);
     // Its change, and its Seedelf, are tied to this mint in the open: the next stealth mint or a funding takes money
     // others paid before them (chunk 51, money#2, own#1; the owner's answer 2 to B15).
-    const origin = merged([changeHistory(classes, finished.inputs), leftBy(finished.txHash)]);
-    return this.keep(network, label, "seedelf", finished, origin, histories);
+    // The account's collateral beside it ties the account too (chunk 58).
+    const origin = merged([changeHistory(classes, finished.inputs), leftBy(finished.txHash), ...ownTies(own)]);
+    return this.keep(network, label, "seedelf", finished, origin, histories, undefined, own);
   }
 
-  /** `origin`: the history of what it leaves in the private balance; `histories`: a stealth mint's inputs'. */
+  /**
+   * `origin`: the history of what it leaves in the private balance; `histories`: a stealth mint's inputs'; `own`: the
+   * account's collateral a stealth mint put up, which Send signs for.
+   */
   private async keep(
     network: NetworkName,
     label: string,
@@ -148,10 +159,19 @@ export class MintService {
     origin: HistoryClass,
     histories?: HistoryClass[],
     invalidHereafter?: number,
+    own?: OwnCollateral,
   ): Promise<MintSummary> {
     const { txCbor, seed, inputs, collateral: _collateral, classesMixed: _mixed, ...rest } = finished;
-    const summary: MintSummary = { ...rest, network, label, from, inputs: inputs.length, ...(histories ? { histories } : {}) };
-    await keep(this.deps, SESSION_MINT, { ...summary, txCbor, seed, invalidHereafter, origin });
+    const summary: MintSummary = {
+      ...rest,
+      network,
+      label,
+      from,
+      inputs: inputs.length,
+      ...(histories ? { histories } : {}),
+      ...ownSummary(own),
+    };
+    await keep(this.deps, SESSION_MINT, { ...summary, txCbor, seed, invalidHereafter, origin, ...(own ? { own } : {}) });
     return summary;
   }
 

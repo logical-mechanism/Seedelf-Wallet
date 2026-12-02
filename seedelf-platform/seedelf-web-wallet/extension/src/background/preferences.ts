@@ -39,6 +39,10 @@
 //                   data layer (data-layer.ts). Off by default; read at each
 //                   request, so turning it on needs no restart. Kept when
 //                   the wallet is removed (above).
+// privateCollateral Whose collateral a private spend puts up (chunk 58):
+//                   giveme.my's by default, or the public account's set-aside
+//                   5 ₳, which ties the spend to that account
+//                   (script-spend.ts `privateCollateral`).
 // messaging         Seedelf Messaging, a switch for each network (chunk 54's
 //                   call 9): while one is on and the wallet is unlocked,
 //                   that network's relay pool is read every minute
@@ -58,6 +62,7 @@ import {
   isLovejoinDelay,
   isLovejoinDepth,
   isLovejoinWidth,
+  isPrivateCollateral,
   LOCAL_NETWORK,
   LOCAL_PREFERENCES,
   messagingSwitches,
@@ -151,6 +156,7 @@ export class PreferencesService {
       lovejoinDelay: isLovejoinDelay(kept.lovejoinDelay) ? kept.lovejoinDelay : DEFAULT_PREFERENCES.lovejoinDelay,
       lovejoinWidth: isLovejoinWidth(kept.lovejoinWidth) ? kept.lovejoinWidth : DEFAULT_PREFERENCES.lovejoinWidth,
       koiosOnly: typeof kept.koiosOnly === "boolean" ? kept.koiosOnly : DEFAULT_PREFERENCES.koiosOnly,
+      privateCollateral: isPrivateCollateral(kept.privateCollateral) ? kept.privateCollateral : DEFAULT_PREFERENCES.privateCollateral,
       // Off on a network Messages isn't open on, whatever is kept: every reader of the switches reads them here.
       messaging: messagingSwitches(kept.messaging, this.messagingNetworks),
     };
@@ -184,6 +190,7 @@ export class PreferencesService {
     if (isLovejoinDelay(change.lovejoinDelay)) next.lovejoinDelay = change.lovejoinDelay;
     if (isLovejoinWidth(change.lovejoinWidth)) next.lovejoinWidth = change.lovejoinWidth;
     if (typeof change.koiosOnly === "boolean") next.koiosOnly = change.koiosOnly;
+    if (isPrivateCollateral(change.privateCollateral)) next.privateCollateral = change.privateCollateral;
     // One network's switch at a time, the other kept: each is only ever a boolean. Never on where Messages isn't open:
     // `get` read such a kept switch as off, and one asked on is written off.
     if (typeof change.messaging === "object" && change.messaging !== null) {

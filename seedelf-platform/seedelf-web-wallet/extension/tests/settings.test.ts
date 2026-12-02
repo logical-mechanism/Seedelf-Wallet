@@ -232,6 +232,15 @@ describe("Settings' Lovejoin switch (privacy review §4.1)", () => {
     expect(text(on)).not.toContain("The mixed box comes back by itself");
     expect(text(render({ lovejoinCollateral: false }))).toContain("anyone can tie it to the session, as they can that money");
     expect(button(render({ lovejoinReturns: false }))).toContain('disabled=""');
+    // Private spends putting up the account's collateral: off, and saying why, the choice kept for when they don't
+    // (chunk 58's decision 2).
+    const own = render({ privateCollateral: "account" });
+    expect(button(own)).toContain('aria-checked="false"');
+    expect(button(own)).toContain('disabled=""');
+    expect(text(own)).toContain(
+      "Off while private payments put up your account's collateral (Settings, Collateral): the 5 ₳ comes back with the " +
+        "rest of the session's money, and anyone can tie it to the session.",
+    );
   });
 });
 
