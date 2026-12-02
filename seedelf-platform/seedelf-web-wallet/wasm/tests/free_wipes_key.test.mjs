@@ -25,10 +25,12 @@
 //   in full, where no scrub reaches them. A transfer built straight after an
 //   unlock did, with 8 bytes of the BIP39 seed (the 1.10.0 gate's review). So
 //   the wallet scrubs once its keys are derived too (wallet.ts `derive`), and
-//   a test runs that order in a fresh instance: nothing is left. Its control
-//   is the same run without that scrub, which leaves those bytes above the
-//   stack when x_m is derived first, and not when it's derived last: the
-//   test runs both orders.
+//   a test runs that order in a fresh instance: nothing is left. Whether a
+//   build copies them is its layout's chance: chunk 58's transfer copies
+//   none, in any order of the derivations, scrubbed or not. So its control
+//   is what such a copy needs, which no layout changes: the same unlock
+//   without that scrub leaves the keys' bytes on the stack, where the next
+//   call builds.
 // - The instance replaced: the same copying happens between two later calls,
 //   of a key one left on the stack and the next built over, and no scrub the
 //   wallet could make comes between them. The review found, after a lock's
@@ -77,6 +79,7 @@ import {
   phraseToEntropy,
   rerandomize,
   scrubStack,
+  signScriptSpendOwn,
 } from "./wasm.mjs";
 
 // The instance there is: initSync gives it, wasm.mjs's or the one a reset put
@@ -363,25 +366,41 @@ const unlock = ({ entropy }, order = IN_ORDER) => {
   return IN_ORDER.map((name) => made[name]);
 };
 
-/** A private payment built and proven: the vector phrase's Seedelf pays a recorded one (transfer.test.mjs). */
-function transfer(seedelf) {
+/**
+ * A private payment built and proven: the vector phrase's Seedelf pays a
+ * recorded one (transfer.test.mjs). Given the account: under its set-aside
+ * collateral, and signed with its key (chunk 58).
+ */
+function transfer(seedelf, cardano) {
   const recorded = json("../../extension/tests/fixtures/transfer-preprod.json");
+  const owned = json("../../extension/tests/fixtures/owned-utxos.json").owned_utxos;
   const request = {
     network: "preprod",
     params: json("../../../seedelf-core/tests/fixtures/epoch_params.json")[0],
-    utxos: json("../../extension/tests/fixtures/owned-utxos.json").owned_utxos.slice(0, 2),
+    utxos: owned.slice(0, 2),
     payments: [{ to: recorded.to, recipient: recorded.recipient, lovelace: recorded.lovelace, tokens: recorded.tokens }],
   };
-  assert.match(JSON.parse(buildTransfer(seedelf, JSON.stringify(request))).txCbor, /^[0-9a-f]+$/);
+  if (!cardano) {
+    assert.match(JSON.parse(buildTransfer(seedelf, JSON.stringify(request))).txCbor, /^[0-9a-f]+$/);
+    return;
+  }
+  const home = cardano.receiveAddress(Network.Preprod, 0);
+  const utxo = { ...owned[0], tx_hash: "5a".repeat(32), tx_index: 0, address: home, value: "5000000", asset_list: [], inline_datum: null };
+  const ownCollateral = { utxo, role: 0, index: 0 };
+  const built = JSON.parse(buildTransfer(seedelf, JSON.stringify({ ...request, ownCollateral })));
+  const sign = { network: "preprod", txCbor: built.txCbor, seed: built.seed, collateral: ownCollateral };
+  assert.equal(JSON.parse(signScriptSpendOwn(seedelf, cardano, JSON.stringify(sign))).txHash, built.txHash);
 }
 
 /**
- * A private payment, the wallet's own certificate (the one call that takes
- * both keys) and its own m_S, a message started on a stranger's certificate
- * and sent, a scan, an address and a one-time key.
+ * A private payment, and one under the account's collateral, the wallet's
+ * own certificate (the one call that takes both keys) and its own m_S, a
+ * message started on a stranger's certificate and sent, a scan, an address
+ * and a one-time key.
  */
 function use([seedelf, cardano, oneTime, messaging]) {
   transfer(seedelf);
+  transfer(seedelf, cardano);
   const network = "preprod";
   const base = seedelf.baseRegister();
   const mine = rerandomize(base);
@@ -473,22 +492,28 @@ function leftAfterTransferAtOnce(scrubbed, order) {
 }
 
 test("a transfer built straight after an unlock copies nothing of the keys' into the heap", () => {
-  // Without the scrub after the derivations it can: the transfer builds a
-  // value over what they left on the stack and moves it to the heap, 8 bytes
-  // of the BIP39 seed in the part it never wrote. The lock's scrub clears the
-  // stack, and those stay. Whether it does depends on what the last
-  // derivation left where: with x, the account and the one-time accounts in
-  // that order (the review's), and with x_m derived before them, it does;
-  // with x_m derived after them, its own derivation overwrites those bytes
-  // first. So the order is no defence, and the scrub is.
+  // Without the scrub after the derivations it can: a build makes a value
+  // over what they left on the stack and moves it to the heap, bytes of it
+  // in the part it never writes, where the lock's scrub doesn't reach. The
+  // 1.10.0 gate's transfer did, 8 bytes of the BIP39 seed, with x_m derived
+  // before x, the account and the one-time accounts, and not after them.
+  // Whether a build copies is its layout's chance: chunk 58's transfer
+  // copies none, in any of the 24 orders, scrubbed or not. So the order is no
+  // defence, and the scrub is, and the control is what a copy needs: in
+  // either order the unlock leaves the keys' bytes on the stack, where the
+  // build starts, and the scrub leaves none.
   const orders = [["messaging", ...IN_ORDER.slice(0, 3)], IN_ORDER];
-  const copied = orders.map((order) => leftAfterTransferAtOnce(false, order));
-  assert.ok(
-    copied.some((left) => left.length > 0),
-    "the transfer copied nothing for the unlock's scrub to prevent, in either order",
-  );
-  for (const left of copied) {
-    assert.deepEqual(said(left.filter(({ at }) => at < STACK)), [], "the lock's scrub left a copy on the stack");
+  for (const order of orders) {
+    __wbg_reset_state();
+    const keys = unlock(spender, order);
+    const onStack = () => found(spender.secrets).filter(({ at }) => at < STACK);
+    assert.ok(onStack().length > 0, `the unlock left nothing on the stack for its scrub to clear (${order.join(", ")})`);
+    scrubStack();
+    assert.deepEqual(said(onStack()), [], `the unlock's scrub left a copy on the stack (${order.join(", ")})`);
+    for (const key of keys) key.free();
+    // Without that scrub, the lock's still clears the stack.
+    const left = leftAfterTransferAtOnce(false, order).filter(({ at }) => at < STACK);
+    assert.deepEqual(said(left), [], "the lock's scrub left a copy on the stack");
   }
   // As the wallet runs it, nothing is left anywhere, in either order.
   for (const order of orders) assert.deepEqual(said(leftAfterTransferAtOnce(true, order)), [], order.join(", "));
