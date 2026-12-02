@@ -88,7 +88,7 @@
 // independent review M14).
 
 import { joinSentences, t } from "../i18n";
-import { mixesCollateral, type LovejoinDelay, type LovejoinDepth, type LovejoinWidth } from "../shared/preferences";
+import { mixesCollateral, ownsCollateral, type LovejoinDelay, type LovejoinDepth, type LovejoinWidth } from "../shared/preferences";
 import { lovejoinOn, NETWORKS, type NetworkName } from "../networks";
 import type {
   LeftOutUtxo,
@@ -1573,13 +1573,16 @@ const tailBuildable = (c: ChainRecord, now: number, old: (pool: string) => boole
  * for giveme.my, its chain still being sent (tailWaits), or one its session's return may build again (tailBuildable),
  * the last chain of each session's with a tail not over, as tailOf takes it. Bring every box back now leaves them to
  * those mixes (1.6.0's release review, the review's questions). Never one in a pool `old` names retired, where no such
- * mix is built: left to it, the run waited a day for a mix that never came (1.8.0's release review, R2).
+ * mix is built: left to it, the run waited a day for a mix that never came (1.8.0's release review, R2). Nor, with
+ * `mixes` false (private spends put up the account's collateral, `ownsCollateral`), one its return would build again:
+ * no such mix is built then (tailOf; 1.11.0's release review, worker#2).
  */
-function tailBoxes(s: Schedule, now: number, old: (pool: string) => boolean = () => false): Set<string> {
+function tailBoxes(s: Schedule, now: number, old: (pool: string) => boolean = () => false, mixes = true): Set<string> {
   const last = new Map<number, ChainRecord>();
   for (const c of s.chains) if (c.session !== undefined && c.tail && !c.tail.over) last.set(c.session, c);
   const left = s.chains.filter(
-    (c) => (tailWaits(c) && !old(c.tail!.pool)) || (c.session !== undefined && last.get(c.session) === c && tailBuildable(c, now, old)),
+    (c) =>
+      (tailWaits(c) && !old(c.tail!.pool)) || (mixes && c.session !== undefined && last.get(c.session) === c && tailBuildable(c, now, old)),
   );
   return new Set(left.map((c) => ref(c.tail!.box)));
 }
@@ -4731,14 +4734,16 @@ export class LovejoinService {
    * again (tailChain) for TAIL_KEEP_MS after its deposit went in, and TAIL_TRIES builds in all: past either it's
    * over, and its box waits, not mixed yet, for Mix my boxes again. With the id of the chain whose record holds it.
    * A chain a lock cut is marked so first (cuts), whatever page asked before: never taken for one still being sent.
-   * Bring every box back now leaves its box to it by the same rule (tailBuildable, tailBoxes).
+   * Bring every box back now leaves its box to it by the same rule (tailBuildable, tailBoxes). With private spends
+   * putting up the account's collateral (`ownsCollateral`), it's over at once: no new collateral's mix is built,
+   * nor giveme.my asked for one, and the rest comes back (chunk 58's decision 2; 1.11.0's release review, worker#2).
    */
   async tailOf(network: NetworkName, index: number): Promise<{ id: string; tail: Tail; ended: number } | undefined> {
     if (!this.available(network)) return undefined;
     await this.cuts(network);
     const c = (await this.read(network)).chains.filter((r) => r.session === index && r.tail && !r.tail.over).at(-1);
     if (!c?.tail || !c.ended || c.tail.scheduled || c.sent < c.total - 2) return undefined;
-    if (!tailBuildable(c, this.deps.now())) {
+    if (!tailBuildable(c, this.deps.now()) || ownsCollateral(await this.deps.preferences.get())) {
       await this.tailOver(network, c.id);
       return undefined;
     }
@@ -4864,7 +4869,9 @@ export class LovejoinService {
     if (!this.available(network)) return undefined;
     const c = (await this.read(network)).chains.filter((r) => r.session === index && r.tail && !r.tail.over).at(-1);
     if (!c?.tail || c.tail.landed === undefined) return undefined;
-    if (!tailWaits(c) && !tailBuildable(c, this.deps.now())) return undefined;
+    // One its return would build again holds it only where that mix is built at all (tailOf's `ownsCollateral`).
+    const buildable = tailBuildable(c, this.deps.now()) && !ownsCollateral(await this.deps.preferences.get());
+    if (!tailWaits(c) && !buildable) return undefined;
     return { id: c.id, offerAt: c.tail.landed + TAIL_OFFER_MS };
   }
 
@@ -7790,7 +7797,7 @@ export class LovejoinService {
     // would tie the session's collateral's deposit to the private balance (private by default; 1.6.0's release review,
     // the review's questions).
     const ours = inScope(owned).filter((b) => !madeSince(b, schedule, rows, asked.at));
-    const tails = tailBoxes(schedule, now(), (p) => old.has(p));
+    const tails = tailBoxes(schedule, now(), (p) => old.has(p), !ownsCollateral(await this.deps.preferences.get()));
     const takes = free(ours, reserved).filter((b) => !tails.has(ref(b)));
     const held = new Set(bootstrapOf(schedule, owned).map(ref));
     // A box a mix built and kept for Send holds (or a chain stopped at a transaction that may have gone through) was

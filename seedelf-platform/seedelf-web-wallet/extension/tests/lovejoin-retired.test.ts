@@ -50,6 +50,14 @@ const OLD_ADDRESS = bech32("addr_test", Uint8Array.from([0x70, ...Buffer.from(OL
 /** Preprod's 5 ₳ ADA pool as 1.7 bundled it, on 8131b1d's scripts: retired. */
 const OLD_FIVE = (bundled.preprod.pools.find((p) => p.boxLovelace === "5000000") as unknown as { ref: PoolRef }).ref;
 
+/**
+ * The v2 ADA pools preprod's head start bundles whose box isn't the collateral's 5 ₳: one of 100 ₳ a box since 1.11.0's
+ * refresh (`b62e6dc5…`). From the head start itself, so a refresh that bundles another is held to the same test.
+ */
+const OTHER_SIZES = (bundled.preprod.pools as unknown as Array<{ ref: PoolRef; version?: string; boxLovelace: string; token?: unknown }>)
+  .filter((p) => p.version === "v2" && !p.token && p.boxLovelace !== "5000000")
+  .map((p) => p.ref);
+
 type T = ReturnType<typeof testBalances>;
 
 /** Lovejoin reading `pools` beside the classic pool, giveme.my's witness stood in for. */
@@ -228,6 +236,26 @@ describe("a session's return (chunk 44, the owner's call 4)", SLOW, () => {
     const review = await sessions.backBuild("preprod", 0);
     expect(review.lovejoin).toBeUndefined();
     expect(review.lovejoinSkipped).toBe(tr("sess.skip.warn.noAdaPool"));
+  });
+
+  it("takes its spare ADA and its collateral into the 5 ₳ pool with a v2 ADA pool of another box size beside it, and comes back directly with that one alone (1.11.0's refresh: preprod's 100 ₳ pool)", async () => {
+    expect(OTHER_SIZES.length).toBeGreaterThan(0);
+    // Listed first, so a rule that took the first v2 ADA pool it met would take it.
+    const { sessions } = await session("40000000", [...OTHER_SIZES, ADA_POOL]);
+    const review = await sessions.backBuild("preprod", 0);
+    expect(review.lovejoinSkipped).toBeUndefined();
+    expect(review.lovejoin).toMatchObject({ pool: ADA, values: { [ADA]: { lovelace: ADA_BOX.toString() } } });
+    expect(review.collateralTail).toMatchObject({ pool: ADA });
+    // Nor with enough spare ADA for boxes of the other size: 250 ₳ still goes into 5 ₳ boxes.
+    const large = await session("250000000", [...OTHER_SIZES, ADA_POOL]);
+    expect((await large.sessions.backBuild("preprod", 0)).lovejoin).toMatchObject({ pool: ADA, values: { [ADA]: { lovelace: ADA_BOX.toString() } } });
+    // Alone, none of them takes the ADA or the collateral: the return comes back directly, as with no pool shown.
+    const alone = await session("250000000", OTHER_SIZES);
+    const direct = await alone.sessions.backBuild("preprod", 0);
+    expect(direct.lovejoin).toBeUndefined();
+    expect(direct.lovejoinSkipped).toBe(tr("sess.skip.warn.noAdaPool"));
+    expect(await pooled(alone.t, OTHER_SIZES).collateralPool("preprod", epochParams[0])).toBeUndefined();
+    expect(await pooled(alone.t, OTHER_SIZES).collateralPoolTakes("preprod")).toBe("no");
   });
 
   it("comes back directly from a 1.7 mix session into the classic pool, saying the pool is retired", async () => {

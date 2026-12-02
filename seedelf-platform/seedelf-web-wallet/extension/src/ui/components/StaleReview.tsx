@@ -20,7 +20,7 @@
 // refusal names giveme.my, says the money hasn't moved, and what to try.
 
 import { useState } from "react";
-import { useT } from "../../i18n";
+import { joinSentences, useT } from "../../i18n";
 
 import type { RefusedBy } from "../../shared/rpc";
 import { refusedByOf } from "../background";
@@ -77,17 +77,22 @@ export function StaleFoot({
   return (
     <>
       <div className="stack-tight" data-testid="review-stale">
-        {/* Each headline's key written out here, in the alert: the critical set is read from what an alert shows. */}
+        {/* Each headline's key written out here, in the alert: the critical set is read from what an alert shows. giveme.my's
+            outage or refusal says the way round it too, the account's collateral, in the alert rather than under Details
+            alone: what a service that's gone most likely answers (1.11.0's release review). A 451's headline names it already. */}
         <p className="error" role="alert">
-          {t(
-            by === "givemeNotHere"
-              ? "review.stale.warn.givemeNotHere"
-              : by === "givemeBusy"
-                ? "review.stale.warn.givemeBusy"
-                : by === "giveme"
-                  ? "review.stale.warn.giveme"
-                  : "review.stale.warn",
-          )}
+          {joinSentences([
+            t(
+              by === "givemeNotHere"
+                ? "review.stale.warn.givemeNotHere"
+                : by === "givemeBusy"
+                  ? "review.stale.warn.givemeBusy"
+                  : by === "giveme"
+                    ? "review.stale.warn.giveme"
+                    : "review.stale.warn",
+            ),
+            (by === "giveme" || by === "givemeBusy") && t("worker.collateral.orAccount"),
+          ])}
         </p>
         <details className="disclosure">
           <summary>{t("common.details")}</summary>

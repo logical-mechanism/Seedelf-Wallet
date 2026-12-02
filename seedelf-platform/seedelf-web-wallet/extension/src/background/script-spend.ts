@@ -467,6 +467,7 @@ export async function send(
     // Send, say): said as that, before giveme.my is asked, so a refusal from giveme.my is never put down to the
     // user's own money when the device knows of nothing spent (blind test §9.5, T09).
     await refuseSpentSince(deps, network, txHash, built.txCbor, ...later.map((k) => k.txCbor));
+    if (built.own) await refuseOwnGone(deps, network, txHash, built.own, waited === undefined ? what : undefined);
     const signed = built.own
       ? await signOwn(deps, network, built as Kept & { seed: string; own: OwnCollateral })
       : await signGiveme(deps, network, built as Kept & { seed: string });
@@ -700,6 +701,44 @@ async function refuseSpentSince(
   if (!inputs.some((o) => spent.has(o))) return;
   await refuseSent(deps, network, txHash);
   throw new StaleReviewError(t("worker.spend.spentSince"));
+}
+
+/**
+ * Refuses, as a stale review, a kept spend under the public account's collateral (`own`, chunk 58) whose set-aside UTxO
+ * the device knows is gone since it was built (1.11.0's release review, worker#11): spent by another of the wallet's
+ * transactions, which the network would refuse it for (as spending what's spent, and the next read of the contract a
+ * full one), or, as Send is pressed (`what`), no longer what a build made now would put up: reclaimed, or another set
+ * aside. A payment's later part (no `what`) goes on with it: the payment is under way. Asks nobody anything.
+ *
+ * "What a build made now would put up" is `privateCollateral`'s own rule over the same reading, never the choice
+ * alone: with the chosen UTxO gone and another taken in its place, the choice names neither, and a check against it
+ * refused every review that rule built, over and over (the review's last look, F1). Only where the review's account is
+ * the one shown now: the reading is that account's alone.
+ */
+async function refuseOwnGone(
+  deps: ScriptSpendDeps,
+  network: NetworkName,
+  txHash: string,
+  own: OwnCollateral,
+  what?: SpendWhat,
+): Promise<void> {
+  const at = outpoint(own.pathed.utxo);
+  if ((await deps.wallet.withKeys(() => spentSet(deps.session, deps.now()))).has(at)) {
+    await refuseSent(deps, network, txHash);
+    throw new StaleReviewError(t("worker.spend.spentSince"));
+  }
+  if (what === undefined) return;
+  const { rows, account } = await deps.wallet.withKeys(async (keys) => ({
+    rows: (await deps.session.get<PathedUtxo[]>(SESSION_ACCOUNT_UTXOS_PREFIX + network)) ?? [],
+    account: keys.account,
+  }));
+  if (account !== own.account) return;
+  const { collateral } = await deps.coins.account(network, rows, account, true);
+  if (collateral && outpoint(collateral.utxo) === at) return;
+  // None now, with the account's still chosen: what a new build says too (privateCollateral). Otherwise a new review,
+  // which puts up the one there is now.
+  const chosen = (await deps.preferences?.get())?.privateCollateral === "account";
+  throw new StaleReviewError(!collateral && chosen ? t("worker.spend.noOwnCollateral") : t(NOT_READY[what]));
 }
 
 /**

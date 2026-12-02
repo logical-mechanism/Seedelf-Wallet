@@ -3125,6 +3125,14 @@ export type DataPart = "public" | "private" | "submit";
 /** The parts on Koios now, each until when (ms since 1970): a part not named goes to the data layer. */
 export type DataHolds = Partial<Record<DataPart, number>>;
 
+/**
+ * Whether giveme.my can lend collateral now, for Settings → Collateral's line (background/giveme-status.ts), a state the
+ * screen puts in words: `unused`, the account's collateral is chosen, and giveme.my is asked nothing; `notHere`, a
+ * collateral request on this network was answered 451 in the last hour; `up`, its health check answered ok; `down`,
+ * anything else.
+ */
+export type GivemeStatus = "unused" | "notHere" | "up" | "down";
+
 type None = Record<never, never>;
 
 /** Every request the service worker answers: its payload and its result. */
@@ -3340,6 +3348,12 @@ export interface Requests {
    * answer (Settings' status line). Asks no one: the worker's own record.
    */
   "data-layer": { payload: None; result: DataHolds };
+  /**
+   * Whether giveme.my can lend collateral now (Settings → Collateral's line). One GET of its health check, its answer
+   * kept a minute; none with the account's collateral chosen, or with a 451 heard on this network in the last hour.
+   * Needs no unlocked wallet and no keys.
+   */
+  "giveme-status": { payload: None; result: GivemeStatus };
   /** The public accounts the phrase has used, and which one the wallet works on. */
   accounts: { payload: None; result: AccountList };
   /**
@@ -3784,6 +3798,7 @@ const REQUEST_LIST = [
   "preferences-set",
   "network-set",
   "data-layer",
+  "giveme-status",
   "accounts",
   "account-use",
   "account-rename",

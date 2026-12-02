@@ -60,15 +60,33 @@ export function refusedBy(error: unknown): RefusedBy | undefined {
 /** giveme.my's words for a failure, then that Settings can put up the account's collateral in its place (chunk 58). */
 const orAccount = (words: string) => joinSentences([words, t("worker.collateral.orAccount")]);
 
+/**
+ * What an answer of giveme.my's to a collateral request says of where it's offered, for Settings → Collateral's line
+ * (giveme-status.ts): `notHere`, a 451; `served`, an answer of 2xx.
+ */
+export type GivemeHeard = "notHere" | "served";
+
 export class Collateral {
   constructor(
     private readonly url: string,
     private readonly fetchFn: FetchLike = (url, init) => fetch(url, init),
+    /** Told of a 451 and of a request served (giveme-status.ts `GivemeNotHere`): every caller of `witness` goes through it. */
+    private readonly heard?: (answer: GivemeHeard) => Promise<void>,
   ) {}
+
+  /** Tells `heard`, whose failure is never the request's. */
+  private async tell(answer: GivemeHeard): Promise<void> {
+    try {
+      await this.heard?.(answer);
+    } catch {
+      // Storage that can't be written: the line asks giveme.my itself next time.
+    }
+  }
 
   /** giveme.my's answer for an unsigned transaction. Asked once per Send. */
   async witness(txCborHex: string): Promise<unknown> {
     let response: Response;
+    let text: string;
     try {
       response = await this.fetchFn(this.url, {
         ...SERVICE_FETCH,
@@ -77,11 +95,15 @@ export class Collateral {
         body: JSON.stringify({ tx: txCborHex }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
+      // Its body too: the signal aborts one that stalls after the headers came, and a reset breaks one off. Read outside
+      // this, either went up raw, none of giveme.my's words or the way round it (1.11.0's release review).
+      text = await response.text();
     } catch (e) {
       const cause = e instanceof Error ? e.message : String(e);
       throw new CollateralError(orAccount(t("worker.collateral.unreachable", { cause })));
     }
-    const text = await response.text();
+    if (response.status === 451) await this.tell("notHere");
+    else if (response.ok) await this.tell("served");
     let answer: unknown;
     try {
       answer = JSON.parse(text);
@@ -110,6 +132,12 @@ export class Collateral {
       );
     }
     if (answer === undefined) throw new CollateralError(orAccount(t("worker.collateral.notJson")));
+    // Its signature, a witness in hex, or nothing goes on to be signed: WebAssembly said anything else in core's
+    // English, with whatever the answer held in it (1.11.0's release review).
+    const witness = (answer as { witness?: unknown } | null)?.witness;
+    if (typeof witness !== "string" || !/^(?:[0-9a-fA-F]{2})+$/.test(witness)) {
+      throw new CollateralError(orAccount(t("worker.collateral.unexpected")));
+    }
     return answer;
   }
 }

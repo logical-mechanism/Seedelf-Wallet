@@ -14,6 +14,7 @@ mod external_sweep;
 mod extract;
 mod fund;
 mod mint;
+mod own_collateral;
 mod remove;
 mod spend;
 mod submit;

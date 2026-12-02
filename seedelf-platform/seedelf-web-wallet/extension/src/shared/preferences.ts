@@ -248,5 +248,13 @@ export const isPrivateCollateral = (value: unknown): value is PrivateCollateral 
 export const mixesCollateral = (p: Pick<Preferences, "lovejoinCollateral" | "privateCollateral">): boolean =>
   p.lovejoinCollateral && p.privateCollateral !== "account";
 
+/**
+ * Whether private spends put up the account's collateral (chunk 58). giveme.my is then asked nothing, a session's
+ * collateral's mix included: one cut short isn't built again, and one a chain was about to send stops there
+ * (lovejoin.ts `tailOf`, sessions.ts `witnessTail`; 1.11.0's release review, worker#2 and F4). Settings → Lovejoin's
+ * own switch for that mix, turned off, only stops new ones: a mix already under way goes on under giveme.my's (F3).
+ */
+export const ownsCollateral = (p: Pick<Preferences, "privateCollateral">): boolean => p.privateCollateral === "account";
+
 export const isCurrency = (value: unknown): value is Currency =>
   value === "off" || (CURRENCIES as readonly unknown[]).includes(value);

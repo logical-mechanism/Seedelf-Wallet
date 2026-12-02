@@ -6,16 +6,18 @@ import { describe, expect, it } from "vitest";
 
 import type { PathedUtxo } from "../src/background/account";
 import { txInputs } from "../src/background/cbor";
-import { CollateralRefusedError, refusedBy } from "../src/background/collateral";
+import { CollateralRefusedError, refusedBy, StaleReviewError } from "../src/background/collateral";
 import { SESSION_ACCOUNT_UTXOS_PREFIX } from "../src/background/coin-control";
 import { SESSION_CONTRACT_PREFIX } from "../src/background/contract-scan";
 import type { KoiosUtxo } from "../src/background/koios";
 import { NoOwnCollateral, privateCollateral, type Kept } from "../src/background/script-spend";
+import { SESSION_SPENT } from "../src/background/spent";
 import { SESSION_WITHDRAW } from "../src/background/withdraw";
+import { t as tr } from "../src/i18n";
 import { Collateral } from "../src/background/collateral";
 import { LovejoinService } from "../src/background/lovejoin";
 import { DEFAULT_PREFERENCES, mixesCollateral } from "../src/shared/preferences";
-import { CHAINS, POOL, withSession, type Tested } from "./chain-fixtures";
+import { atSession, CHAINS, POOL, withSession, type Tested } from "./chain-fixtures";
 import { txIdOf } from "./fixtures/cbor";
 import { madeByMix, testBalances, vectors, withdrawPreprod } from "./fakes";
 import { ADA_POOL, ownDatum } from "./v2-pools";
@@ -28,6 +30,8 @@ const THEIRS = account(15).preprod.receive_0 as string;
 /** The wallet's own receive address, 0/0: where its set-aside 5 ₳ sits. */
 const OWN = account(12).preprod.receive_0 as string;
 const SET_ASIDE = "5a".repeat(32);
+/** A site's session's funding. */
+const OUT = "01".repeat(32);
 
 async function unlocked() {
   const t = testBalances();
@@ -111,6 +115,38 @@ describe("whose collateral a private spend puts up (chunk 58)", () => {
     );
     expect(await t.session.get(SESSION_WITHDRAW)).toBeUndefined();
     expect(t.collateral.asked).toHaveLength(0);
+  });
+
+  // 1.11.0's release review: what the device knows of the set-aside UTxO between the review and Send. Spent since, the network
+  // would refuse the spend as spending what's spent, and the next read of the contract would be a full one; reclaimed,
+  // Settings, Collateral said private payments won't go without it. Either way it's a review to build again, refused
+  // before anything is signed or asked.
+  it("refuses Send, as a review to build again, when the wallet spent the set-aside since", async () => {
+    const t = await unlocked();
+    await setAside(t);
+    await t.deps.preferences.set({ privateCollateral: "account" });
+    const summary = await t.withdraw.build("preprod", [{ to: THEIRS, lovelace: "5000000", tokens: [] }]);
+    // A transaction of the wallet's spent it since (Reclaim, then a public payment, say).
+    await t.wallet.withKeys(() => t.session.set(SESSION_SPENT, { [`${SET_ASIDE}#0`]: t.clock.now }));
+    const e = await t.withdraw.submit("preprod", summary.txHash).catch((e: unknown) => e);
+    expect(e).toBeInstanceOf(StaleReviewError);
+    expect((e as Error).message).toBe(tr("worker.spend.spentSince"));
+    expect(t.koios.submitted).toHaveLength(0);
+    expect(t.collateral.asked).toHaveLength(0);
+  });
+
+  it("refuses Send, as a review to build again, once the set-aside was reclaimed", async () => {
+    const t = await unlocked();
+    await setAside(t);
+    await t.deps.preferences.set({ privateCollateral: "account" });
+    const summary = await t.withdraw.build("preprod", [{ to: THEIRS, lovelace: "5000000", tokens: [] }]);
+    await t.coins.reclaim("preprod");
+    const e = await t.withdraw.submit("preprod", summary.txHash).catch((e: unknown) => e);
+    expect(e).toBeInstanceOf(StaleReviewError);
+    expect((e as Error).message).toBe(tr("worker.spend.noOwnCollateral"));
+    expect(t.koios.submitted).toHaveLength(0);
+    // Built again, it says the same, before anything is built: Settings, Collateral is where it's set aside again.
+    await expect(t.withdraw.build("preprod", [{ to: THEIRS, lovelace: "5000000", tokens: [] }])).rejects.toBeInstanceOf(NoOwnCollateral);
   });
 
   it("follows the account Settings, Collateral shows: one set aside on another account isn't this one's", async () => {
@@ -238,5 +274,60 @@ describe("a private session funded under the account's collateral (chunk 58)", (
     const book = (await t.store.get<{ sessions: Array<{ index: number; ties?: number[] }> }>("sessions.preprod"))!;
     expect(book.sessions.find((s) => s.index === review.index)?.ties).toEqual([0]);
     expect(await t.sessions.ties("preprod")).toEqual(new Map([[review.index, [0]]]));
+  });
+
+  // 1.11.0's release review: a tie is the account's collateral beside the session on chain. A top-up the network turned away
+  // put nothing there, so it leaves none; one that may have gone keeps it.
+  async function siteSession(t: Awaited<ReturnType<typeof unlocked>>) {
+    await t.store.set("sessions.preprod", {
+      next: 1,
+      sessions: [
+        {
+          index: 0,
+          ownStake: true,
+          createdAt: t.clock.now,
+          txs: [{ kind: "out", txHash: OUT, at: t.clock.now, confirmed: true }],
+          site: { origin: "https://example.org" },
+        },
+      ],
+    });
+    // Its 5 ₳ collateral there: the top-up pays the amount alone.
+    t.koios.addedToAccounts.push(atSession(OUT, 0, "40000000"), atSession(OUT, 1, "5000000"));
+  }
+
+  /** Koios answering every submit with `answer` until the undo. */
+  function submits(t: Awaited<ReturnType<typeof unlocked>>, answer: () => Response) {
+    const real = t.koios.fetch;
+    t.koios.fetch = async (url, init) => (url.endsWith("/submittx") ? answer() : real(url, init));
+    return () => {
+      t.koios.fetch = real;
+    };
+  }
+
+  it("records no tie for a top-up under the account's collateral that the network turned away", async () => {
+    const t = await unlocked();
+    await setAside(t);
+    await t.deps.preferences.set({ privateCollateral: "account" });
+    await siteSession(t);
+    const review = await t.sessions.topUpBuild("preprod", 0, "2000000", []);
+    expect(review.collateralAccount).toBe(0);
+    // Refused: the set-aside UTxO was spent since (another wallet on the phrase, say).
+    const undo = submits(t, () => new Response("BadInputsUTxO", { status: 400 }));
+    await expect(t.sessions.topUpSubmit("preprod", review.txHash)).rejects.toThrow();
+    undo();
+    expect(await t.sessions.ties("preprod")).toEqual(new Map());
+  });
+
+  it("keeps the tie of a top-up under the account's collateral that may have gone", async () => {
+    const t = await unlocked();
+    await setAside(t);
+    await t.deps.preferences.set({ privateCollateral: "account" });
+    await siteSession(t);
+    const review = await t.sessions.topUpBuild("preprod", 0, "2000000", []);
+    // Koios took it and timed out answering: it may be in.
+    const undo = submits(t, () => new Response("upstream request timeout", { status: 504 }));
+    await t.sessions.topUpSubmit("preprod", review.txHash).catch(() => undefined);
+    undo();
+    expect(await t.sessions.ties("preprod")).toEqual(new Map([[0, [0]]]));
   });
 });

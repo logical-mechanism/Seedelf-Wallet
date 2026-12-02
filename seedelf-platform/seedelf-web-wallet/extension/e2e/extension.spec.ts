@@ -2658,6 +2658,8 @@ test("private payments with the account's collateral: giveme.my down, the Collat
 }) => {
   koios.evaluation = transferPreprod.evaluation;
   koios.collateral = { status: 503, body: { detail: "Service Unavailable" } };
+  // Its health check says so too, as giveme.my's does when it can't sign.
+  koios.health = { status: 503, body: { status: "error", problems: ["collateral key not loaded"] } };
   // A 5 ₳ of ADA alone at the 12-word phrase's own 0/0, which the wallet takes as its collateral.
   const SET_ASIDE = "5a".repeat(32);
   type Row = Record<string, unknown> & { address: string; payment_cred: string };
@@ -2709,11 +2711,18 @@ test("private payments with the account's collateral: giveme.my down, the Collat
   const toggle = page.getByRole("switch", { name: "Put it up for private payments too" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("collateral-private-note")).toContainText("Private payments use giveme.my's collateral instead");
+  // giveme.my's light, under the switch: its health check asked once as the page opened, apart from the transactions.
+  const giveme = page.getByTestId("giveme-status");
+  await expect(giveme).toHaveText("giveme.my isn't answering. Private payments need it, or the switch above.");
+  expect(koios.healthAsked).toBe(1);
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("collateral-private-note")).toContainText(
     "Private payments put up this 5 ₳ instead of giveme.my's, so they need no service, and anyone can tie each one to this account.",
   );
+  // With the account's collateral chosen, giveme.my is asked nothing, this included.
+  await expect(giveme).toHaveText("giveme.my isn't asked while this is on.");
+  expect(koios.healthAsked).toBe(1);
   await snap(page, "collateral-private");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Settings" }).click();
@@ -2728,6 +2737,7 @@ test("private payments with the account's collateral: giveme.my down, the Collat
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("pending-tx")).toContainText("Private payment sent. Waiting for the network");
   expect(koios.collateralAsked).toBe(1);
+  expect(koios.healthAsked).toBe(1);
   expect(koios.submitted).toHaveLength(1);
 });
 
@@ -3714,13 +3724,13 @@ test("Lovejoin: Home's row doesn't count a box not mixed yet as on its way back"
   await expect(held).not.toContainText("Next back");
 });
 
-test("Lovejoin: a retired pool with the wallet's box is listed beside the 5 ₳ pool, withdraw-only: ADA's tile lists both, its page brings one back now, and Back goes through the list (1.8.0's release review, tests-e2e#2, tests-e2e#3)", async ({
+test("Lovejoin: a retired pool with the wallet's box is listed beside the 5 ₳ pool, withdraw-only: ADA's tile lists them, its page brings one back now, and Back goes through the list (1.8.0's release review, tests-e2e#2, tests-e2e#3)", async ({
   context,
   koios,
 }) => {
   const phrase = vector(12).phrase;
   // v2's 5 ₳ pool, and a box of the wallet's in the classic pool beside its 20 recorded ones: retired since chunk 44,
-  // listed only while the wallet has something there, so ADA's two pools.
+  // listed only while the wallet has something there, so one of ADA's pools here.
   const five = await fivePool(context, koios);
   koios.addedToAccounts.push(...lovejoinPool, ownedLovejoinBox(phrase, "d9"));
   // And one in the head start's MIN pool of 100 MIN a box, retired too (8131b1d's scripts): a token beside ADA, so the
@@ -3745,11 +3755,15 @@ test("Lovejoin: a retired pool with the wallet's box is listed beside the 5 ₳ 
   await expect(title).toHaveText("100 MIN + 4.5 ₳");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(title).toHaveText("Lovejoin");
-  // ADA's opens its list: the 5 ₳ pool, and the classic pool with the wallet's box, flagged retired.
+  // ADA's opens its list: the v2 ADA pools the head start bundles (the 5 ₳ pool, and since 1.11.0's refresh one of
+  // 100 ₳ a box), and the classic pool with the wallet's box, flagged retired. Counted from the head start, so its
+  // refresh at each release carries over.
+  const adaV2 = HEAD_START.preprod.pools.filter((p) => p.version === "v2" && !p.token);
   await ada.click();
   await expect(title).toHaveText("ADA");
-  await expect(page.getByText("2 pools", { exact: true })).toBeVisible();
+  await expect(page.getByText(`${adaV2.length + 1} pools`, { exact: true })).toBeVisible();
   await expect(page.getByTestId(`lovejoin-pool-${five}`)).toBeVisible();
+  for (const pool of adaV2) await expect(page.getByTestId(`lovejoin-pool-${pool.id}`)).toBeVisible();
   const classic = page.getByTestId("lovejoin-pool-classic");
   await expect(classic).toContainText("1 box");
   await expect(classic.getByTestId("lovejoin-pool-unusable")).toContainText("retired");

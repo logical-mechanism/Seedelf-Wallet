@@ -499,8 +499,11 @@ impl AccountLaunch {
             .len()
     }
 
-    fn patches(&self) -> Patches<'_> {
-        Patches::staking(&self.staking)
+    /// The staking patch, and the total collateral: the collateral is the
+    /// account's own.
+    fn patches(&self) -> Result<Patches<'_>> {
+        let (lovelace, _) = assets_of(vec![self.collateral.clone()])?;
+        Ok(Patches::staking(&self.staking).own_collateral(Some(lovelace)))
     }
 
     /// Everything the inputs hold, less the three outputs, the stake deposit
@@ -586,14 +589,14 @@ impl AccountLaunch {
         let script_reference = reference_script_fee(params, reference_script_bytes(&self.inputs)?)?;
         let (fee, staged) = settle(
             self.signers(),
-            self.patches(),
+            self.patches()?,
             |size| even(linear_fee(params, size) + compute + script_reference),
             |fee| self.stage(fee, Some(budgets)),
         )?;
         let (change_lovelace, change_tokens) = self.change(fee)?;
         let change_outputs = staged.outputs.as_ref().map_or(0, Vec::len) - self.outputs.len();
         Ok(FinalAccountLaunch {
-            tx: built_with(staged, self.patches())?,
+            tx: built_with(staged, self.patches()?)?,
             fee: ScriptFee {
                 size: fee - compute - script_reference,
                 compute,
@@ -630,7 +633,7 @@ impl AccountLaunch {
             Budgets::from_ogmios(&answer)
         };
         let fee = self.estimate()?.fee.total;
-        let draft = built_with(self.stage(fee, None)?, self.patches())?;
+        let draft = built_with(self.stage(fee, None)?, self.patches()?)?;
         let budgets = measure(&draft)?;
         let finished = self.settle(&budgets)?;
         let again = measure(&finished.tx)?;

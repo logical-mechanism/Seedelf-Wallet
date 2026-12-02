@@ -1043,14 +1043,17 @@ mod mint {
             e.to_string().contains("doesn't match this transaction"),
             "{e}"
         );
-        // giveme.my refusing to sign (its real answer to an unknown input).
+        // giveme.my refusing to sign (its real answer to an unknown input): no witness, so nothing is signed, and
+        // the answer's own words aren't shown. Whoever answers at giveme.my's name chooses them, and the extension
+        // says a refusal itself, by its status (collateral.ts; 1.11.0's release review, its last look, F5).
         let e = api::sign_script_spend(
             sk,
             sign(recorded()["collateral"]["answer"].clone(), &result.seed),
         )
         .unwrap_err();
+        assert!(e.to_string().contains("isn't its signature"), "{e}");
         assert!(
-            e.to_string().contains("Transaction Fails Validation"),
+            !e.to_string().contains("Transaction Fails Validation"),
             "{e}"
         );
         // The wrong seed is the wrong one-time key.

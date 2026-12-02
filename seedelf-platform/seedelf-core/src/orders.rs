@@ -1111,16 +1111,21 @@ fn build_cancel(
             .iter()
             .map(|b| computation_fee(c.params, b.mem, b.steps))
             .sum();
+        // The collateral is the session's own: the cancel states what it stakes
+        // (total_collateral.rs), in each draft that's priced and in the one sent.
         let (fee, staged) = settle(
             vkeys,
-            Patches::staking(&Staking::none()),
+            Patches::staking(&Staking::none()).own_collateral(Some(collateral_lovelace)),
             |size| even(linear_fee(c.params, size) + compute + script_reference),
             |fee| stage(fee, Some(&budgets)),
         )?;
         let tx = with_integrity(
-            staged
-                .build_conway_raw()
-                .context("Failed To Build The Cancel")?,
+            crate::total_collateral::patch(
+                staged
+                    .build_conway_raw()
+                    .context("Failed To Build The Cancel")?,
+                collateral_lovelace,
+            )?,
             version,
             &model,
         )?;

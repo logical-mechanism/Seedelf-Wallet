@@ -219,6 +219,10 @@ export interface KoiosFake {
   collateral: { status: number; body: unknown };
   /** Transactions giveme.my was asked to witness. */
   collateralAsked: number;
+  /** giveme.my's health check's answer (`/healthz`, Settings → Collateral's line); by default, up. */
+  health: { status: number; body: unknown };
+  /** Times giveme.my's health check was asked: apart from `collateralAsked`, which counts transactions. */
+  healthAsked: number;
   /** What Ogmios answers every evaluation with; or a function of the request. */
   evaluation: unknown;
   /** Who holds each NFT, by `policy.name`, for asset_nft_address (ADA Handles). */
@@ -500,9 +504,14 @@ export async function fakeKoios(context: BrowserContext, koios: KoiosFake) {
       body: JSON.stringify(koios.collateral.body),
     });
   });
+  // Its health check, one for both networks, which Settings → Collateral asks as it opens.
+  await context.route("https://www.giveme.my/healthz", async (route) => {
+    if (byWorker(route.request(), koios.strays)) koios.healthAsked++;
+    return route.fulfill({ status: koios.health.status, contentType: "application/json", body: JSON.stringify(koios.health.body) });
+  });
   // Nothing else leaves the browser.
   await context.route(
-    /^https?:\/\/(?!(preprod|api)\.koios\.rest\/|www\.giveme\.my\/preprod\/collateral\/$|aggr\.monorepo-testnet-preprod\.minswap\.org)/,
+    /^https?:\/\/(?!(preprod|api)\.koios\.rest\/|www\.giveme\.my\/preprod\/collateral\/$|www\.giveme\.my\/healthz$|aggr\.monorepo-testnet-preprod\.minswap\.org)/,
     (route) => route.abort(),
   );
 }
@@ -577,6 +586,9 @@ export const test = base.extend<{
       confirmations: null,
       collateral: { status: mintPreprod.collateral.status, body: mintPreprod.collateral.answer },
       collateralAsked: 0,
+      // giveme.my's healthy answer, as it gives it (2026-12-02).
+      health: { status: 200, body: { status: "ok", version: "1.4.0" } },
+      healthAsked: 0,
       // The real preprod evaluation of a stealth mint of the 12-word phrase's 25 ₳ UTxO.
       evaluation: mintPreprod.evaluation,
       nfts: new Map(),

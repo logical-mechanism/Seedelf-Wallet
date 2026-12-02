@@ -35,11 +35,14 @@ const NOW_MS: u64 = 1_790_510_400_000;
 const VALID_FOR_MS: u64 = 2 * 60 * 60_000;
 
 /// Recorded before the builders took a slot: the same requests, without one,
-/// must build these exact transactions.
+/// must build these exact transactions. The mint's two were recorded again at
+/// 1.11.0's release review, when a transaction putting up an account's own collateral
+/// began to state its total collateral (total_collateral.rs): the body's key
+/// 17, and the 6 bytes of fee it costs. The send and the stake put up none.
 const SEND_BEFORE: &str = "5462f10c2d2d6e9c88fa1c64cb9bd22844e92d5414c1190c9aa1c5c3d1f6de38";
 const STAKE_BEFORE: &str = "f66ef4c1aa5b06412dd33fdd4069e8e217fc1e455b2ce6216e6b3b2b763e5ac6";
-const MINT_DRAFT_BEFORE: &str = "7e9daac5c90a60c0f3d29f186e6f945b3eb267c14a49842da0b35b166e246dd1";
-const MINT_BEFORE: &str = "b640c0d5e0f37be195163b7f6b814009bd9a42b115e5002c78fe0434bdf9b017";
+const MINT_DRAFT_BEFORE: &str = "b8f6820c6dde9b4c5cf2aaf759b06742788ed17c985a407d2c6438097a682c74";
+const MINT_BEFORE: &str = "a7d27e9de144bddd1aa328b85b102fe0173bbf66a0f2115cfaec08d048428508";
 
 fn params() -> ProtocolParameters {
     let rows: serde_json::Value =

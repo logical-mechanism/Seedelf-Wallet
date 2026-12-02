@@ -17,6 +17,11 @@ use std::sync::OnceLock;
 /// The built-in list, parsed once.
 const BUNDLED: &str = include_str!("../data/geo-blocked.txt");
 
+/// The places the list is for, by the code its ranges carry: Cuba, Iran,
+/// North Korea, and Ukraine's Crimea, Sevastopol, Donetsk and Luhansk.
+/// `scripts/geo-blocked.py` writes these codes.
+pub const PLACES: [&str; 7] = ["CU", "IR", "KP", "UA-43", "UA-40", "UA-14", "UA-09"];
+
 pub struct Places {
     v4: Vec<(u32, u32, &'static str)>,
     v6: Vec<(u128, u128, &'static str)>,
@@ -25,11 +30,44 @@ pub struct Places {
 }
 
 impl Places {
-    /// The list the API is built with. It's checked by the tests, so a bad
-    /// one never builds into a deploy.
+    /// The list the API is built with. One that doesn't parse, or isn't
+    /// whole ([`Self::whole`]), stops the API at start, where it's first read:
+    /// an API that started with it would refuse nobody, or not everyone it
+    /// says it does, and nothing would show it. The deploy script puts the
+    /// last build back by itself when a new one doesn't start.
     pub fn bundled() -> &'static Places {
-        static PLACES: OnceLock<Places> = OnceLock::new();
-        PLACES.get_or_init(|| Places::parse(BUNDLED).expect("api/data/geo-blocked.txt parses"))
+        static BUILT_IN: OnceLock<Places> = OnceLock::new();
+        BUILT_IN.get_or_init(|| {
+            let places = Places::parse(BUNDLED).expect("api/data/geo-blocked.txt parses");
+            if let Err(why) = places.whole() {
+                panic!("api/data/geo-blocked.txt isn't whole: {why}");
+            }
+            places
+        })
+    }
+
+    /// Whether the list covers each of [`PLACES`] and nothing else: `Err`
+    /// names the first place with no range, or a code that isn't one of them.
+    /// An empty list parses, and so does one a refresh dropped a place from.
+    pub fn whole(&self) -> Result<(), String> {
+        for code in PLACES {
+            if self.first_of(code).is_none() {
+                return Err(format!("no range for {code}"));
+            }
+        }
+        let codes = self
+            .v4
+            .iter()
+            .map(|(_, _, code)| *code)
+            .chain(self.v6.iter().map(|(_, _, code)| *code));
+        for code in codes {
+            if !PLACES.contains(&code) {
+                return Err(format!(
+                    "a range for {code}, which isn't a place the list is for"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// A list in `geo-blocked.txt`'s form: `# version YYYY-MM`, then one
@@ -169,11 +207,48 @@ mod tests {
         );
     }
 
+    /// An empty list, and one a refresh dropped a place from, both parse: served, the first refuses nobody and the
+    /// second lets a whole place through, and nothing at a deploy would show it (1.11.0's release review, geo#3).
+    #[test]
+    fn a_list_that_isnt_whole_is_told_apart() {
+        let empty = Places::parse("# version 2026-12\n").unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.whole(), Err("no range for CU".to_string()));
+
+        let every = "# version 2026-12\n\
+            10.0.0.0 10.0.0.9 CU\n10.0.1.0 10.0.1.9 IR\n10.0.2.0 10.0.2.9 KP\n10.0.3.0 10.0.3.9 UA-43\n\
+            10.0.4.0 10.0.4.9 UA-40\n10.0.5.0 10.0.5.9 UA-14\n2001:db8:: 2001:db8::ff UA-09\n";
+        assert_eq!(Places::parse(every).unwrap().whole(), Ok(()));
+
+        // Luhansk's one range gone.
+        let short: &'static str = Box::leak(
+            every
+                .replace("2001:db8:: 2001:db8::ff UA-09\n", "")
+                .into_boxed_str(),
+        );
+        assert_eq!(
+            Places::parse(short).unwrap().whole(),
+            Err("no range for UA-09".to_string())
+        );
+
+        // A code that isn't a place the list is for: a typo, or a place added to the script alone.
+        let other: &'static str =
+            Box::leak(format!("{every}2001:db9:: 2001:db9::ff SY\n").into_boxed_str());
+        assert!(
+            Places::parse(other)
+                .unwrap()
+                .whole()
+                .unwrap_err()
+                .contains("SY")
+        );
+    }
+
     #[test]
     fn the_bundled_list_covers_each_place_and_nothing_else_seen_here() {
         let places = Places::bundled();
         assert!(places.version().len() == 7, "a YYYY-MM version");
-        for code in ["CU", "IR", "KP", "UA-43", "UA-40", "UA-14", "UA-09"] {
+        assert_eq!(places.whole(), Ok(()));
+        for code in PLACES {
             let ip = places
                 .first_of(code)
                 .unwrap_or_else(|| panic!("no range for {code}"));

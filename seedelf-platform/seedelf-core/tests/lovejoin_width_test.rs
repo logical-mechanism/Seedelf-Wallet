@@ -625,6 +625,9 @@ fn build(pool: &Pool, given: &Inputs) -> Mix {
             .fee(fee)
             .language_view(ScriptKind::PlutusV3, pool.params.cost_model_v3.clone());
         let built = tx.build_conway_raw().unwrap();
+        // The payer's own collateral states what it stakes, as the wallet's mix does (total_collateral.rs).
+        let built =
+            seedelf_core::total_collateral::patch(built, given.collateral.lovelace).unwrap();
         let w = budget("withdraw", 0);
         withdraw
             .patch(

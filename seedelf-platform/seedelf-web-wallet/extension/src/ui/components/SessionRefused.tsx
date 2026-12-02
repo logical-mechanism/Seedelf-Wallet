@@ -15,7 +15,7 @@
 // its review's index, then SessionRefusedFoot (no `onWatch` there: its words
 // say where to look).
 
-import { type I18nKey, t, useT } from "../../i18n";
+import { type I18nKey, joinSentences, t, useT } from "../../i18n";
 
 import type { RefusedBy, UnsentWhy } from "../../shared/rpc";
 import { call, isStale, refusedByOf } from "../background";
@@ -87,8 +87,13 @@ export function SessionRefusedFoot({
   return (
     <>
       <div className="stack-tight" data-testid={watch ? "review-maybe-sent" : "review-stale"}>
+        {/* giveme.my's outage or refusal says the way round it too, the account's collateral, here rather than under
+            Details alone (1.11.0's release review); a 451's headline names it already. */}
         <p className="error" role="alert">
-          {tr(watch ? "review.session.warn.maybe" : againHeadline(refusal))}
+          {joinSentences([
+            tr(watch ? "review.session.warn.maybe" : againHeadline(refusal)),
+            !watch && (refusal.by === "giveme" || refusal.by === "givemeBusy") && tr("worker.collateral.orAccount"),
+          ])}
         </p>
         <details className="disclosure">
           <summary>{tr("common.details")}</summary>
