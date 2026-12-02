@@ -550,7 +550,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -634,7 +634,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "778e2ac28f6c47af28e4907f13ffd1e1ddbd400980a9abd7c8df189bf578a5ad"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2212,7 +2212,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2359,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "seedelf-cli"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2396,7 +2396,7 @@ dependencies = [
 
 [[package]]
 name = "seedelf-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bech32",
@@ -2424,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "seedelf-crypto"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "bip39",
@@ -2448,7 +2448,7 @@ dependencies = [
 
 [[package]]
 name = "seedelf-display"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "blstrs",
  "colored",
@@ -2462,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "seedelf-koios"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -2475,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "seedelf-messaging"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aes-gcm",
  "blstrs",
@@ -2494,7 +2494,7 @@ dependencies = [
 
 [[package]]
 name = "seedelf-wasm"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "blstrs",

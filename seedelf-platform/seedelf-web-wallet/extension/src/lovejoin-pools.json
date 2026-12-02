@@ -1,7 +1,7 @@
 {
   "//": "Lovejoin's token pools shown on each network when this was written, the block Koios's holder was read to from its start, and the token list it was read under (`listed`): a new device's head start, and where a device looks from again when an update changes its list (chunk 34's 34c). Written at each release by `npm run lovejoin-pools`; never a gate, as the wallet verifies every pool and looks on from the height.",
   "preprod": {
-    "height": 5438029,
+    "height": 5472962,
     "pools": [
       {
         "id": "dfa1f845875b627fff04fbd37b4545f3a07caf5214e03a3f4557911d",
@@ -443,12 +443,99 @@
           "index": 11,
           "tx": "70f25b5a65dd9473eadbece9323fd35cd780f54bae174b4b00476ce67c706324"
         }
+      },
+      {
+        "id": "b62e6dc5fea75b4d5ee28a916775692afb69d809d0901f883bb48f53",
+        "version": "v2",
+        "boxLovelace": "100000000",
+        "ref": {
+          "reference": {
+            "tx_hash": "6362d5a4928a47504b6fdddc4aeb25ac339c9db78a6b4c4670602d4d54abbcad",
+            "tx_index": 0,
+            "address": "addr_test1wq5gl6nh5rm8f3sgp2ka3mfu5skdt2fqhu0spsxnucesdeqxrttf6",
+            "value": "1534360",
+            "stake_address": null,
+            "payment_cred": "288fea77a0f674c6080aadd8ed3ca42cd5a920bf1f00c0d3e63306e4",
+            "epoch_no": 328,
+            "block_height": 5472962,
+            "block_time": 1796027261,
+            "datum_hash": "df7a9a817a721d501060f8e28be156fd1d60ef45bdee868cb26dce34621e07af",
+            "inline_datum": {
+              "bytes": "d8799f1a05f5e1004040001a0016e360581c7fe4f875fc05f99ef76d70be36d0c591160f237775cf9f04bf64250e581c832420c5170a1d6c1886a68715d9517d9029d3a6a954d22f7cd4e624581c764cf8dd187ad850e6792a8aa321c65c4e43e36caa82535d53ece687ff",
+              "value": null
+            },
+            "reference_script": null,
+            "asset_list": [
+              {
+                "decimals": 0,
+                "quantity": "1",
+                "policy_id": "b62e6dc5fea75b4d5ee28a916775692afb69d809d0901f883bb48f53",
+                "asset_name": "6c6f76656a6f696e",
+                "fingerprint": "asset1mnzmfx6xzy999lae3c94qwk7a6vujutcjltwyd"
+              }
+            ],
+            "is_spent": false
+          },
+          "seed": {
+            "txHash": "c746901e22a8fe0c376a473740ca3769d72f4636f59f2a05b32c6003ecc741a7",
+            "txIndex": 1
+          },
+          "scripts": [
+            {
+              "tx_hash": "6362d5a4928a47504b6fdddc4aeb25ac339c9db78a6b4c4670602d4d54abbcad",
+              "tx_index": 1,
+              "address": "addr_test1wq5gl6nh5rm8f3sgp2ka3mfu5skdt2fqhu0spsxnucesdeqxrttf6",
+              "value": "3616090",
+              "stake_address": null,
+              "payment_cred": "288fea77a0f674c6080aadd8ed3ca42cd5a920bf1f00c0d3e63306e4",
+              "epoch_no": 328,
+              "block_height": 5472962,
+              "block_time": 1796027261,
+              "datum_hash": null,
+              "inline_datum": null,
+              "reference_script": {
+                "hash": "7fe4f875fc05f99ef76d70be36d0c591160f237775cf9f04bf64250e",
+                "size": 629,
+                "type": "plutusV3",
+                "bytes": null
+              },
+              "asset_list": [],
+              "is_spent": false
+            },
+            {
+              "tx_hash": "6362d5a4928a47504b6fdddc4aeb25ac339c9db78a6b4c4670602d4d54abbcad",
+              "tx_index": 2,
+              "address": "addr_test1wq5gl6nh5rm8f3sgp2ka3mfu5skdt2fqhu0spsxnucesdeqxrttf6",
+              "value": "15934070",
+              "stake_address": null,
+              "payment_cred": "288fea77a0f674c6080aadd8ed3ca42cd5a920bf1f00c0d3e63306e4",
+              "epoch_no": 328,
+              "block_height": 5472962,
+              "block_time": 1796027261,
+              "datum_hash": null,
+              "inline_datum": null,
+              "reference_script": {
+                "hash": "832420c5170a1d6c1886a68715d9517d9029d3a6a954d22f7cd4e624",
+                "size": 3487,
+                "type": "plutusV3",
+                "bytes": null
+              },
+              "asset_list": [],
+              "is_spent": false
+            }
+          ]
+        },
+        "launch": {
+          "block": 5472962,
+          "index": 2,
+          "tx": "6362d5a4928a47504b6fdddc4aeb25ac339c9db78a6b4c4670602d4d54abbcad"
+        }
       }
     ],
     "listed": "8c98ec06d172357e"
   },
   "mainnet": {
-    "height": 14255942,
+    "height": 14277233,
     "pools": [
       {
         "id": "dc6abe3b0b184e09d11cfa918f7b57cde9ea1f61c49700894d3fe117",
