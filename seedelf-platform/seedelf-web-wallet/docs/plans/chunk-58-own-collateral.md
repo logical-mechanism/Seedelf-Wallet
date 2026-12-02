@@ -1,6 +1,6 @@
 # Chunk 58: private spends without giveme.my
 
-Status: 🟡 58a to 58d done; 58e has its unit tests, e2e and live preprod runs, and waits for the batch (the owner's to start). Branch: `web-wallet/own-collateral`, from main after #438 (the CLI half landed there).
+Status: ✅ 58a to 58e done, the overnight batch passed; in review as its PR into main. Branch: `web-wallet/own-collateral`, from main after #438 (the CLI half landed there).
 
 ## Why
 
@@ -69,7 +69,7 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
 - `flows.md` (the Collateral page), `keys-and-accounts.md` (the account's key signs a private spend's collateral), `architecture.md`.
 - **`docs/if-the-services-stop.md`**, linked from the README and the terms: keep the wallet (store, or build from source and load it unpacked), restore from the phrase, Koios only, the account's collateral, the public account in other wallets, and Messages, which doesn't come back.
 
-### 58e. Tests 🟡
+### 58e. Tests ✅
 
 - ✅ Worker unit tests for both choices on `script-spend.ts` and the Lovejoin sites (58b, 58c); an e2e run with giveme.my's fake answering 503, the choice switched, and a private payment sent.
 - ✅ An e2e run with giveme.my's fake answering 503, the choice switched, and a private payment sent (`e2e/extension.spec.ts`, "private payments with the account's collateral"): 5 of 5 on a dev build and 5 of 5 on a store build, one worker on two cores, in a worktree (the main tree's `dist/` untouched).
@@ -83,7 +83,12 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
   - ✅ Lovejoin, the same day, through the worker's requests: two new boxes put into preprod's 5 ₳ pool (`47bece42…`) by a public Bootstrap, `0e09686aaccbd32dd8a6748d3a0952944dac4bd1dd4c13e7137ec26213d2b29d`, then those two alone brought back with the account's collateral, both in block 5480307 with A's `0a4cc17f94…#0` as the collateral. A's other boxes there weren't named.
     - the box paying its own way (`buildLovejoinWithdrawOwn`): `a42c2bb9118d338537f96132ed97eb020b4287fe3c76f17c65014c3e4bfa2452` (fee 0.294714 ₳)
     - the private balance paying (`signScriptSpendOwn`), spending the box and `29fbcf4bb5…#1`: `ce166500559844f28abe078983916b20ee61ae46f385a4bd284b725e75d41e47` (0.350348 ₳)
-- The batch of multicore runs (full Vitest, e2e, the wasm build) at the end, in one script the owner starts: `../Seedelf-Wallet-reviews/docs/own-collateral-overnight.sh` (outside git), the compliance branch's with seedelf-data's steps left out. ⬜ Not run yet.
+- ✅ The batch of multicore runs, in one script: `../Seedelf-Wallet-reviews/docs/own-collateral-overnight.sh` (outside git), the compliance branch's with seedelf-data's steps left out.
+  - Its first run, on ecfa8bee, failed 4 of 13 steps on three causes, fixed in 63b44cad:
+    - the WebAssembly README's export table didn't name the two new exports;
+    - `staking.test.ts`'s full preferences lacked `privateCollateral`;
+    - `free_wipes_key.test.mjs`'s transfer-after-unlock control asked that an unscrubbed transfer copy key bytes into the heap, which 58a's layout no longer does in any of the 24 orders of the derivations. The control is now what a copy needs: the unlock leaves the keys' bytes on the stack, and its scrub leaves none. The lock test's "some use" gained a transfer under the account's collateral, signed: nothing left.
+  - Its second run, on 63b44cad, passed all 13 steps (2026-12-02): the workspace's fmt, clippy and tests, the WebAssembly node tests (95), both Vitest runs (4,903 each), and the e2e tests on the dev and store builds.
 
 ## Outside this repo
 
