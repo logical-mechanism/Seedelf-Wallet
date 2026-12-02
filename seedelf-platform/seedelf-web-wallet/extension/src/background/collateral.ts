@@ -1,10 +1,12 @@
-// giveme.my lends every Seedelf spend its collateral, so no user UTxO ever
-// tags a private spend (privacy rule 2). It checks a transaction against the
-// chain, then answers `{ witness }`, whose last 64 bytes are the collateral
-// key's signature. WebAssembly checks that signature before adding it, so
-// this client only carries the request and explains failures.
+// giveme.my lends a Seedelf spend its collateral, so no user UTxO ever tags a
+// private spend (privacy rule 2), unless Settings has the public account's put
+// up instead (chunk 58, script-spend.ts `privateCollateral`). It checks a
+// transaction against the chain, then answers `{ witness }`, whose last 64
+// bytes are the collateral key's signature. WebAssembly checks that signature
+// before adding it, so this client only carries the request and explains
+// failures, each saying that the account's collateral can go up instead.
 
-import { t } from "../i18n";
+import { joinSentences, t } from "../i18n";
 import type { RefusedBy } from "../shared/rpc";
 import { SERVICE_FETCH, type FetchLike } from "./koios";
 
@@ -29,23 +31,34 @@ export class StaleReviewError extends Error {}
  * outage or a limit (5xx, 429), which waiting fixes and a new review alone
  * doesn't. `status`: its answer's, which tells the two apart (a limit refuses
  * every transaction; a 5xx may be giveme.my failing on this one's body).
+ * `notHere`: a 451, giveme.my not offered where the request came from (chunk
+ * 58): no wait and no review changes that, and it says nothing of the chain,
+ * only that the account's collateral (Settings) is the way on. A review built
+ * again after that choice puts it up, which is why it's stale-coded too.
  */
 export class CollateralRefusedError extends CollateralError {
   readonly stale = true;
+  readonly notHere: boolean;
   constructor(
     message: string,
     readonly busy = false,
     readonly status?: number,
   ) {
     super(message);
+    this.notHere = status === 451;
   }
 }
 
-/** Who turned a stale-coded refusal away, as its reply says it (shared/rpc.ts `RefusedBy`): giveme.my, or nobody named. */
+/**
+ * Who turned a stale-coded refusal away, as its reply says it (shared/rpc.ts `RefusedBy`): giveme.my, or nobody named.
+ */
 export function refusedBy(error: unknown): RefusedBy | undefined {
   if (!(error instanceof CollateralRefusedError)) return undefined;
-  return error.busy ? "givemeBusy" : "giveme";
+  return error.notHere ? "givemeNotHere" : error.busy ? "givemeBusy" : "giveme";
 }
+
+/** giveme.my's words for a failure, then that Settings can put up the account's collateral in its place (chunk 58). */
+const orAccount = (words: string) => joinSentences([words, t("worker.collateral.orAccount")]);
 
 export class Collateral {
   constructor(
@@ -66,9 +79,7 @@ export class Collateral {
       });
     } catch (e) {
       const cause = e instanceof Error ? e.message : String(e);
-      throw new CollateralError(
-        t("worker.collateral.unreachable", { cause }),
-      );
+      throw new CollateralError(orAccount(t("worker.collateral.unreachable", { cause })));
     }
     const text = await response.text();
     let answer: unknown;
@@ -80,20 +91,25 @@ export class Collateral {
     if (!response.ok) {
       // giveme.my's own words, as they come, or its status when it gave none: each sentence places them, so a
       // language sets its own brackets and colon around them. An outage or a limit says so: the user waits, rather
-      // than reading that something they own changed (blind test T09's verifier).
+      // than reading that something they own changed (blind test T09's verifier). A 451 is said in the wallet's own
+      // words: giveme.my's are English, and say only that it isn't offered here.
       const busy = response.status >= 500 || response.status === 429;
       const detail = (answer as { detail?: unknown } | undefined)?.detail;
       throw new CollateralRefusedError(
-        busy
-          ? t("worker.collateral.busy", { status: response.status })
-          : typeof detail === "string"
-            ? t("worker.collateral.refused.detail", { detail })
-            : t("worker.collateral.refused.status", { status: response.status }),
+        orAccount(
+          response.status === 451
+            ? t("worker.collateral.notHere")
+            : busy
+              ? t("worker.collateral.busy", { status: response.status })
+              : typeof detail === "string"
+                ? t("worker.collateral.refused.detail", { detail })
+                : t("worker.collateral.refused.status", { status: response.status }),
+        ),
         busy,
         response.status,
       );
     }
-    if (answer === undefined) throw new CollateralError(t("worker.collateral.notJson"));
+    if (answer === undefined) throw new CollateralError(orAccount(t("worker.collateral.notJson")));
     return answer;
   }
 }

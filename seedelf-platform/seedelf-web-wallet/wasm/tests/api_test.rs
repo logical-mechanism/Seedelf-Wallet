@@ -878,6 +878,7 @@ mod mint {
 
     fn request(utxos: Vec<UtxoResponse>, label: &str) -> MintRequest {
         MintRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             utxos,
@@ -1416,6 +1417,7 @@ mod transfer {
     fn request() -> TransferRequest {
         let r = recorded();
         TransferRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             utxos: spendable(),
@@ -2221,6 +2223,7 @@ mod withdraw {
 
     fn removal(to: Option<String>) -> RemoveRequest {
         RemoveRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             utxo: owned().pop().unwrap(),
@@ -4193,6 +4196,7 @@ mod parts_of_any_shape {
     ) -> TransferRequest {
         let r = fixture("../extension/tests/fixtures/transfer-preprod.json");
         TransferRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             utxos,
@@ -4216,6 +4220,7 @@ mod parts_of_any_shape {
         tokens: Vec<TokenAmount>,
     ) -> WithdrawRequest {
         WithdrawRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             utxos,

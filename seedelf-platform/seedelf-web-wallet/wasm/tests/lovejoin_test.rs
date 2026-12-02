@@ -781,6 +781,7 @@ fn the_boxes_come_back_one_by_one_through_giveme_my() {
     let built = lovejoin::withdraw(
         sk,
         WithdrawRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             pool: rows,
@@ -914,6 +915,8 @@ fn each_pays_the_ledgers_minimum<'a>(
         .filter_map(|r| eval::resolve_row(r).ok())
         .collect();
     known.extend(protocol.references.iter().cloned());
+    // A Seedelf UTxO spent beside a box reads the wallet contract's script by reference.
+    known.extend(eval::seedelf_references(true).unwrap());
     for cbor in txs {
         let signed = hex::decode(cbor).unwrap();
         let tx = MultiEraTx::decode(&signed).unwrap();
@@ -3084,6 +3087,7 @@ fn a_box_comes_back_with_the_pools_balance_in_its_register() {
     let built = lovejoin::withdraw(
         sk,
         WithdrawRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             pool: rows,
@@ -3152,6 +3156,7 @@ fn a_box_brought_back_paid_takes_the_pools_balance_into_its_register() {
     let private = lovejoin::withdraw_private_in(
         sk,
         lovejoin::WithdrawPrivateRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             pool: rows,
@@ -3171,6 +3176,119 @@ fn a_box_brought_back_paid_takes_the_pools_balance_into_its_register() {
         private.lovelace.parse::<u64>().unwrap(),
         10_000_000 + 12_000_000 + 500_000_000 - fee
     );
+}
+
+/// Chunk 58: a box brought back with the public account's set-aside collateral in place of giveme.my's, paid by the
+/// box or by a private UTxO. The account's 5 ₳ goes up and comes back less 3/2 of the fee, giveme.my's key is no
+/// required signer, and, signed, each pays the ledger's minimum. A box's own way back is signed by the account's key
+/// as it's built, with no one-time key to bind a later signature to; a private UTxO's at Send, by
+/// `signScriptSpendOwn`, as any Seedelf spend with the account's collateral.
+#[test]
+fn a_box_comes_back_with_the_accounts_collateral_in_place_of_givemes() {
+    use pallas_crypto::hash::{Hash, Hasher};
+    use pallas_crypto::key::ed25519::{PublicKey, Signature};
+    let protocol = Protocol::of(true).unwrap();
+    let public = CardanoAccount::from_phrase(PHRASE, 0).unwrap();
+    let sk = Scalar::from(9595u64);
+    let mut rows = our_box_rows(sk, 1, &protocol);
+    rows.extend(pool(&protocol));
+    let own = public_utxo(0x5a, Role::Receive, 0, 5_000_000);
+    let set_aside = (Hash::new([0x5a; 32]), 0u64);
+    let puts_it_up = |tx_cbor: &str, fee: &str| {
+        let bytes = hex::decode(tx_cbor).unwrap();
+        let (collateral, inputs) = seedelf_core::build::collateral_and_inputs(&bytes).unwrap();
+        assert_eq!(collateral, vec![set_aside]);
+        assert!(!inputs.contains(&set_aside));
+        let giveme = Hash::new(seedelf_core::constants::COLLATERAL_HASH);
+        assert!(
+            !seedelf_core::build::required_signers(&bytes)
+                .unwrap()
+                .contains(&giveme)
+        );
+        let fee: u64 = fee.parse().unwrap();
+        let tx = MultiEraTx::decode(&bytes).unwrap();
+        let back = tx.collateral_return().unwrap();
+        assert_eq!(
+            back.address().unwrap().to_bech32().unwrap(),
+            own.utxo.address
+        );
+        assert_eq!(back.value().coin(), 5_000_000 - fee * 3 / 2);
+    };
+    let request = || WithdrawRequest {
+        own_collateral: Some(own.clone()),
+        network: "preprod".into(),
+        params: params(),
+        pool: rows.clone(),
+        box_ref: None,
+        rewards: Default::default(),
+    };
+
+    let boxed = lovejoin::withdraw_own_in(&public, sk, request(), None).unwrap();
+    puts_it_up(&boxed.tx_cbor, &boxed.fee);
+    assert_eq!(
+        boxed.lovelace.parse::<u64>().unwrap(),
+        10_000_000 - boxed.fee.parse::<u64>().unwrap()
+    );
+    // Signed already, by the account's key at the collateral's path alone: ready to submit.
+    let bytes = hex::decode(&boxed.tx_cbor).unwrap();
+    let tx = MultiEraTx::decode(&bytes).unwrap();
+    let [w] = tx.vkey_witnesses() else {
+        panic!("one signature")
+    };
+    let key: [u8; 32] = w.vkey.to_vec().try_into().unwrap();
+    let sig: [u8; 64] = w.signature.to_vec().try_into().unwrap();
+    assert_eq!(
+        Hasher::<224>::hash(&key),
+        public.key_hash(Role::Receive, 0).unwrap()
+    );
+    assert!(PublicKey::from(key).verify(tx.hash(), &Signature::from(sig)));
+    each_pays_the_ledgers_minimum([&boxed.tx_cbor], &rows, &protocol);
+    // Never handed back unsigned for a signature later, and never under another key's path.
+    let err = lovejoin::withdraw_in(sk, request(), None)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("withdraw_own_in"), "{err}");
+    let mut wrong = request();
+    wrong.own_collateral.as_mut().unwrap().index = 1;
+    let err = lovejoin::withdraw_own_in(&public, sk, wrong, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("is not under the account's payment key"),
+        "{err}"
+    );
+
+    let paying = funding_change(sk);
+    let private = lovejoin::withdraw_private_in(
+        sk,
+        lovejoin::WithdrawPrivateRequest {
+            own_collateral: Some(own.clone()),
+            network: "preprod".into(),
+            params: params(),
+            pool: rows.clone(),
+            box_ref: None,
+            utxos: vec![paying.clone()],
+            rewards: Default::default(),
+        },
+        None,
+    )
+    .unwrap();
+    puts_it_up(&private.tx_cbor, &private.fee);
+    let signed = api::sign_script_spend_own(
+        sk,
+        &public,
+        api::SignOwnRequest {
+            network: "preprod".into(),
+            tx_cbor: private.tx_cbor.clone(),
+            seed: private.seed.clone(),
+            collateral: own,
+        },
+    )
+    .unwrap();
+    assert_eq!(signed.tx_hash, private.tx_hash);
+    let mut spent = rows;
+    spent.push(paying);
+    each_pays_the_ledgers_minimum([&signed.tx_cbor], &spent, &protocol);
 }
 
 #[test]

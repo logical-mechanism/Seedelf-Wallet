@@ -1342,7 +1342,7 @@ pub fn withdraw(
         boxes,
         owner,
         destination,
-        Paying::Boxes,
+        Paying::Boxes(None),
         rewards,
     )
 }
@@ -1411,9 +1411,77 @@ pub fn withdraw_private(
         boxes,
         owner,
         destination,
-        Paying::Seedelf(payer),
+        Paying::Seedelf(payer, None),
         rewards,
     )
+}
+
+/// A key account's ADA-only UTxO put up as a withdraw's collateral in place
+/// of giveme.my's, none of it spent: Settings' choice of the public
+/// account's collateral for private spends (chunk 58), so a box comes back
+/// whether or not giveme.my answers. The account's key signs for it, and
+/// anyone can then tie the withdraw to that account.
+#[derive(Debug, Clone)]
+pub struct AccountCollateral {
+    pub coin: Coin,
+    /// Its address, where the collateral return goes.
+    pub address: Address,
+}
+
+impl AccountCollateral {
+    /// A Koios row, if it holds ADA alone at a key's address on this network,
+    /// as the ledger asks of a collateral.
+    pub fn from_row(row: &UtxoResponse, network_flag: bool) -> Result<Self> {
+        let address = Address::from_bech32(&row.address)
+            .ok()
+            .filter(|a| match a {
+                Address::Shelley(s) => {
+                    crate::address::is_on_correct_network(a.clone(), network_flag)
+                        && matches!(s.payment(), ShelleyPaymentPart::Key(_))
+                }
+                _ => false,
+            })
+            .with_context(|| {
+                format!(
+                    "UTxO {}#{} isn't under a key on this network, so it can't be put up as collateral",
+                    row.tx_hash, row.tx_index
+                )
+            })?;
+        Ok(AccountCollateral {
+            coin: Coin::from_row(row)?,
+            address,
+        })
+    }
+}
+
+/// A withdraw's account collateral that can't cover 3/2 of its fee and come
+/// back as an output.
+const WITHDRAW_COLLATERAL_SHORT: crate::build::CollateralShort = crate::build::CollateralShort(
+    "The collateral can't cover this withdraw's fee and come back as an output",
+);
+
+/// [`withdraw`], or with `payer` [`withdraw_private`], with `collateral`, a
+/// key account's, put up in place of giveme.my's (chunk 58): giveme.my
+/// isn't asked, the account's key signs beside a Seedelf UTxO's one-time
+/// key, and the withdraw is tied to the account. The collateral must cover
+/// 3/2 of the fee and come back holding an output's least
+/// ([`crate::build::is_collateral_short`] when it can't).
+#[allow(clippy::too_many_arguments)]
+pub fn withdraw_account_collateral(
+    params: &ProtocolParameters,
+    protocol: &Protocol,
+    boxes: &[PoolBox],
+    owner: &Scalar,
+    destination: Register,
+    payer: Option<&SeedelfPayer>,
+    collateral: &AccountCollateral,
+    rewards: &mut Rewards,
+) -> Result<Withdraw> {
+    let paying = match payer {
+        None => Paying::Boxes(Some(collateral)),
+        Some(p) => Paying::Seedelf(p, Some(collateral)),
+    };
+    withdraw_with(params, protocol, boxes, owner, destination, paying, rewards)
 }
 
 /// [`withdraw_private`]'s UTxO, with the boxes, falls short of what the
@@ -1440,12 +1508,14 @@ impl std::error::Error for PrivateTooSmall {}
 /// Who pays a withdraw's fee.
 #[derive(Clone, Copy)]
 enum Paying<'a> {
-    /// The boxes, from their own ADA ([`withdraw`]).
-    Boxes,
+    /// The boxes, from their own ADA ([`withdraw`]), with giveme.my's
+    /// collateral or an account's ([`withdraw_account_collateral`]).
+    Boxes(Option<&'a AccountCollateral>),
     /// A key account, with its own collateral ([`withdraw_paid`]).
     Account(&'a Payer),
-    /// A Seedelf UTxO, with giveme.my's collateral ([`withdraw_private`]).
-    Seedelf(&'a SeedelfPayer),
+    /// A Seedelf UTxO ([`withdraw_private`]), with giveme.my's collateral or
+    /// an account's.
+    Seedelf(&'a SeedelfPayer, Option<&'a AccountCollateral>),
 }
 
 fn withdraw_with(
@@ -1489,8 +1559,13 @@ fn withdraw_declaring(
         _ => None,
     };
     let seedelf = match paying {
-        Paying::Seedelf(s) => Some(s),
+        Paying::Seedelf(s, _) => Some(s),
         _ => None,
+    };
+    // An account's collateral in place of giveme.my's, paying nothing.
+    let lent = match paying {
+        Paying::Boxes(c) | Paying::Seedelf(_, c) => c,
+        Paying::Account(_) => None,
     };
     if boxes.is_empty() {
         bail!("A withdraw needs a box");
@@ -1634,14 +1709,24 @@ fn withdraw_declaring(
                 ));
             }
             tx = protocol.with_scripts(tx);
-            tx = match (payer, collateral) {
-                (Some(p), Some(c)) => tx
+            tx = match (payer, collateral, lent) {
+                (Some(p), Some(c), _) => tx
                     .collateral_input(c.input())
                     .collateral_output(Output::new(
                         p.address.clone(),
                         c.lovelace
                             .checked_sub(fee * 3 / 2 + 1)
                             .context("The collateral can't cover this withdraw")?,
+                    ))
+                    .fee(fee)
+                    .language_view(ScriptKind::PlutusV3, params.cost_model_v3.clone()),
+                // What comes back is held to an output's least at the fee that
+                // settles, below: a round's guess may be over it.
+                (None, _, Some(c)) => tx
+                    .collateral_input(c.coin.input())
+                    .collateral_output(Output::new(
+                        c.address.clone(),
+                        c.coin.lovelace.saturating_sub(fee * 3 / 2),
                     ))
                     .fee(fee)
                     .language_view(ScriptKind::PlutusV3, params.cost_model_v3.clone()),
@@ -1722,11 +1807,12 @@ fn withdraw_declaring(
             .encode_fragment()
             .map_err(|e| anyhow!("{e}"))?
     };
-    // giveme.my signs, and a Seedelf UTxO's one-time key too; an account's keys sign for it.
+    // giveme.my signs, or the key of the account whose collateral goes up, and a Seedelf UTxO's one-time key too;
+    // a paying account's keys sign for it.
     let signers = match paying {
-        Paying::Boxes => 1,
+        Paying::Boxes(_) => 1,
         Paying::Account(p) => p.signers,
-        Paying::Seedelf(_) => 2,
+        Paying::Seedelf(..) => 2,
     };
 
     // Each round's proof is new, and its scalars' sizes move the budget by a
@@ -1755,6 +1841,19 @@ fn withdraw_declaring(
                 charged.push(d.withdraw(0).context("No budget for mix_logic")?);
                 let needed = price(params, signed_size(&tx, signers)?, &charged, script_fee);
                 if needed <= fee && fee - needed < 5_000 {
+                    if let Some(c) = lent {
+                        let address = c.address.to_bech32().map_err(|e| {
+                            anyhow!("The collateral's address can't be written: {e}")
+                        })?;
+                        crate::build::collateral_back(
+                            params,
+                            &address,
+                            c.coin.lovelace,
+                            Assets::new(),
+                            fee,
+                            WITHDRAW_COLLATERAL_SHORT,
+                        )?;
+                    }
                     let lovelace = into_register(fee)?;
                     let needs = minimum(lovelace)?;
                     if lovelace < needs {
@@ -2770,7 +2869,7 @@ mod tests {
                 &boxes,
                 &sk,
                 destination(),
-                Paying::Boxes,
+                Paying::Boxes(None),
                 &mut Rewards::none(),
                 declare,
             )

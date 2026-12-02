@@ -88,7 +88,7 @@
 // independent review M14).
 
 import { joinSentences, t } from "../i18n";
-import type { LovejoinDelay, LovejoinDepth, LovejoinWidth } from "../shared/preferences";
+import { mixesCollateral, type LovejoinDelay, type LovejoinDepth, type LovejoinWidth } from "../shared/preferences";
 import { lovejoinOn, NETWORKS, type NetworkName } from "../networks";
 import type {
   LeftOutUtxo,
@@ -142,7 +142,7 @@ import { IndexDown, type IndexRow, utxoOf } from "./private-index";
 import { MaybeSentWait, settleMaybeSent, watchSent } from "./pending";
 import type { PreferencesService } from "./preferences";
 import { UnreadableRecordError, type PrivateStore } from "./private-store";
-import { nothingToSpend, readContract, type ScriptSpendDeps } from "./script-spend";
+import { NoOwnCollateral, nothingToSpend, ownRequest, privateCollateral, readContract, type ScriptSpendDeps } from "./script-spend";
 import { forgetSent, heldSent } from "./sent-txs";
 import {
   forgetSpent,
@@ -1707,6 +1707,11 @@ export interface LovejoinDeps extends ScriptSpendDeps {
    */
   sessionIndices?: (network: NetworkName) => Promise<number[]>;
   /**
+   * The public accounts each private session on `network` is tied to by its fundings' collateral (sessions.ts `ties`,
+   * chunk 58): a box one deposited, unmixed since, comes back carrying them too. None: no session is.
+   */
+  sessionTies?: (network: NetworkName) => Promise<Map<number, number[]>>;
+  /**
    * The token pools the wallet reads on `network` beside the classic pool:
    * every shown pool discovery has found, from the device, with no request
    * (chunk 34's 34c). The same for every wallet, so no read names a pool of
@@ -1798,13 +1803,17 @@ export const BRING_FAILED_RUNS = 3;
 
 /**
  * Whether a box's withdraw in Bring every box back now's run failed as every other box's would (chunk 51, e1b#1):
- * `every`, giveme.my out of reach or at its limit (a 429), or Koios not answering (an error with a `trouble`: at its
- * limit, a server's error, its node down, no grant, as data-layer.ts reads it); `maybe`, giveme.my's 5xx, which may be
- * its failing on that one transaction's body. None: the box's own (a refusal naming it, a balance that moved, nothing
- * private to pay its way), which passes it over for the next.
+ * `every`, giveme.my out of reach, at its limit (a 429) or not offered here (a 451, chunk 58), or Koios not answering
+ * (an error with a `trouble`: at its limit, a server's error, its node down, no grant, as data-layer.ts reads it);
+ * `maybe`, giveme.my's 5xx, which may be its failing on that one transaction's body. None: the box's own (a refusal
+ * naming it, a balance that moved, nothing private to pay its way), which passes it over for the next.
  */
 function refusesEvery(e: unknown): "every" | "maybe" | undefined {
-  if (e instanceof CollateralRefusedError) return !e.busy ? undefined : e.status === 429 ? "every" : "maybe";
+  // The account's collateral chosen, and none set aside: no box goes until there is (chunk 58).
+  if (e instanceof NoOwnCollateral) return "every";
+  if (e instanceof CollateralRefusedError) {
+    return e.notHere || e.status === 429 ? "every" : !e.busy ? undefined : "maybe";
+  }
   if (e instanceof CollateralError) return "every";
   return e instanceof KoiosError && e.trouble !== undefined ? "every" : undefined;
 }
@@ -3778,7 +3787,7 @@ export class LovejoinService {
     // cost of the one box that fits. The count is the wallet's, as many of its boxes as fit, so this refuses nothing:
     // the box left waits for the next press, the ones not mixed yet going first (fanOut). Before, the boxes took the
     // room, and the 5 ₳ its review said was mixed came back with the rest, unmixed (1.8.0's release review, P1).
-    const tailHere = (await this.deps.preferences.get()).lovejoinCollateral && adaPoolOf(await this.readSet(network, true))?.id === into.id;
+    const tailHere = mixesCollateral(await this.deps.preferences.get()) && adaPoolOf(await this.readSet(network, true))?.id === into.id;
     // As many as the pool has others for and one chain goes, at a width: four with as many as fit at four (againWay).
     const most = (w: LovejoinWidth) => Math.floor(MAX_CHAIN_MIXES / mixesPerBox(depth, w));
     const room = (w: LovejoinWidth) => {
@@ -3878,8 +3887,9 @@ export class LovejoinService {
     // What a mix from the private balance adds for its collateral's mix (sessions.ts tailReserve), and the shown 5 ₳
     // pool collateralPool would put it in, for the Mix form to count while that pool, in its own read, takes it (1.6.0's
     // release review, 320-screens#2). As discovery last kept the pools, asking nobody, as the form asks this. None for
-    // a Bootstrap, whose deposit puts up no collateral, nor with Settings' switch off.
-    const tail = depth !== 0 && (await this.deps.preferences.get()).lovejoinCollateral ? adaPoolOf(await this.readSet(network, true)) : undefined;
+    // a Bootstrap, whose deposit puts up no collateral, nor with Settings' switch off, nor with the account's collateral
+    // for private spends (`mixesCollateral`, chunk 58).
+    const tail = depth !== 0 && mixesCollateral(await this.deps.preferences.get()) ? adaPoolOf(await this.readSet(network, true)) : undefined;
     // A deposit with no mixes is named a seed, as 1.5.0 named it (its gate holds this function to that); a mix
     // session's makes it a Bootstrap, which replaces the seed (sessions.ts mixOutBuild, chunk 34's 34d).
     return {
@@ -8141,6 +8151,8 @@ export class LovejoinService {
       // user where it needn't, and the questions say it avoids (1.6.0's release review, x-privacy#0, R3-2, R3-3); then
       // the smallest. WebAssembly takes the first that pays. What its history ties (`ties`, below) is still the
       // deposit's alone, as PRIV-3 has it.
+      // Under giveme.my's collateral, or the account's where Settings has it (chunk 58).
+      const lent = await privateCollateral(this.deps, network);
       const { view, params, utxos, classes, returning, waiting } = await readContract(this.deps, network, known);
       // A box a mix moved first, which ties nothing (chunk 51, the owner's answer 4 to B15), as a funding and a Send
       // take one where one box pays (l3rank#3); then other boxes alone, a way back 1.9.1 kept with no record of what
@@ -8157,7 +8169,16 @@ export class LovejoinService {
       const order = [...utxos].sort(
         (a, b) => fromLovejoin(a) - fromLovejoin(b) || another(a) - another(b) || Number(BigInt(a.value) - BigInt(b.value)),
       );
-      const request = { network, params, pool: read.rows, boxRef, utxos: order, ...(pool.ref ? { poolRef: pool.ref } : {}), ...rewards };
+      const request = {
+        network,
+        params,
+        pool: read.rows,
+        boxRef,
+        utxos: order,
+        ...(pool.ref ? { poolRef: pool.ref } : {}),
+        ...rewards,
+        ...ownRequest(lent),
+      };
       type Private = Built & { seed: string; spent: string; spentLovelace: string };
       let made: Private;
       try {
@@ -8173,23 +8194,45 @@ export class LovejoinService {
       }
       built = made;
       spent = { lovelace: made.spentLovelace, class: classes[made.spent] ?? UNKNOWN };
-      const collateral = await this.deps.collateral(network).witness(built.txCbor);
-      finished = await wallet.withKeys(
-        (keys) =>
-          JSON.parse(wasm.signScriptSpend(keys.seedelf, JSON.stringify({ txCbor: made.txCbor, seed: made.seed, collateral }))) as {
-            txCbor: string;
-            txHash: string;
-          },
-      );
+      type Signed = { txCbor: string; txHash: string };
+      if (lent) {
+        // The account's key signs for its collateral beside the one-time key, giveme.my asked nothing: that account is
+        // tied to the box's way back on chain, as one that pays is (`ties`).
+        payer = lent.account;
+        const sign = JSON.stringify({ network, txCbor: made.txCbor, seed: made.seed, collateral: lent.pathed });
+        finished = await wallet.withAccount(
+          lent.account,
+          (keys) => JSON.parse(wasm.signScriptSpendOwn(keys.seedelf, keys.cardano, sign)) as Signed,
+        );
+      } else {
+        const collateral = await this.deps.collateral(network).witness(built.txCbor);
+        finished = await wallet.withKeys(
+          (keys) => JSON.parse(wasm.signScriptSpend(keys.seedelf, JSON.stringify({ txCbor: made.txCbor, seed: made.seed, collateral }))) as Signed,
+        );
+      }
     } else {
+      // Under giveme.my's collateral, or the account's where Settings has it (chunk 58).
+      const lent = await privateCollateral(this.deps, network);
       const params = known ?? (await koios.epochParams());
       const request = { network, params, pool: read.rows, boxRef, ...(pool.ref ? { poolRef: pool.ref } : {}), ...rewards };
-      built = await wallet.withKeys((keys) => JSON.parse(wasm.buildLovejoinWithdraw(keys.seedelf, JSON.stringify(request))) as Built);
-      const collateral = await this.deps.collateral(network).witness(built.txCbor);
-      finished = JSON.parse(wasm.finishLovejoinWithdraw(JSON.stringify({ txCbor: built.txCbor, collateral }))) as {
-        txCbor: string;
-        txHash: string;
-      };
+      if (lent) {
+        // Built and signed in one call by the account's key for its collateral, as an account-paid way back is: a box
+        // that pays its own way has no one-time key to sign later. That account is tied to the way back (`ties`).
+        payer = lent.account;
+        const asked = JSON.stringify({ ...request, ...ownRequest(lent) });
+        built = await wallet.withAccount(
+          lent.account,
+          (keys) => JSON.parse(wasm.buildLovejoinWithdrawOwn(keys.cardano, keys.seedelf, asked)) as Built,
+        );
+        finished = { txCbor: built.txCbor, txHash: built.txHash };
+      } else {
+        built = await wallet.withKeys((keys) => JSON.parse(wasm.buildLovejoinWithdraw(keys.seedelf, JSON.stringify(request))) as Built);
+        const collateral = await this.deps.collateral(network).witness(built.txCbor);
+        finished = JSON.parse(wasm.finishLovejoinWithdraw(JSON.stringify({ txCbor: built.txCbor, collateral }))) as {
+          txCbor: string;
+          txHash: string;
+        };
+      }
     }
     if (finished.txHash !== built.txHash) throw new Error(t("lj.signingChanged"));
     if (unlocked !== undefined && (await wallet.unlockedAt()) !== unlocked) {
@@ -8213,6 +8256,8 @@ export class LovejoinService {
     const before = await this.read(network);
     const told = before.origins?.[box.txHash];
     const oneTime = told && !told.public && mixedFor(told, poolOf(box)) === false ? await this.oneTimeKeys(network) : new Map<string, number>();
+    // The accounts a session's fundings' collateral tied it to (chunk 58), for a box it deposited, unmixed since.
+    const sessionTies = (await this.deps.sessionTies?.(network).catch(() => undefined)) ?? new Map<number, number[]>();
     let origin: HistoryClass | undefined;
     await this.update(network, (s) => {
       const time = takeDue(s, due, pool.id);
@@ -8240,7 +8285,7 @@ export class LovejoinService {
       const own = mixedBoxOf(s, box)
         ? mixedBox(built.txHash)
         : session !== undefined
-          ? merged([boxFrom(built.txHash), sessionClass(session)])
+          ? merged([boxFrom(built.txHash), sessionClass(session), ...(sessionTies.get(session) ?? []).map(madePrivate)])
           : deposited !== undefined || ownMixOf(s, box)
             ? boxFrom(built.txHash)
             : unplacedBox(built.txHash);

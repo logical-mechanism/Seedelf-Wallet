@@ -219,6 +219,7 @@ fn private_send_pays_25_seedelfs_in_one_transaction() {
         })
         .collect();
     let request = TransferRequest {
+        own_collateral: None,
         network: "preprod".into(),
         params: params(),
         utxos: private_balance(),
@@ -265,6 +266,7 @@ fn make_public_pays_25_addresses_in_one_transaction() {
     let sk = seedelf_key_v1(PHRASE, 0).unwrap();
     let to = their_addresses();
     let request = WithdrawRequest {
+        own_collateral: None,
         network: "preprod".into(),
         params: params(),
         utxos: private_balance(),

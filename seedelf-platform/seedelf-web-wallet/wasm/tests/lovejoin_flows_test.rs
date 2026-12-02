@@ -881,6 +881,7 @@ fn a_pool_starts_at_any_box_value_a_mix_can_make() {
         api::build_launch(
             sk,
             api::LaunchRequest {
+                own_collateral: None,
                 network: "preprod".into(),
                 params: params(),
                 utxos: vec![utxo.clone()],
@@ -933,6 +934,7 @@ fn an_ada_pool_starts_from_the_seedelf_balance() {
         },
     }));
     let request = |box_lovelace: &str| api::LaunchRequest {
+        own_collateral: None,
         network: "preprod".into(),
         params: params(),
         utxos: vec![utxo.clone()],
@@ -1119,6 +1121,7 @@ fn bring_back_privately(
     wasm::withdraw_private_in(
         sk,
         WithdrawPrivateRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             pool,
@@ -1145,6 +1148,7 @@ fn a_box_too_poor_to_come_back_is_paid_from_the_private_balance() {
     let alone = wasm::withdraw_in(
         sk,
         WithdrawRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             pool: pool.clone(),

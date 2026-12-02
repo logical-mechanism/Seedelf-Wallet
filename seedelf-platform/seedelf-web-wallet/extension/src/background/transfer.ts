@@ -41,6 +41,10 @@ import {
   keepParts,
   measureLocally,
   nothingToSpend,
+  ownRequest,
+  ownSummary,
+  ownTies,
+  privateCollateral,
   readContract,
   spentHistories,
   unspendable,
@@ -89,12 +93,15 @@ export class TransferService {
     progress?.("checking");
     await settleMaybeSent(this.deps, network);
     progress?.("reading");
+    // Under giveme.my's collateral, or the account's where Settings has it, every part (chunk 58).
+    const own = await privateCollateral(this.deps, network);
     const { view, utxos, params, returning, waiting, classes } = await readContract(this.deps, network);
     const request = {
       network,
       params,
       utxos,
       classes,
+      ...ownRequest(own),
       payments: payments.map((p, i) => ({
         to: names[i]!,
         recipient: seedelfUtxo(view, names[i]!, network),
@@ -156,6 +163,7 @@ export class TransferService {
         inputs: inputs.length,
         ...(leftOut.length ? { leftOut } : {}),
         ...(histories ? { histories } : {}),
+        ...ownSummary(own),
       };
     };
     // Each part kept with its own figures, for the Seedelf history once it's sent; the review shows them added up. Its
@@ -168,7 +176,8 @@ export class TransferService {
         ...summaryOf(p),
         txCbor: p.txCbor,
         seed: p.seed,
-        origin: merged([changeHistory(seen, p.inputs), leftBy(p.txHash)]),
+        origin: merged([changeHistory(seen, p.inputs), leftBy(p.txHash), ...ownTies(own)]),
+        ...(own ? { own } : {}),
       })),
     );
     const summary = summaryOf(whole(parts, { classes: seen, utxos }));

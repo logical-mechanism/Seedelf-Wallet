@@ -4070,7 +4070,7 @@ export function PrivateReview({
         </p>
       )}
       <HistoriesNote histories={summary.histories} session={summary.index} testId="lovejoin-private-histories" />
-      <GivemeNote funding />
+      <GivemeNote funding account={summary.collateralAccount} />
       <CollateralMixNote summary={summary} />
     </>
   );
@@ -4161,7 +4161,7 @@ function AgainReview({
         </p>
       )}
       <HistoriesNote histories={summary.histories} session={summary.index} testId="lovejoin-again-histories" />
-      <GivemeNote funding />
+      <GivemeNote funding account={summary.collateralAccount} />
       <CollateralMixNote summary={summary} />
     </>
   );

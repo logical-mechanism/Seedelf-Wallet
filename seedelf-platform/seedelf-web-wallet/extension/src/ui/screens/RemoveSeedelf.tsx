@@ -276,7 +276,7 @@ export function RemoveSeedelf({
         <p className="note">
           {t("remove.review.note")}
         </p>
-        <GivemeNote />
+        <GivemeNote account={summary.collateralAccount} />
       </Screen>
     );
   }

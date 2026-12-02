@@ -799,6 +799,8 @@ export function LovejoinSettings({ network, heading = true }: { network: Network
   const on = prefs.lovejoinReturns;
   const width = prefs.lovejoinWidth;
   const four = width === 4;
+  // Private spends put up the account's collateral: a session's comes back with the rest, never mixed (chunk 58).
+  const ownCollateral = prefs.privateCollateral === "account";
   return (
     <section className="section" aria-labelledby="lovejoin-settings-title">
       {/* On its own page, the screen's title says it. */}
@@ -837,23 +839,29 @@ export function LovejoinSettings({ network, heading = true }: { network: Network
           disabled={!loaded}
         />
       </div>
-      {/* A return's 5 ₳ collateral into the 5 ₳ pool (the owner, 2026-10-22): with the returns, on by default. */}
+      {/* A return's 5 ₳ collateral into the 5 ₳ pool (the owner, 2026-10-22): with the returns, on by default. Off, and
+          saying why, while private spends put up the account's collateral, whose mix would name the account (chunk 58's
+          decision 2); the choice kept for when they don't. */}
       <div className="setting-row">
         <span className="stack-tight">
           <span id="lovejoin-collateral-label">{t("settings.lovejoin.collateral")}</span>
           <span className="note" id="lovejoin-collateral-note" data-testid="lovejoin-collateral-note">
-            {prefs.lovejoinCollateral ? t("settings.lovejoin.collateralOn") : t("settings.lovejoin.privacy.collateralOff")}
+            {ownCollateral
+              ? t("settings.lovejoin.privacy.collateralOwn")
+              : prefs.lovejoinCollateral
+                ? t("settings.lovejoin.collateralOn")
+                : t("settings.lovejoin.privacy.collateralOff")}
           </span>
         </span>
         <button
           type="button"
           role="switch"
           className="switch"
-          aria-checked={prefs.lovejoinCollateral}
+          aria-checked={prefs.lovejoinCollateral && !ownCollateral}
           aria-labelledby="lovejoin-collateral-label"
           aria-describedby="lovejoin-collateral-note"
           onClick={() => void set({ lovejoinCollateral: !prefs.lovejoinCollateral }).catch(fail)}
-          disabled={!loaded || !on}
+          disabled={!loaded || !on || ownCollateral}
           data-testid="lovejoin-collateral-switch"
         />
       </div>

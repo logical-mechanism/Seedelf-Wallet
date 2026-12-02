@@ -160,7 +160,7 @@ export function CreateSeedelf({
         <HistoriesNote histories={summary.histories} testId="mint-histories" />
         <p className="note">{t("mint.review.note")}</p>
         {/* Paid from the private balance, giveme.my lends the collateral; from the account, the account's own. */}
-        {summary.from === "seedelf" && <GivemeNote />}
+        {summary.from === "seedelf" && <GivemeNote account={summary.collateralAccount} />}
       </Screen>
     );
   }

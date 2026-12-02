@@ -1470,7 +1470,7 @@ export function SwapApproval({
       {l && !any && through && l.ways && <TokenWays ways={l.ways} values={l.values} busy={busy} funded />}
       <Callout tone="privacy">{tr("swaps.review.privacy.links")}</Callout>
       <HistoriesNote histories={summary.histories} session={summary.index} testId="swap-histories" />
-      <GivemeNote funding />
+      <GivemeNote funding account={summary.collateralAccount} />
       {/* Its return runs by itself, its collateral's mix under giveme.my's collateral: said where it's approved, as a
           return reviewed by hand says it (CollateralTailNote; 1.6.0's release review, x-privacy#1), by the one rule
           (fx-promise). */}
@@ -2858,7 +2858,7 @@ export function CancelCollateralReview({
       <p className="note">{tr(back ? "swaps.backCollateral.note" : "swaps.collateral.note")}</p>
       <Callout tone="privacy">{tr("sites.topUp.privacy.links")}</Callout>
       <HistoriesNote histories={review.histories} session={review.index} testId="cancel-collateral-histories" />
-      <GivemeNote funding />
+      <GivemeNote funding account={review.collateralAccount} />
     </Screen>
   );
 }

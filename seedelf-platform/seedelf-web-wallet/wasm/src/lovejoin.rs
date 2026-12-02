@@ -2732,12 +2732,16 @@ pub struct WithdrawRequest {
     /// What sits in the pool's `mix_logic` reward account: the register takes it.
     #[serde(default)]
     pub rewards: RewardsIn,
+    /// The public account's set-aside collateral with its key's path, put up in place of giveme.my's: only
+    /// [`withdraw_own_in`] takes it, and needs it.
+    #[serde(default)]
+    pub own_collateral: Option<api::PathedUtxo>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WithdrawResult {
-    /// Unsigned: [`finish_withdraw`] adds giveme.my's signature.
+    /// Unsigned: [`finish_withdraw`] adds giveme.my's signature. Signed, ready to submit, from [`withdraw_own_in`].
     pub tx_cbor: String,
     pub tx_hash: String,
     pub fee: String,
@@ -2786,19 +2790,76 @@ pub fn withdraw_in(
     pool: Option<&PoolRef>,
 ) -> Result<WithdrawResult> {
     let sk = sk.borrow();
+    if request.own_collateral.is_some() {
+        bail!("A withdraw with the account's collateral is built and signed by withdraw_own_in");
+    }
+    withdrawing(sk, request, pool, None)
+}
+
+/// [`withdraw_in`] with the public account's collateral (chunk 58: `request.own_collateral`, its set-aside UTxO
+/// with its key's path) in place of giveme.my's, signed with that key: ready to submit, giveme.my asked nothing. The
+/// box pays its own way back, so nothing of the account's is spent; and with no one-time key to bind the account's
+/// signature to a spend this wallet built, the transaction is built and signed in this one call, as an account-paid
+/// one is, never handed back to be signed. Anyone can tie it to the account; the worker says so before.
+pub fn withdraw_own_in(
+    account: &CardanoAccount,
+    sk: impl Borrow<Scalar>,
+    request: WithdrawRequest,
+    pool: Option<&PoolRef>,
+) -> Result<WithdrawResult> {
+    let sk = sk.borrow();
+    let own = request
+        .own_collateral
+        .clone()
+        .context("A withdraw with the account's collateral needs it")?;
+    let network_flag = network_flag(&request.network)?;
+    let paths = api::check_paths(account, network_flag, std::slice::from_ref(&own))?;
+    let (role, index) = paths[&(own.utxo.tx_hash.clone(), own.utxo.tx_index)];
+    let collateral = lovejoin::AccountCollateral::from_row(&own.utxo, network_flag)?;
+    let mut result = withdrawing(sk, request, pool, Some(&collateral))?;
+    let bytes = hex::decode(&result.tx_cbor)?;
+    let key = account.private_key(role, index)?.to_ed25519_private_key();
+    let signed = build::add_witnesses(
+        &bytes,
+        &[(key.public_key(), key.sign(build::tx_id(&bytes)?))],
+    )?;
+    result.tx_cbor = hex::encode(signed);
+    Ok(result)
+}
+
+/// One of our boxes into a fresh register of the Seedelf key, under giveme.my's collateral, or `lent`, an account's.
+fn withdrawing(
+    sk: &Scalar,
+    request: WithdrawRequest,
+    pool: Option<&PoolRef>,
+    lent: Option<&lovejoin::AccountCollateral>,
+) -> Result<WithdrawResult> {
     let network_flag = network_flag(&request.network)?;
     let params = ProtocolParameters::from_koios(&request.params)?;
     let protocol = protocol_of(network_flag, pool)?;
     let chosen = our_box(sk, &request.pool, &protocol, request.box_ref.as_ref())?;
     let destination = Register::create(*sk)?.rerandomize()?;
-    let built = lovejoin::withdraw(
-        &params,
-        &protocol,
-        std::slice::from_ref(&chosen),
-        sk,
-        destination,
-        &mut request.rewards.read()?,
-    )?;
+    let mut rewards = request.rewards.read()?;
+    let built = match lent {
+        None => lovejoin::withdraw(
+            &params,
+            &protocol,
+            std::slice::from_ref(&chosen),
+            sk,
+            destination,
+            &mut rewards,
+        )?,
+        Some(collateral) => lovejoin::withdraw_account_collateral(
+            &params,
+            &protocol,
+            std::slice::from_ref(&chosen),
+            sk,
+            destination,
+            None,
+            collateral,
+            &mut rewards,
+        )?,
+    };
     Ok(WithdrawResult {
         tx_cbor: hex::encode(&built.tx.tx_bytes.0),
         tx_hash: hex::encode(built.tx.tx_hash.0),
@@ -2947,10 +3008,15 @@ pub struct WithdrawPrivateRequest {
     /// What sits in the pool's `mix_logic` reward account: the register takes it.
     #[serde(default)]
     pub rewards: RewardsIn,
+    /// As `api::MintRequest::own_collateral`: the public account's set-aside
+    /// collateral in place of giveme.my's, which `signScriptSpendOwn` signs for.
+    #[serde(default)]
+    pub own_collateral: Option<api::PathedUtxo>,
 }
 
 /// A box brought back paid by the private balance, unsigned, as any Seedelf
-/// spend: `signScriptSpend` adds giveme.my's and the one-time key's signatures.
+/// spend: `signScriptSpend` adds giveme.my's and the one-time key's signatures,
+/// or `signScriptSpendOwn` the account's and the one-time key's.
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WithdrawPrivateResult {
@@ -2996,6 +3062,11 @@ pub fn withdraw_private_in(
     let destination = Register::create(*sk)?.rerandomize()?;
     let seed = api::new_seed();
     let signer = api::key_hash(&api::one_time_key(sk, &seed));
+    let lent = request
+        .own_collateral
+        .as_ref()
+        .map(|own| lovejoin::AccountCollateral::from_row(&own.utxo, network_flag))
+        .transpose()?;
     // A UTxO too small is passed over having taken nothing.
     let mut rewards = request.rewards.read()?;
     for utxo in &request.utxos {
@@ -3019,15 +3090,28 @@ pub fn withdraw_private_in(
             redeemer: create_spend_redeemer(z, g_r, hex::encode(signer))?,
             signer: *signer,
         };
-        let built = match lovejoin::withdraw_private(
-            &params,
-            &protocol,
-            std::slice::from_ref(&chosen),
-            sk,
-            destination.clone(),
-            &payer,
-            &mut rewards,
-        ) {
+        let built = match lent.as_ref() {
+            None => lovejoin::withdraw_private(
+                &params,
+                &protocol,
+                std::slice::from_ref(&chosen),
+                sk,
+                destination.clone(),
+                &payer,
+                &mut rewards,
+            ),
+            Some(collateral) => lovejoin::withdraw_account_collateral(
+                &params,
+                &protocol,
+                std::slice::from_ref(&chosen),
+                sk,
+                destination.clone(),
+                Some(&payer),
+                collateral,
+                &mut rewards,
+            ),
+        };
+        let built = match built {
             Ok(built) => built,
             Err(e) if e.downcast_ref::<lovejoin::PrivateTooSmall>().is_some() => continue,
             Err(e) => return Err(e),

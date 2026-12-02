@@ -858,7 +858,7 @@ export function ConnectRequest({
             </p>
           )}
           <HistoriesNote histories={review.histories} session={review.index} testId="dapp-funding-histories" />
-          <GivemeNote funding />
+          <GivemeNote funding account={review.collateralAccount} />
         </div>
       </Screen>
     );

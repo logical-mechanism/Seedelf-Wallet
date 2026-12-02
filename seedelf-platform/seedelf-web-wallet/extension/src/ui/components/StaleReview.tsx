@@ -80,11 +80,13 @@ export function StaleFoot({
         {/* Each headline's key written out here, in the alert: the critical set is read from what an alert shows. */}
         <p className="error" role="alert">
           {t(
-            by === "givemeBusy"
-              ? "review.stale.warn.givemeBusy"
-              : by === "giveme"
-                ? "review.stale.warn.giveme"
-                : "review.stale.warn",
+            by === "givemeNotHere"
+              ? "review.stale.warn.givemeNotHere"
+              : by === "givemeBusy"
+                ? "review.stale.warn.givemeBusy"
+                : by === "giveme"
+                  ? "review.stale.warn.giveme"
+                  : "review.stale.warn",
           )}
         </p>
         <details className="disclosure">

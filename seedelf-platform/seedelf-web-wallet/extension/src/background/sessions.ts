@@ -86,11 +86,12 @@ import type {
   TokenQuantity,
   UnsentWhy,
 } from "../shared/rpc";
-import { merged, sessionClass, type HistoryClass } from "../shared/histories";
+import { madePrivate, merged, sessionClass, type HistoryClass } from "../shared/histories";
 import {
   DEFAULT_PREFERENCES,
   isLovejoinDelay,
   isLovejoinDepth,
+  mixesCollateral,
   type LovejoinDelay,
   type LovejoinDepth,
   type LovejoinWidth,
@@ -182,8 +183,12 @@ import {
   keepParts,
   measureLocally,
   nothingToSpend,
+  ownRequest,
+  ownSummary,
+  ownTies,
   partKey,
   PARTS_RESERVED,
+  privateCollateral,
   readContract,
   send,
   spendable,
@@ -192,6 +197,7 @@ import {
   type Classes,
   type Kept,
   type OutRef,
+  type OwnCollateral,
   type ScriptSpendDeps,
   type SpendWhat,
 } from "./script-spend";
@@ -529,6 +535,12 @@ interface SessionRecord {
   /** A site's private session (private CIP-30), rather than a swap. */
   site?: { origin: string };
   /**
+   * The public accounts whose collateral one of its fundings or top-ups put up, where Settings had the account's for
+   * private spends (chunk 58): each is beside it on chain, so what comes back from it carries that account in its
+   * history too (`sessionTied`). None: giveme.my's, as every session's before.
+   */
+  ties?: number[];
+  /**
    * A funding of it paid COLLATERAL_TAIL_RESERVE beside its collateral, for that collateral to be mixed on its way
    * into a 5 ₳ pool when it comes back (the owner, 2026-10-23, tailReserve): its boxes are counted on what's left
    * after it (ChainWay `collateralReserve`).
@@ -672,11 +684,12 @@ interface Book {
 }
 
 /** A later part of a funding in parts, kept for Send with its own figures (keepFunding). */
-type FundingPart = SessionOutSummary & { origin: HistoryClass; txCbor: string; seed: string };
+type FundingPart = SessionOutSummary & { origin: HistoryClass; txCbor: string; seed: string; own?: OwnCollateral };
 
 /**
  * A funding built for Send (buildFunding): the review's `summary`, its parts added up; the first part's transaction;
- * its own figures (`first`) when there are more; and the parts after it (`later`).
+ * its own figures (`first`) when there are more; and the parts after it (`later`). `own`: the account's collateral
+ * every part puts up, where Settings has it (chunk 58), which the first's kept record carries for Send too.
  */
 interface Funding {
   summary: SessionOutSummary & { origin: HistoryClass };
@@ -684,6 +697,7 @@ interface Funding {
   seed: string;
   first?: SessionOutSummary & { origin: HistoryClass };
   later: FundingPart[];
+  own?: OwnCollateral;
 }
 
 interface KeptOut {
@@ -712,6 +726,8 @@ interface KeptFunding extends SessionOutSummary {
   builtAt: number;
   /** Signed as sent, once a submit went unanswered: Send sends it again as it is (pending.ts writeAhead). */
   sentCbor?: string;
+  /** The account's collateral it puts up, where Settings has it (chunk 58): Send signs for it, and the session is tied. */
+  own?: OwnCollateral;
 }
 
 interface KeptTx {
@@ -1313,6 +1329,14 @@ function collateralStandIn(address: string, keyHash: string): KoiosUtxo {
 }
 
 /**
+ * Session `index`'s history where its fundings' collateral was the account's (chunk 58): the session's, with each of
+ * those public accounts, beside it on chain.
+ */
+export function sessionTied(index: number, ties: readonly number[]): HistoryClass {
+  return merged([sessionClass(index), ...ties.map(madePrivate)]);
+}
+
+/**
  * `classes` with what session `index`'s own transactions (`own`, by hash)
  * made among `utxos` classed as its money: its class added to what's known
  * of each, as the history of the device that made them says. A top-up then
@@ -1502,8 +1526,9 @@ function maybeSent(e: unknown): boolean {
  * otherwise.
  */
 function unsentWhyOf(e: unknown): UnsentWhy | undefined {
-  // An outage or a limit of giveme.my's is kept apart, so the page says wait, not that it was turned down.
-  if (e instanceof CollateralRefusedError) return e.busy ? "givemeBusy" : "refused";
+  // An outage or a limit of giveme.my's is kept apart, so the page says wait, not that it was turned down; and a 451,
+  // which no wait changes, so it points at the account's collateral (chunk 58).
+  if (e instanceof CollateralRefusedError) return e.notHere ? "givemeNotHere" : e.busy ? "givemeBusy" : "refused";
   if (e instanceof StaleReviewError || e instanceof SpentInputError) return "changed";
   if (e instanceof CollateralError) return "unreachable";
   if (e instanceof KoiosBusyError) return "busy";
@@ -2097,7 +2122,7 @@ export class SessionService {
       made = await funded(lovejoin);
     }
     const {
-      built: { summary, txCbor, seed, first, later },
+      built: { summary, txCbor, seed, first, later, own },
       reserve,
     } = made;
     const swap = { ...ask, amountOut: quote.amountOut, minAmountOut: quote.minAmountOut, ...(display ? { display } : {}) };
@@ -2143,6 +2168,7 @@ export class SessionService {
       approved,
       ...way,
       ...(reserve ? { tailReserved: true as const } : {}),
+      ...(own ? { own } : {}),
     };
     await this.keepFunding(SESSION_OUT, kept, later);
     // What its approval says of its collateral's mix, wherever a 5 ₳ pool takes it, its reserve paid or not (R3-9), or
@@ -2176,7 +2202,7 @@ export class SessionService {
     const room = through && (await this.lovejoinRoomNow(network, params));
     const asked = tail.reserve;
     const {
-      built: { summary, txCbor, seed, first, later },
+      built: { summary, txCbor, seed, first, later, own },
       reserve,
     } = await this.orWithoutReserve(asked, (reserve) =>
       this.buildFunding(
@@ -2198,6 +2224,7 @@ export class SessionService {
       seed,
       site: { origin },
       ...(reserve ? { tailReserved: true as const } : {}),
+      ...(own ? { own } : {}),
     };
     await this.keepFunding(SESSION_SITE_OUT, kept, later);
     // What its review says of its collateral's mix, wherever a 5 ₳ pool takes it, its reserve paid or not (R3-9), or
@@ -2390,7 +2417,7 @@ export class SessionService {
     // on 1.5 ₳ less (collateralReserve), nor left out with it (orWithoutReserve).
     const back = mix.bootstrap ? BigInt(this.deps.wasm.lovejoinBootstrapReserve(JSON.stringify(params))) : 0n;
     const {
-      built: { summary, txCbor, seed, first, later },
+      built: { summary, txCbor, seed, first, later, own },
       reserve,
     } = await this.orWithoutReserve(asked, (reserve) =>
       this.buildFunding(
@@ -2425,6 +2452,7 @@ export class SessionService {
       mix,
       ...(reserve ? { tailReserved: true as const } : {}),
       ...(back ? { backReserved: true as const } : {}),
+      ...(own ? { own } : {}),
     };
     await this.keepFunding(SESSION_MIX_OUT, kept, later);
     // What its review says of its collateral's mix, wherever a 5 ₳ pool takes it, or may, its read having failed
@@ -2512,12 +2540,18 @@ export class SessionService {
         : [{ to: address, lovelace, tokens }];
     // One transaction, as a top-up always was: its record is one top-up (topUpSubmit).
     const {
-      built: { summary, txCbor, seed },
+      built: { summary, txCbor, seed, own },
       reserve,
     } = await this.orWithoutReserve(asked, (reserve) =>
       this.buildFunding(network, index, address, payments(reserve), t("sess.emptyTopUp"), undefined, undefined, { inParts: false }),
     );
-    const kept: Omit<KeptFunding, "builtAt"> = { ...summary, txCbor, seed, ...(reserve ? { tailReserved: true as const } : {}) };
+    const kept: Omit<KeptFunding, "builtAt"> = {
+      ...summary,
+      txCbor,
+      seed,
+      ...(reserve ? { tailReserved: true as const } : {}),
+      ...(own ? { own } : {}),
+    };
     await keep(this.deps, SESSION_TOP_UP, kept);
     // What its note says of its new collateral's mix, as a site's funding has it (R3-9; fx-promise; fx-may).
     return {
@@ -2558,6 +2592,8 @@ export class SessionService {
         s.txs = s.txs.filter((x) => x.txHash !== txHash || !x.unsent);
         if (!s.txs.some((x) => x.txHash === txHash)) s.txs.push(out);
         if (built.tailReserved) s.collateralReserve = true;
+        // Under the account's collateral, the session is tied to that account too (chunk 58).
+        if (built.own) s.ties = [...new Set([...(s.ties ?? []), built.own.account])];
       });
       // Looked for until it lands, as a funding is (runAll, final review F13).
       await this.deps.alarm?.start().catch(() => undefined);
@@ -2639,10 +2675,11 @@ export class SessionService {
   private async collateralTopUp(network: NetworkName, s: SessionRecord, address: string): Promise<SessionOutSummary> {
     const payments = [{ to: address, lovelace: SESSION_COLLATERAL.toString(), tokens: [] }];
     const own = new Set([...s.txs.filter((x) => x.kind === "out" && !x.unsent).map((x) => x.txHash), ...(s.recovered?.own ?? [])]);
-    const { summary, txCbor, seed } = await this.buildFunding(network, s.index, address, payments, t("sess.emptyTopUp"), own, undefined, {
+    const funding = await this.buildFunding(network, s.index, address, payments, t("sess.emptyTopUp"), own, undefined, {
       inParts: false,
     });
-    const kept: Omit<KeptFunding, "builtAt"> = { ...summary, txCbor, seed };
+    const { summary, txCbor, seed } = funding;
+    const kept: Omit<KeptFunding, "builtAt"> = { ...summary, txCbor, seed, ...(funding.own ? { own: funding.own } : {}) };
     await keep(this.deps, SESSION_TOP_UP, kept);
     return summary;
   }
@@ -3196,6 +3233,8 @@ export class SessionService {
     { inParts = true }: { inParts?: boolean } = {},
   ): Promise<Funding> {
     const { wasm } = this.deps;
+    // Under giveme.my's collateral, or the account's where Settings has it, every part (chunk 58).
+    const lent = await privateCollateral(this.deps, network);
     const { view, utxos, params, returning, waiting, classes: read } = await readContract(this.deps, network, known);
     if (!utxos.length) throw nothingToSpend(this.deps, view, empty, returning, waiting);
     const classes = own ? ownClassed(read, utxos, own, index) : read;
@@ -3206,7 +3245,7 @@ export class SessionService {
       inputs: OutRef[];
       classesMixed: string[];
     };
-    const request = { network, params, utxos, payments, classes, funding: { session: sessionClass(index).id } };
+    const request = { network, params, utxos, payments, classes, funding: { session: sessionClass(index).id }, ...ownRequest(lent) };
     // In as many transactions as the UTxOs it spends need, each spending its own (the owner's test of 1.6.0: a token
     // spread over more UTxOs than one transaction spends, sold privately); the account's collateral in the first. A
     // top-up goes as one, as ever.
@@ -3227,8 +3266,9 @@ export class SessionService {
       const { txCbor: _txCbor, seed: _seed, inputs, payments: paid, classesMixed, ...rest } = finished;
       const histories = spentHistories(seen, inputs, classesMixed);
       // Its change carries what paid for it, and is this session's from now on (activity.ts): selection still takes
-      // it as the session's, and a later review counts the boxes in it (independent review L41).
-      const origin = merged([changeHistory(seen, inputs), sessionClass(index)]);
+      // it as the session's, and a later review counts the boxes in it (independent review L41). The account whose
+      // collateral it puts up ties it too (chunk 58).
+      const origin = merged([changeHistory(seen, inputs), sessionClass(index), ...ownTies(lent)]);
       return {
         ...rest,
         network,
@@ -3237,6 +3277,7 @@ export class SessionService {
         payments: paid.map(({ to, ...p }) => ({ address: to, own: false, ...p })),
         inputs: inputs.length,
         ...(histories ? { histories } : {}),
+        ...ownSummary(lent),
         origin,
       };
     };
@@ -3251,8 +3292,9 @@ export class SessionService {
       seed: first!.seed,
       // Each later part kept with its own figures, for the Seedelf history once it's sent; the first's are the review's
       // when it's alone, its own otherwise (`firstOwn`).
-      later: rest.map((p) => ({ ...summaryOf(p), txCbor: p.txCbor, seed: p.seed })),
+      later: rest.map((p) => ({ ...summaryOf(p), txCbor: p.txCbor, seed: p.seed, ...(lent ? { own: lent } : {}) })),
       ...(parts.length > 1 ? { first: summaryOf(first!) } : {}),
+      ...(lent ? { own: lent } : {}),
     };
   }
 
@@ -5131,9 +5173,12 @@ export class SessionService {
     };
   }
 
-  /** Whether Settings has a session's collateral go into the 5 ₳ pool (`lovejoinCollateral`), on by default. */
+  /**
+   * Whether Settings has a session's collateral go into the 5 ₳ pool (`lovejoinCollateral`), on by default; never with
+   * the account's collateral for private spends (`mixesCollateral`, chunk 58).
+   */
   private async collateralIntoPool(): Promise<boolean> {
-    return (await this.deps.preferences?.get())?.lovejoinCollateral ?? DEFAULT_PREFERENCES.lovejoinCollateral;
+    return mixesCollateral((await this.deps.preferences?.get()) ?? DEFAULT_PREFERENCES);
   }
 
   /**
@@ -5402,7 +5447,7 @@ export class SessionService {
     await this.deps.lovejoin?.restBack(network, built.index).catch((e: unknown) => {
       if (isTrap(e)) throw e;
     });
-    const written = await (this.deps.activity?.sent(network, pending, built, this.turnPin) ?? Promise.resolve()).then(
+    const written = await (this.deps.activity?.sent(network, pending, await this.tiedBack(network, built), this.turnPin) ?? Promise.resolve()).then(
       () => true,
       () => false,
     );
@@ -5435,7 +5480,7 @@ export class SessionService {
       if (!t.confirmed || !t.summary) continue;
       const pending: PendingTx = { kind: "session-back", network, txHash: t.txHash, submittedAt: t.at, confirmations: null };
       try {
-        await this.deps.activity?.sent(network, pending, t.summary, this.turnPin);
+        await this.deps.activity?.sent(network, pending, await this.tiedBack(network, t.summary), this.turnPin);
         written.add(t.txHash);
       } catch {
         // Tried again at the next reading.
@@ -5681,7 +5726,7 @@ export class SessionService {
       submittedAt: this.deps.now(),
       confirmations: null,
     };
-    const written = await (this.deps.activity?.sent(network, last, pending.summary, this.turnPin) ?? Promise.resolve()).then(
+    const written = await (this.deps.activity?.sent(network, last, await this.tiedBack(network, pending.summary), this.turnPin) ?? Promise.resolve()).then(
       () => true,
       () => false,
     );
@@ -5765,7 +5810,10 @@ export class SessionService {
       await this.keepPending(network, pending);
       return true;
     } catch (e) {
-      if (e instanceof CollateralRefusedError && !e.busy && waited >= GIVEME_BEHIND_MS) throw new Error(t("lj.tail.refused"));
+      // A 451 won't change by waiting (chunk 58): the mix stops now, its box left to come back, as a refusal's does.
+      if (e instanceof CollateralRefusedError && (e.notHere || (!e.busy && waited >= GIVEME_BEHIND_MS))) {
+        throw new Error(t("lj.tail.refused"));
+      }
       if (!(e instanceof CollateralError || e instanceof KoiosError)) throw e;
       const [first, most] = TAIL_WITNESS_WAIT_MS;
       pending.witnessWait = pending.witnessWait === undefined ? first : Math.min(pending.witnessWait * 2, most);
@@ -6336,7 +6384,12 @@ export class SessionService {
    * is sent, and how many there are when there's more than one (`parts`). A part missing from Send's keeping is a
    * stale review, as a funding missing is.
    */
-  private async fundingRecords(network: NetworkName, index: number, key: string, first: Kept): Promise<Pick<SessionRecord, "txs" | "parts">> {
+  private async fundingRecords(
+    network: NetworkName,
+    index: number,
+    key: string,
+    first: Kept,
+  ): Promise<Pick<SessionRecord, "txs" | "parts" | "ties">> {
     const hashes = first.partHashes?.length ? first.partHashes : [first.txHash];
     const txs: RecordedTx[] = [];
     for (const [i, hash] of hashes.entries()) {
@@ -6344,7 +6397,8 @@ export class SessionService {
       if (!kept || kept.txHash !== hash || kept.network !== network) throw new StaleReviewError(t("sess.outNotReady"));
       txs.push(await this.outRecord(network, index, hash, kept.txCbor));
     }
-    return { txs, ...(hashes.length > 1 ? { parts: hashes.length } : {}) };
+    // Every part puts up the same account's collateral, the first's (buildFunding).
+    return { txs, ...(hashes.length > 1 ? { parts: hashes.length } : {}), ...(first.own ? { ties: [first.own.account] } : {}) };
   }
 
   /**
@@ -6579,6 +6633,25 @@ export class SessionService {
       if (book.next <= index) await this.save(network, { ...book, next: index + 1 });
       throw new StaleReviewError(t("sess.indexUsed"));
     }
+  }
+
+  /**
+   * The public accounts each session on `network` is tied to by the collateral its fundings put up (`ties`, chunk 58),
+   * for Lovejoin's way back of a box one deposited, unmixed since. From the device alone.
+   */
+  async ties(network: NetworkName): Promise<Map<number, number[]>> {
+    return new Map((await this.book(network)).sessions.flatMap((s) => (s.ties?.length ? [[s.index, s.ties] as const] : [])));
+  }
+
+  /**
+   * A return's summary as its history is written (activity.ts `sent`): with the session's history and the accounts its
+   * fundings' collateral tied it to, where there are any (chunk 58); as it is otherwise, which activity reads as the
+   * session's alone.
+   */
+  private async tiedBack<T extends { index?: number }>(network: NetworkName, summary: T): Promise<T> {
+    if (typeof summary?.index !== "number") return summary;
+    const ties = (await this.ties(network)).get(summary.index);
+    return ties ? { ...summary, origin: sessionTied(summary.index, ties) } : summary;
   }
 
   private async book(network: NetworkName): Promise<Book> {

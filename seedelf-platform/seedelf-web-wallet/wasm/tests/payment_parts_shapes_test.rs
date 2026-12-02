@@ -898,6 +898,7 @@ fn run(shape: &Shape, ask: &Ask, sk: blstrs::Scalar, withdraw: bool, recorded: &
         }
         let to = theirs();
         let r = WithdrawRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             utxos: shape.utxos.clone(),
@@ -948,6 +949,7 @@ fn run(shape: &Shape, ask: &Ask, sk: blstrs::Scalar, withdraw: bool, recorded: &
         }
     } else {
         let r = TransferRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             utxos: shape.utxos.clone(),

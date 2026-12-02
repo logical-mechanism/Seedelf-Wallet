@@ -846,6 +846,7 @@ describe("spending rewards", () => {
       lovejoinWidth: 3,
       koiosOnly: false,
       messaging: { preprod: false, mainnet: false },
+      privateCollateral: "giveme",
     });
     await t.wallet.reset();
     expect(await t.preferences.get()).toMatchObject({ spendRewards: true });

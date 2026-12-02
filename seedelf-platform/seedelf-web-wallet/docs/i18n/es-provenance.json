@@ -3615,5 +3615,19 @@
   "settings.remove.warn.withdrawing_many": "machine",
   "settings.remove.warn.withdrawing_other": "machine",
   "messages.warn.withdrawalsChecking": "machine",
-  "settings.remove.warn.withdrawalsChecking": "machine"
+  "settings.remove.warn.withdrawalsChecking": "machine",
+  "worker.collateral.orAccount": "machine",
+  "worker.collateral.notHere": "machine",
+  "worker.spend.noOwnCollateral": "machine",
+  "review.stale.warn.givemeNotHere": "machine",
+  "review.session.warn.givemeNotHere": "machine",
+  "review.session.why.givemeNotHere": "machine",
+  "review.privacy.ownCollateral": "machine",
+  "review.privacy.ownCollateralFunding": "machine",
+  "review.privacy.ownCollateralHint": "machine",
+  "collateral.forPrivate": "machine",
+  "collateral.privacy.ownOn": "machine",
+  "collateral.warn.ownNone": "machine",
+  "collateral.warn.reclaimingOwn": "machine",
+  "settings.lovejoin.privacy.collateralOwn": "machine"
 }

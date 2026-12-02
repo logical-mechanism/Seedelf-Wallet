@@ -10,7 +10,10 @@
 //        waits in session storage, with its one-time key's seed, until Send.
 // send   giveme.my witnesses the collateral; WebAssembly checks that
 //        signature and adds it with the one-time key's, re-derived from the
-//        seed, so a restarted worker still signs. Koios submits exactly that
+//        seed, so a restarted worker still signs. Or, built with the public
+//        account's collateral (Settings, chunk 58: `privateCollateral`),
+//        giveme.my is asked nothing, and the account's key signs beside the
+//        one-time key, for that collateral alone. Koios submits exactly that
 //        transaction, and the pending watch takes over (pending.ts). One
 //        Koios didn't answer may have gone through: it's kept, signed, and
 //        Send sends those very bytes again. One Koios took isn't kept any
@@ -26,13 +29,14 @@ import { type I18nKey, t } from "../i18n";
 import type * as Wasm from "@seedelf/wasm";
 
 import type { NetworkName } from "../networks";
-import { merged, UNKNOWN, type HistoryClass } from "../shared/histories";
+import { madePrivate, merged, UNKNOWN, type HistoryClass } from "../shared/histories";
 import type { LeftWhy, PendingTx, TokenQuantity } from "../shared/rpc";
 import { CONTRACT_V1, type ContractConfig } from "./balances";
 import { txInputs } from "./cbor";
 import { seedelfTokenOf } from "./chain";
 import type { ActivityService } from "./activity";
-import type { CoinControlService } from "./coin-control";
+import type { PathedUtxo } from "./account";
+import { SESSION_ACCOUNT_UTXOS_PREFIX, type CoinControlService } from "./coin-control";
 import { CollateralRefusedError, StaleReviewError, type Collateral } from "./collateral";
 import { forgetContractView, readContractView, type ContractView } from "./contract-scan";
 import type { Koios, KoiosUtxo } from "./koios";
@@ -149,7 +153,58 @@ export interface Kept {
   account?: number;
   /** A payment in several transactions: every part's hash, in order, kept with the first (keepParts). */
   partHashes?: string[];
+  /** The public account's collateral it was built with, in giveme.my's place (chunk 58): Send signs for it. */
+  own?: OwnCollateral;
 }
+
+/**
+ * The public account's set-aside collateral a private spend puts up in giveme.my's place (chunk 58), with its key's
+ * path, and which public account it is: the one Settings, Collateral showed when it was built.
+ */
+export interface OwnCollateral {
+  pathed: PathedUtxo;
+  account: number;
+}
+
+/** The account's collateral is chosen for private spends, and the account has none set aside (chunk 58). */
+export class NoOwnCollateral extends Error {
+  constructor() {
+    super(t("worker.spend.noOwnCollateral"));
+  }
+}
+
+/**
+ * Whose collateral a private spend built now puts up: none here for giveme.my's (Settings' default), or the public
+ * account's set-aside 5 ₳ (`privateCollateral: "account"`), the account active now, as Settings, Collateral shows it.
+ * Read from the last reading alone, as that page reads it: no request. Refused in words when that account has none set
+ * aside, since the user chose it: the wallet never puts up giveme.my's instead by itself, nor the other way round.
+ */
+export async function privateCollateral(
+  deps: Pick<ScriptSpendDeps, "wallet" | "session" | "coins" | "preferences">,
+  network: NetworkName,
+): Promise<OwnCollateral | undefined> {
+  if ((await deps.preferences?.get())?.privateCollateral !== "account") return undefined;
+  const { rows, account } = await deps.wallet.withKeys(async (keys) => ({
+    rows: (await deps.session.get<PathedUtxo[]>(SESSION_ACCOUNT_UTXOS_PREFIX + network)) ?? [],
+    account: keys.account,
+  }));
+  // The wallet's own builds' reading (`own`): a choice WebAssembly can't put up counts as none (coin-control.ts).
+  const { collateral } = await deps.coins.account(network, rows, account, true);
+  if (!collateral) throw new NoOwnCollateral();
+  return { pathed: collateral, account };
+}
+
+/** What a WebAssembly build's request carries of `own`: its `ownCollateral`, or nothing for giveme.my's. */
+export const ownRequest = (own: OwnCollateral | undefined) => (own ? { ownCollateral: own.pathed } : {});
+
+/**
+ * What the account's collateral adds to a spend's change's history (activity.ts): the account, beside it on chain in
+ * the same transaction, as a Make public to it adds it (withdraw.ts `tiedBy`). None with giveme.my's.
+ */
+export const ownTies = (own: OwnCollateral | undefined): HistoryClass[] => (own ? [madePrivate(own.account)] : []);
+
+/** What a review says of `own` (chunk 58): which public account's collateral goes up, where it's the account's. */
+export const ownSummary = (own: OwnCollateral | undefined) => (own ? { collateralAccount: own.account } : {});
 
 /**
  * Each private UTxO's history (activity.ts `classes`), as WebAssembly takes
@@ -387,7 +442,7 @@ export async function send(
   what: SpendWhat,
   { chain, waited, parts }: { chain?: PendingTx["chain"]; waited?: string; parts?: Sending["parts"] } = {},
 ): Promise<PendingTx> {
-  const { wasm, wallet, session, now } = deps;
+  const { wallet, session, now } = deps;
   const built = await wallet.withKeys(() => session.get<Kept>(key));
   if (!built || built.txHash !== txHash || built.network !== network) {
     await refuseSent(deps, network, txHash);
@@ -412,24 +467,9 @@ export async function send(
     // Send, say): said as that, before giveme.my is asked, so a refusal from giveme.my is never put down to the
     // user's own money when the device knows of nothing spent (blind test §9.5, T09).
     await refuseSpentSince(deps, network, txHash, built.txCbor, ...later.map((k) => k.txCbor));
-    let collateral: unknown;
-    try {
-      collateral = await deps.collateral(network).witness(built.txCbor);
-    } catch (e) {
-      // giveme.my checks the chain first, so this refusal may be a UTxO the
-      // kept view still has as ours: read the contract in full next time, as
-      // the "refresh, then review it again" it asks for expects. Not for an
-      // outage or a limit, which says nothing about the view: a full read on
-      // every retry would only spend Koios's budget (cross-area review).
-      if (e instanceof CollateralRefusedError && !e.busy) await forgetContractView(deps, network);
-      throw e;
-    }
-    const signed = await wallet.withKeys(
-      (keys) =>
-        JSON.parse(
-          wasm.signScriptSpend(keys.seedelf, JSON.stringify({ txCbor: built.txCbor, seed: built.seed, collateral })),
-        ) as { txCbor: string; txHash: string },
-    );
+    const signed = built.own
+      ? await signOwn(deps, network, built as Kept & { seed: string; own: OwnCollateral })
+      : await signGiveme(deps, network, built as Kept & { seed: string });
     if (signed.txHash !== txHash) throw new Error(t("worker.spend.signingChanged"));
     txCbor = signed.txCbor;
   }
@@ -441,7 +481,7 @@ export async function send(
     // The parts after it spend what their own reservation holds by design (parts.ts `splitParts`).
     if (later.length) await refuseReserved(deps, network, later.map((k) => k.txCbor), what, PARTS_RESERVED + txHash);
   }
-  const { txCbor: _txCbor, seed: _seed, sentCbor: _sentCbor, builtAt: _builtAt, account: _account, ...summary } = built;
+  const { txCbor: _txCbor, seed: _seed, sentCbor: _sentCbor, builtAt: _builtAt, account: _account, own: _own, ...summary } = built;
   return submitWatched(deps, {
     network,
     txHash,
@@ -458,6 +498,46 @@ export async function send(
     ...(chain ? { chain } : {}),
     ...(parts ? { parts } : {}),
   });
+}
+
+/**
+ * A kept spend signed under giveme.my's collateral: its witness first, then the one-time key's, re-derived from the
+ * seed. Refused as giveme.my answers.
+ */
+async function signGiveme(deps: ScriptSpendDeps, network: NetworkName, built: Kept & { seed: string }) {
+  let collateral: unknown;
+  try {
+    collateral = await deps.collateral(network).witness(built.txCbor);
+  } catch (e) {
+    // giveme.my checks the chain first, so this refusal may be a UTxO the
+    // kept view still has as ours: read the contract in full next time, as
+    // the "refresh, then review it again" it asks for expects. Not for an
+    // outage or a limit, nor a 451 (chunk 58), which say nothing about the
+    // view: a full read on every retry would only spend Koios's budget
+    // (cross-area review).
+    if (e instanceof CollateralRefusedError && !e.busy && !e.notHere) await forgetContractView(deps, network);
+    throw e;
+  }
+  return deps.wallet.withKeys(
+    (keys) =>
+      JSON.parse(
+        deps.wasm.signScriptSpend(keys.seedelf, JSON.stringify({ txCbor: built.txCbor, seed: built.seed, collateral })),
+      ) as { txCbor: string; txHash: string },
+  );
+}
+
+/**
+ * A kept spend signed under the public account's collateral (chunk 58), asking nobody: the one-time key, and the key
+ * of account `own.account` at the collateral's path, the account it was built on, whichever is active now (as a
+ * payment from the account is, `Kept.account`). WebAssembly signs only a transaction of this wallet's own one-time
+ * key whose one collateral is that UTxO, unspent by it (`signScriptSpendOwn`).
+ */
+function signOwn(deps: ScriptSpendDeps, network: NetworkName, built: Kept & { seed: string; own: OwnCollateral }) {
+  const request = JSON.stringify({ network, txCbor: built.txCbor, seed: built.seed, collateral: built.own.pathed });
+  return deps.wallet.withAccount(
+    built.own.account,
+    (keys) => JSON.parse(deps.wasm.signScriptSpendOwn(keys.seedelf, keys.cardano, request)) as { txCbor: string; txHash: string },
+  );
 }
 
 /**

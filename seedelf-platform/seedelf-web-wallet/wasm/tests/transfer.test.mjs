@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { SeedelfKey, buildTransfer, signScriptSpend } from "./wasm.mjs";
+import { CardanoAccount, Network, SeedelfKey, buildTransfer, signScriptSpend, signScriptSpendOwn } from "./wasm.mjs";
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url)));
 const phrase = json("../../../seedelf-crypto/tests/vectors/cardano_account.json").vectors.find(
@@ -82,5 +82,26 @@ test("Max pays one Seedelf everything but the fee and what the tokens kept need 
   assert.equal(under.max, false);
   assert.equal(under.payments[0].lovelace, String(most - 5_000));
   assert.throws(() => buildTransfer(key, JSON.stringify(paying({ lovelace: String(most + 5_000), tokens: [] }))), /Not enough ADA/);
+  key.free();
+});
+
+test("with the public account's collateral, signScriptSpendOwn signs it and giveme.my is asked nothing (chunk 58)", () => {
+  const key = SeedelfKey.fromPhrase(phrase, 0);
+  const account = CardanoAccount.fromPhrase(phrase, 0);
+  const home = account.receiveAddress(Network.Preprod, 0);
+  const utxo = { ...owned[0], tx_hash: "5a".repeat(32), tx_index: 0, address: home, value: "5000000", asset_list: [], inline_datum: null };
+  const ownCollateral = { utxo, role: 0, index: 0 };
+  const final = JSON.parse(buildTransfer(key, JSON.stringify({ ...request, ownCollateral })));
+  const signed = JSON.parse(
+    signScriptSpendOwn(key, account, JSON.stringify({ network: "preprod", txCbor: final.txCbor, seed: final.seed, collateral: ownCollateral })),
+  );
+  assert.equal(signed.txHash, final.txHash);
+  // giveme.my's form isn't signed this way: its collateral isn't the account's.
+  const lent = JSON.parse(buildTransfer(key, JSON.stringify(request)));
+  assert.throws(
+    () => signScriptSpendOwn(key, account, JSON.stringify({ network: "preprod", txCbor: lent.txCbor, seed: lent.seed, collateral: ownCollateral })),
+    /isn't the account's set-aside/,
+  );
+  account.free();
   key.free();
 });

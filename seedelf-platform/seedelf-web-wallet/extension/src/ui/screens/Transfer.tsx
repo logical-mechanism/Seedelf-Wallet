@@ -275,7 +275,7 @@ export function Transfer({
         <p className="note">
           {joinSentences([t(several ? "send.review.onlyOwnerEach" : "send.review.onlyOwnerThis"), t("send.review.confirmTime")])}
         </p>
-        <GivemeNote />
+        <GivemeNote account={summary.collateralAccount} />
       </Screen>
     );
   }

@@ -263,7 +263,7 @@ export function Withdraw({
         {/* A script's address, by its number with several: its payment carries no datum (chunk 51, r2a#1). */}
         {summary.payments.map((p, i) => p.script && <ScriptNote key={i} side="withdraw" nth={several ? i + 1 : undefined} />)}
         <p className="note">{t("send.review.confirmTime")}</p>
-        <GivemeNote />
+        <GivemeNote account={summary.collateralAccount} />
       </Screen>
     );
   }

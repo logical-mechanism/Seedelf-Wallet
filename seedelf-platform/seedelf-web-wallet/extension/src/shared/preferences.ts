@@ -97,6 +97,13 @@ export type LovejoinWidth = (typeof LOVEJOIN_WIDTHS)[number];
 export const LOVEJOIN_DELAYS = ["1-6", "2-12", "6-24"] as const;
 export type LovejoinDelay = (typeof LOVEJOIN_DELAYS)[number];
 
+/**
+ * Whose collateral a private spend puts up (chunk 58): giveme.my's, which ties no UTxO of the user's to it, or the
+ * public account's set-aside 5 ₳ (Settings → Collateral), which needs no service and ties the spend to that account.
+ */
+export const PRIVATE_COLLATERALS = ["giveme", "account"] as const;
+export type PrivateCollateral = (typeof PRIVATE_COLLATERALS)[number];
+
 export interface Preferences {
   /**
    * Which public account connected sites use (chunk 18), as an index from 0.
@@ -162,6 +169,14 @@ export interface Preferences {
    */
   koiosOnly: boolean;
   /**
+   * Whose collateral a private spend puts up (chunk 58): giveme.my's by default, the private choice, as every release
+   * before it had; or the public account's set-aside 5 ₳, the account Settings → Collateral shows, so a private spend
+   * goes whether or not giveme.my answers, and anyone can tie it to that account. The wallet never switches by itself:
+   * giveme.my's refusals say this choice exists. Every private spend follows it, its parts and Lovejoin's ways back
+   * included, and with the account's a session's collateral comes back with the rest, never mixed.
+   */
+  privateCollateral: PrivateCollateral;
+  /**
    * Seedelf Messaging (chunk 54), on each network apart (the owner's call 9,
    * 2026-11-21): while a network's is on and the wallet is unlocked, the
    * worker reads that network's relay pool every minute and posts what's
@@ -205,6 +220,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lovejoinDelay: "1-6",
   lovejoinWidth: 3,
   koiosOnly: false,
+  privateCollateral: "giveme",
   messaging: { preprod: false, mainnet: false },
 };
 
@@ -219,6 +235,18 @@ export const isLovejoinDelay = (value: unknown): value is LovejoinDelay =>
 
 export const isLockAfter = (value: unknown): value is LockAfterMinutes =>
   (LOCK_AFTER_MINUTES as readonly unknown[]).includes(value);
+
+export const isPrivateCollateral = (value: unknown): value is PrivateCollateral =>
+  (PRIVATE_COLLATERALS as readonly unknown[]).includes(value);
+
+/**
+ * Whether a session's collateral is mixed into a 5 ₳ pool as the session comes back (`lovejoinCollateral`): never where
+ * private spends put up the account's collateral (chunk 58's decision 2, the owner, 2026-12-01). That mix runs under a
+ * private spend's collateral, which would then name the account it's there to keep the session apart from: the 5 ₳
+ * comes back with the rest instead, as with the switch off.
+ */
+export const mixesCollateral = (p: Pick<Preferences, "lovejoinCollateral" | "privateCollateral">): boolean =>
+  p.lovejoinCollateral && p.privateCollateral !== "account";
 
 export const isCurrency = (value: unknown): value is Currency =>
   value === "off" || (CURRENCIES as readonly unknown[]).includes(value);

@@ -33,6 +33,8 @@ describe("preferences", () => {
       lovejoinWidth: 3,
       // Mainnet reads the wallet's own data layer first, where the build has one (chunk 26b).
       koiosOnly: false,
+      // Private spends put up giveme.my's collateral until the user chooses the account's (chunk 58).
+      privateCollateral: "giveme",
       // Seedelf Messaging off on both networks until the user turns one on (chunk 54's call 9).
       messaging: { preprod: false, mainnet: false },
     });
@@ -51,6 +53,7 @@ describe("preferences", () => {
       lovejoinDelay: "1-6",
       lovejoinWidth: 3,
       koiosOnly: false,
+      privateCollateral: "giveme",
       messaging: { preprod: false, mainnet: false },
     });
     expect(await prefs.lockAfterMs()).toBe(60 * 60_000);

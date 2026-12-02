@@ -17,14 +17,38 @@
 // own 5 ₳ kept aside for contracts: "the collateral" there named both
 // (chunk 23's second review, CW-8; blind test T10), so this one says it isn't
 // that.
+//
+// `account`: the public account whose set-aside collateral the spend puts up
+// instead, where Settings has it (chunk 58; the summary's `collateralAccount`).
+// Then the note says whose collateral it is and what that ties, as a privacy
+// callout: no giveme.my, and anyone can tie the transaction to that account.
 
 import { useT } from "../../i18n";
 
+import { Callout } from "./Callout";
 import { HintButton, HintText, useHint } from "./Hint";
 
-export function GivemeNote({ funding = false, testId = "giveme-note" }: { funding?: boolean; testId?: string }) {
+export function GivemeNote({
+  funding = false,
+  account,
+  testId = "giveme-note",
+}: {
+  funding?: boolean;
+  account?: number;
+  testId?: string;
+}) {
   const t = useT();
   const { open, toggle, id } = useHint();
+  if (account !== undefined) {
+    const hint = t("review.privacy.ownCollateralHint");
+    return (
+      <Callout tone="privacy" testId={testId}>
+        {t(funding ? "review.privacy.ownCollateralFunding" : "review.privacy.ownCollateral")}{" "}
+        <HintButton text={hint} open={open} onToggle={toggle} controls={id} testId={`${testId}-hint`} />
+        {open && <HintText text={hint} id={id} testId={`${testId}-more`} />}
+      </Callout>
+    );
+  }
   const hint = t("review.privacy.collateralHint");
   return (
     <>

@@ -19,7 +19,7 @@ import type { KoiosUtxo } from "../src/background/koios";
 import { LovejoinService } from "../src/background/lovejoin";
 import { SESSION_MINT } from "../src/background/mint";
 import { SESSION_TRANSFER } from "../src/background/transfer";
-import { historiesNote, historyTags, type HistoryClass } from "../src/shared/histories";
+import { boxFrom, historiesNote, historyTags, madePrivate, merged, sessionClass, type HistoryClass } from "../src/shared/histories";
 import { account, AGREES, CHAINS, HOUR, PASSWORD, POOL, withSession, type Tested } from "./chain-fixtures";
 import { preprodAddress } from "./fixtures/bech32";
 import { txIdOf } from "./fixtures/cbor";
@@ -334,6 +334,23 @@ describe("a deposit's own box is never one a mix moved, whatever records are gon
     expect.soft(written.origin).toEqual({ id: `box:${back.txHash}+session:4`, origin: "session" });
     const bob = await privateRow(t, hash("b0"), "60000000");
     expect(await stealthMint(t, [row, bob])).toEqual([`${bob.tx_hash}#0`]);
+  });
+
+  // Chunk 58: a session funded under the public account's collateral is tied to that account on chain, and so is its
+  // deposit's box until a mix moves it.
+  it("a session's box, unmixed since its deposit, carries the accounts its fundings' collateral tied it to", async () => {
+    const { t } = await withSession("40000000");
+    await t.balances.get("preprod");
+    const [D, R] = [hash("e3"), hash("e4")];
+    const { chain, entry } = privateBootstrap(t, D, R);
+    const datum = await ownDatum(t.wallet);
+    t.koios.addedToAccounts.push(adaBox(D, datum, t.clock.now));
+    await t.store.set("lovejoin.preprod", { due: [], chains: [chain], mixes: [entry] });
+    const lj = witnessed(t, { sessionTies: async () => new Map([[4, [0]]]) });
+    await lj.status("preprod");
+    await lj.releaseBootstrap("preprod", ADA);
+    const { back, entry: written } = await bringBack(t, lj, D);
+    expect(written.origin).toEqual(merged([boxFrom(back.txHash), sessionClass(4), madePrivate(0)]));
   });
 
   it("as an update finds it, 1.9.1 having dropped the record with the entry still open, it's its session's money all the same", async () => {

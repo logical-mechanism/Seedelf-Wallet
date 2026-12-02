@@ -282,6 +282,7 @@ fn the_wallets_boxes_in_a_token_pool_are_read_and_one_comes_back() {
     let back = wasm::withdraw_in(
         sk,
         WithdrawRequest {
+            own_collateral: None,
             network: "preprod".into(),
             params: params(),
             pool: rows,
@@ -330,6 +331,7 @@ fn a_pool_starts_from_the_seedelf_balance_and_signs_as_any_spend() {
         seedelf_row(sk, "e2", 3_000_000),
     ];
     let request = api::LaunchRequest {
+        own_collateral: None,
         network: "preprod".into(),
         params: params(),
         utxos,
@@ -383,6 +385,76 @@ fn a_pool_starts_from_the_seedelf_balance_and_signs_as_any_spend() {
     let seed_bytes: [u8; 32] = hex::decode(&launched.seed).unwrap().try_into().unwrap();
     let one_time = Hasher::<224>::hash(api::one_time_key(&sk, &seed_bytes).public_key().as_ref());
     assert!(signers.contains(&one_time));
+}
+
+/// Chunk 58: a pool started from the private balance with the public account's set-aside collateral in place of
+/// giveme.my's. The one-shot mint and the pool it makes are as before; the account's 5 ₳ goes up, giveme.my's key is
+/// no required signer, and `signScriptSpendOwn` signs it at Send.
+#[test]
+fn a_pool_starts_with_the_accounts_collateral_in_place_of_givemes() {
+    use seedelf_crypto::cardano::{CardanoAccount, Role};
+    let public = CardanoAccount::from_phrase(
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        0,
+    )
+    .unwrap();
+    let at = public
+        .base_address(true, Role::Receive, 0)
+        .unwrap()
+        .to_bech32()
+        .unwrap();
+    let own: api::PathedUtxo = serde_json::from_value(json!({
+        "utxo": row(json!({ "tx_hash": "5a".repeat(32), "address": at, "value": "5000000", "payment_cred": "" })),
+        "role": 0, "index": 0,
+    }))
+    .unwrap();
+    let sk = Scalar::from(5_151_515u64);
+    let launched = api::build_launch(
+        sk,
+        api::LaunchRequest {
+            own_collateral: Some(own.clone()),
+            network: "preprod".into(),
+            params: params(),
+            utxos: vec![seedelf_row(sk, "e1", 40_000_000)],
+            classes: Default::default(),
+            token: Some(api::TokenAmount {
+                policy_id: "1a".repeat(28),
+                asset_name: hex::encode("NIGHT"),
+                quantity: "100000000".into(),
+            }),
+            box_lovelace: "4500000".into(),
+            max_fee: "1500000".into(),
+            register: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(launched.pool.version, "v2");
+    assert_eq!(launched.locked.total, "23248300");
+    let bytes = hex::decode(&launched.tx_cbor).unwrap();
+    let set_aside = (pallas_crypto::hash::Hash::new([0x5a; 32]), 0u64);
+    let (collateral, inputs) = build::collateral_and_inputs(&bytes).unwrap();
+    assert_eq!(collateral, vec![set_aside]);
+    assert!(!inputs.contains(&set_aside));
+    let seed: [u8; 32] = hex::decode(&launched.seed).unwrap().try_into().unwrap();
+    let one_time = Hasher::<224>::hash(api::one_time_key(&sk, &seed).public_key().as_ref());
+    assert_eq!(build::required_signers(&bytes).unwrap(), vec![one_time]);
+    let signed = api::sign_script_spend_own(
+        sk,
+        &public,
+        api::SignOwnRequest {
+            network: "preprod".into(),
+            tx_cbor: launched.tx_cbor.clone(),
+            seed: launched.seed.clone(),
+            collateral: own,
+        },
+    )
+    .unwrap();
+    assert_eq!(signed.tx_hash, launched.tx_hash);
+    let signed = hex::decode(&signed.tx_cbor).unwrap();
+    assert_eq!(
+        MultiEraTx::decode(&signed).unwrap().vkey_witnesses().len(),
+        2
+    );
 }
 
 /// What the worker sends: the request's JSON, with `poolRef` beside it,

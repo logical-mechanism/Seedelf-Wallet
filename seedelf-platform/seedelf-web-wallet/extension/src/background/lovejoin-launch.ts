@@ -65,10 +65,15 @@ import {
   keep,
   measureLocally,
   nothingToSpend,
+  ownRequest,
+  ownSummary,
+  ownTies,
+  privateCollateral,
   readContract,
   send,
   spentHistories,
   type OutRef,
+  type OwnCollateral,
   type ScriptSpendDeps,
 } from "./script-spend";
 import { isTrap } from "./wasm";
@@ -146,6 +151,8 @@ type KeptLaunch = Omit<LovejoinLaunchSummary, "locked" | "fee" | "change" | "poo
     builtAt: number;
     account?: number;
     sentCbor?: string;
+    /** From the private balance under the account's collateral (chunk 58): both builds put it up. */
+    own?: OwnCollateral;
   };
 
 export interface LaunchDeps extends ScriptSpendDeps {
@@ -276,7 +283,7 @@ export class LovejoinLaunchService {
     // Built under the parameters its box's least and most were checked under: one read, never two that could straddle
     // an epoch's end (1.6.0's release review, 318-worker#3).
     const launch = from === "private" ? await this.fromPrivate(network, terms, params) : await this.fromPublic(network, terms, params);
-    const { built, bare, origins, histories, invalidHereafter } = launch;
+    const { built, bare, origins, histories, invalidHereafter, own } = launch;
     const summary: LovejoinLaunchSummary = {
       network,
       txHash: built.txHash,
@@ -292,6 +299,7 @@ export class LovejoinLaunchService {
       // part of what comes back (S0d's least), or come back at all (core's measure of the build).
       ...(box < BigInt(value.least) ? { least: value.least } : {}),
       ...(built.cantComeBack ? { cantComeBack: built.cantComeBack } : {}),
+      ...ownSummary(own),
     };
     const kept: Omit<KeptLaunch, "builtAt"> = {
       ...summary,
@@ -299,6 +307,7 @@ export class LovejoinLaunchService {
       reviewed: built.txHash,
       bare: sendable(bare, origins?.bare),
       ...(invalidHereafter !== undefined ? { invalidHereafter } : {}),
+      ...(own ? { own } : {}),
     };
     await keep(this.deps, SESSION_LOVEJOIN_LAUNCH, kept);
     return summary;
@@ -344,14 +353,25 @@ export class LovejoinLaunchService {
     origins: { built: HistoryClass; bare: HistoryClass };
     histories?: HistoryClass[];
     invalidHereafter?: number;
+    own?: OwnCollateral;
   }> {
     const { wasm } = this.deps;
+    // Under giveme.my's collateral, or the account's where Settings has it, both builds (chunk 58).
+    const own = await privateCollateral(this.deps, network);
     const { view, utxos, params, returning, waiting, classes } = await readContract(this.deps, network, known);
     if (!utxos.length) throw nothingToSpend(this.deps, view, t("lj.launch.privateEmpty"), returning, waiting);
     // Without the certificate, from what the review showed it spends alone: coin selection keeps histories apart
     // (launch_apart), and needing 2 ₳ less it could pick UTxOs, and ties, the review never showed.
     const { built, bare } = await this.both((register, only) => {
-      const request = { network, params, utxos: only ? utxos.filter(among(only)) : utxos, classes, ...terms, register };
+      const request = {
+        network,
+        params,
+        utxos: only ? utxos.filter(among(only)) : utxos,
+        classes,
+        ...terms,
+        register,
+        ...ownRequest(own),
+      };
       return measureLocally<Built>(this.deps, request, (keys, r) => wasm.buildLovejoinLaunch(keys.seedelf, r)).catch(
         (e: unknown) => {
           if (isTrap(e)) throw e;
@@ -361,13 +381,15 @@ export class LovejoinLaunchService {
     });
     // Its change is tied to the start in the open: the next stealth mint or a funding takes money others paid before it
     // (chunk 51, money#2, own#1; the owner's answer 2 to B15).
-    const left = (b: Built) => merged([changeHistory(classes, b.inputs), leftBy(b.txHash)]);
+    // The account whose collateral it puts up ties it too (chunk 58).
+    const left = (b: Built) => merged([changeHistory(classes, b.inputs), leftBy(b.txHash), ...ownTies(own)]);
     return {
       built,
       bare,
       origins: { built: left(built), bare: left(bare) },
       // The registering build's, the one reviewed: the most the start can tie together.
       histories: spentHistories(classes, built.inputs, built.classesMixed),
+      ...(own ? { own } : {}),
     };
   }
 
@@ -375,7 +397,7 @@ export class LovejoinLaunchService {
     network: NetworkName,
     terms: { token?: TokenQuantity; boxLovelace: string; maxFee: string },
     known: Record<string, unknown>,
-  ): Promise<{ built: Built; bare: Built; origins?: undefined; histories?: undefined; invalidHereafter: number }> {
+  ): Promise<{ built: Built; bare: Built; origins?: undefined; histories?: undefined; invalidHereafter: number; own?: undefined }> {
     const { wasm, wallet } = this.deps;
     const [{ params, utxos, collateral, held }, invalidHereafter] = await Promise.all([
       readAccount(this.deps, network, { params: known }),
