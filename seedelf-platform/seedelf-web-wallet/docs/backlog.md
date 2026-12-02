@@ -8,6 +8,9 @@ What could become a chunk, the calls still open for the owner, and what's declin
 
 ## The owner's open calls
 
+- ❓ **A smaller collateral than 5 ₳ for private payments** (1.11.0's release review, worker#1): with *Put it up for private payments too* on and none set aside, the wallet refuses a UTxO the ledger would take, about 1.5 ₳ of ADA alone. A wallet whose money is all private needs ADA from outside either way once giveme.my is gone; this would lower how much, from exactly 5 ₳ in one payment, or about 6.2 ₳ otherwise.
+- ❓ **Koios only before the first restore** (1.11.0's release review, res#2): a new install's first restore asks Seedelf's server first, and the switch is only in Settings. A switch on the welcome or Restore screen (critical strings), or a build flag that leaves the server out. [if-the-services-stop.md](if-the-services-stop.md) gives the way round: a throwaway wallet, the switch, Remove wallet.
+- ❓ **A data layer that never answers** (1.11.0's release review, res#5): each submit after a hold lapses waits 35 s and comes back maybe sent, and a payment in parts stops after its first. Send the same bytes through Koios at once after the timeout, or lengthen the hold after failures in a row. Deliberate today, and tested.
 - ❓ **`rustls` instead of `native-tls`** for the CLI's `reqwest`: the eight `openssl` alerts stop recurring, and the CLI loses its OpenSSL build dependency. A feature-flag change in `seedelf-koios` and `seedelf-display`, checked by the live Koios tests.
 - ❓ **Spanish "Configuración" for Settings**, in place of "Ajustes": the whole-locale review's choice, applied everywhere, the owner's to overrule.
 - ❓ **A chain through Lovejoin once it's all sent** (1.3.0's release review, C28): its last four transactions, and all of a chain of four or fewer, leave the list and the view once sent, before they land. Keep a sent chain viewable until its last lands, or audit it afterwards in Activity.
@@ -43,6 +46,7 @@ Promises the repo has already made, by the IDs the code and the docs cite (O1 to
 
 ## The data layer
 
+- ⬜ **Settings' line says "didn't answer" for a 451** (1.11.0's release review, geo#2): `DataParts` keeps each hold's time and not why, so a wallet the server refuses reads as an outage there, while Messages says "not available in your region". New strings, and a reason kept with the hold.
 From chunks 26, 26b and 26c ([archive/plans/](archive/plans/)). None breaks anything.
 
 - ⬜ **The wallet's side:** a paged snapshot for a restore past about 60,000 contract rows; a sealed cursor whose `since` keeps answering 503; Activity's "more" page across a part's flip (X08); a clock stepped back about 200 s between a send and a reading; three rare paths that still ask `tx_status` or `utxo_info` on the public side.
@@ -156,6 +160,9 @@ From chunks 54 and 55 ([archive/plans/](archive/plans/)); what's left before mai
 
 ## Send and Make public
 
+- ⬜ **A refusal's own words from giveme.my's name are shown as they come** (1.11.0's release review, res#6's rest): a 4xx's `detail` goes into "giveme.my … refused this transaction: …" (`worker.collateral.refused.detail`). Useful while giveme.my answers; whoever held its name later could put their own words there. Hold it to a length, strip links, or show only refusals the wallet knows.
+- ⬜ **Which account's collateral** (1.11.0's release review, worker#7): with several public accounts, a private review's note says "your public account's set-aside 5 ₳" without its number; and with none chosen on the account shown, the wallet takes that account's oldest 5 ₳ of ADA alone, though one is set aside on another. A critical string.
+- ⬜ **An unreachable giveme.my isn't a review to build again** (1.11.0's release review, res n4): after turning *Put it up for private payments too* on, Send on a review still open asks giveme.my again. Only the 451's words say to review it again.
 - ⬜ **A payment to the account's own key past what the balance reads "comes back"** (1.7.2's release review, own#1): under the account's stake key, Send and Make public take its keys up to the 500th on each chain as its own, as another wallet of the phrase may hand them out, but the balance reads only those its walk reaches (20 past the last used), so the money shows only in the other wallet. Count it as leaving with a line of its own, or have the balance read what Send matches. 1.7.1 did the same.
 - ⬜ **An address paid to one of the accounts' stake key hashes** (1.7.2's release review, own#2): that key spends it, and the hash is public in every address the account hands out, but Send and Make public read it as anyone's, so Make public warns of no link, and base(hash, hash) is called "someone else's payment key". Crafted only: no wallet hands such an address out. A line of its own (a critical string) would say it.
 - ⬜ **Picking takes the biggest holder of each token** (1.9.1's release review, shapes#2, tests#5): core's `holding` takes, token by token, the UTxO holding the most of it, so a payment whose tokens the UTxO with the ADA already holds spends bundles too. The bounty report's shape still pays 1.17 ₳ in fees where that UTxO alone pays 0.26 ₳, and with more ADA beside, up to 3.7 ₳ more, its tokens split over parts that each pay their own least. Hand `max_inputs_by` only the fewest UTxOs that hold a part's share (the wallet's side), or have `holding` prefer one that holds several (core's, so the CLI's too: the owner's call).
@@ -212,6 +219,8 @@ From the headless run on Musashi (1.7.0's item 8). Its branch, `web-wallet/leios
 
 ## The CLI
 
+- ⬜ **`create` and `util extract` state no total collateral** (1.11.0's release review, its last look, N1): they put up the browser wallet's 5 ADA, built inline in the CLI and signed over CIP-30, so what a failed script could take rests on Koios's word for that UTxO, as every own-collateral transaction's did before the review. Move them onto core's builders (`build::account_mint` is `create`'s shape), or patch both of each one's builds so the fee prices the field.
+- ⬜ **`--own-collateral` puts up the smallest UTxO of 5 ADA or more** (1.11.0's release review, cli#5), picked before the fee is known. A fee that outgrew it couldn't be built in a test (the selection refused the spend first, in two shapes); if one ever does, the refusal names the address to send a larger UTxO to. The flag's tests cover `transfer`: `sweep`, `remove` and `util mint` share its code and have none of their own (cli#7).
 - ⬜ **`sweep` of 21 or more distinct tokens without `--lovelace`** (321-parts-rust#0): the shared builder refuses its default, one output's minimum. Take it from `build::minimum_address_payment` at the CLI's next change.
 - ⬜ **Core's mints re-randomize the register they're given** (chunk 51, r4#8's class): `util mint -g -p` now re-randomizes the register it's handed, but `build::mint_from` and `account_mint` still write any register as given, so a later caller that passes a recipient's own makes Seedelfs anyone can see share an owner. Doing it in core changes the WebAssembly too.
 

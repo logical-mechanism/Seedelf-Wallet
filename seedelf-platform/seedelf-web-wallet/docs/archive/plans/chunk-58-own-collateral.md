@@ -1,6 +1,6 @@
 # Chunk 58: private spends without giveme.my
 
-Status: ✅ 58a to 58e done, the overnight batch passed; in review as its PR into main. Branch: `web-wallet/own-collateral`, from main after #438 (the CLI half landed there).
+Status: ✅ done. Merged as #440 (`f62d80e5`), from `web-wallet/own-collateral`, cut from main after #438 (the CLI half landed there). [The record](#the-record) at the end says what its review changed.
 
 ## Why
 
@@ -36,7 +36,7 @@ Where giveme.my can't help (no answer, a refusal, a 451), the error says this ch
   - 3/2 of the fee and an output's least must come back from it, or the build is refused as `CollateralShort`.
 - `signScriptSpendOwn(seedelfKey, cardanoAccount, {network, txCbor, seed, collateral})` at Send: the one-time key and the account's key at the collateral's path sign. Refused unless the one-time key from the seed is a required signer, the transaction's one collateral is that set-aside UTxO, it doesn't spend it, the account's key is no required signer, and the path's key is the UTxO's. No giveme.my witness is read.
 - A box's own way back has no one-time key to bind a later signature to, so it's a new export, `buildLovejoinWithdrawOwn(cardanoAccount, seedelfKey, request)`: built and signed by the account's key in one call, ready to submit, as an account-paid transaction is. `buildLovejoinWithdraw` refuses `ownCollateral`. Core's Lovejoin withdraw takes an account's collateral for the box-paid and the private-paid ways back (`withdraw_account_collateral`, `AccountCollateral`).
-- [joint-security.md](../../../seedelf-messaging/docs/joint-security.md) §4 and rule 7 name `sign_script_spend_own` beside `sign_with_collateral_key` as a signer of the one-time key (use 8).
+- [joint-security.md](../../../../seedelf-messaging/docs/joint-security.md) §4 and rule 7 name `sign_script_spend_own` beside `sign_with_collateral_key` as a signer of the one-time key (use 8).
 - Tests: `wasm/tests/own_collateral_test.rs` (mint, transfer, withdraw, remove and both parts builders: the collateral and its return are the account's, the one-time key the only required signer, both signatures valid, the fee paying for the signed bytes; never more than giveme.my's; refusals), `lovejoin_test.rs` (both withdraws, each signed paying the ledger's minimum), `lovejoin_pools_test.rs` (a launch), `transfer.test.mjs` (the export across JavaScript, run with the wasm build).
 
 ### 58b. The worker ✅
@@ -97,3 +97,14 @@ giveme.my (`logical-mechanism/Collateral-Provider`, which deploys on every push 
 - ✅ the same 451 for sanctioned places as the data layer (offline list; its view, before the throttle): Collateral-Provider PR #49, measured 2026-12-02. On DigitalOcean App Platform the client's address is `do-connecting-ip` alone (the TCP peer is DigitalOcean's router, in 100.64.0.0/10, and `X-Forwarded-For` keeps whatever the caller sent in front), and every answer is `private` or `no-store`, since App Platform's edge serves cached public answers without asking the app. The data layer is a droplet behind Caddy, whose peer is the client: none of that applies to it;
 - gunicorn's access log off, or a format with no client or path;
 - its deploys behind an approval, as the data layer's are.
+
+## The record
+
+Merged as #440 (`f62d80e5`, 2026-12-02): 58a to 58e, as above. Its review was 1.11.0's gate ([review-1.11.0.md](review-1.11.0.md)), which changed what four sentences here say:
+
+- **58a's "the account's form never costs more"** no longer holds to the byte. Every transaction putting up a key's own collateral now states its total collateral (the body's key 17, 6 bytes), so the account's form is 4 bytes dearer than giveme.my's at most, about 180 lovelace, far inside what the selection's guessed fee leaves over.
+- **58a's list of what `signScriptSpendOwn` refuses** gained one: a transaction that spends anything but a contract's UTxOs. The account's signature can then move nothing of the account's but its collateral, and the most that collateral can lose is the figure the transaction states.
+- **Decision 2's "one already built still goes under giveme.my's"** no longer holds. With the account's collateral chosen, giveme.my is asked nothing: a collateral's mix that was cut short (giveme.my refusing, a lock) isn't built again, and one a chain was about to send stops there. The rest comes back at once, and its box is brought back as any box is.
+- **58b's "giveme.my's errors each end with" the choice** is now in the alert itself for every refusal, not the 451's alone, and Settings → Collateral shows whether giveme.my is answering.
+
+What it left open is in [backlog.md](../../backlog.md), under 1.11.0's release review: a smaller collateral than 5 ₳, which account's collateral a review names, and an unreachable giveme.my not being a review to build again.

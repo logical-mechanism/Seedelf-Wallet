@@ -132,16 +132,16 @@ Use `seedelf-cli help` to view all available commands and the `--help` option to
 | `balance` | Your Seedelfs and your balance. | |
 | `create` | Mints a new Seedelf, paid by an address of a browser wallet, which signs it. | `-a, --address`, `-l, --label` |
 | `fund` | An address pays a Seedelf, yours or anyone's. The browser wallet signs it. It never spends a UTxO of exactly 5 ADA with no tokens: that's the collateral `create` and `util extract` put up. | `-a, --address`, `-s, --seedelf`, `-l, --lovelace`, `--asset` |
-| `transfer` | Your balance pays one or more Seedelfs. | `-s, --seedelfs`, `-l, --lovelaces`, `--asset`, `--utxo` |
-| `sweep` | Your balance pays an address. | `-a, --address` or `--ada-handle`; `-l, --lovelace` and `--asset`, or `--all`; `--utxo` |
-| `remove` | Burns one of your Seedelfs and sends the ADA it held to an address. | `-s, --seedelf`, `-a, --address` |
+| `transfer` | Your balance pays one or more Seedelfs. | `-s, --seedelfs`, `-l, --lovelaces`, `--asset`, `--utxo`, `--own-collateral` |
+| `sweep` | Your balance pays an address. | `-a, --address` or `--ada-handle`; `-l, --lovelace` and `--asset`, or `--all`; `--utxo`; `--own-collateral` |
+| `remove` | Burns one of your Seedelfs and sends the ADA it held to an address. | `-s, --seedelf`, `-a, --address`, `--own-collateral` |
 | `util expose-key` | Prints your secret key. Anyone who sees it can spend everything you hold. | |
 | `util base` | Prints your base register, the one every register of yours is re-randomized from. | |
 | `util find` | Lists every Seedelf, or, with `--label`, only those whose token name contains it. The label is matched in hex, as the token name holds it. | `-l, --label` |
 | `util age` | How old a Seedelf is. | `-s, --seedelf` |
 | `util statistics` | Statistics about the Seedelf protocol. | |
 | `util history` | Your spends and receipts. | `--spend-only`, `--receive-only` |
-| `util mint` | Mints a new Seedelf paid from your balance, with no browser wallet. With `--generator` and `--public-value`, it mints a Seedelf for someone else, under a fresh re-randomization of the register they give you (theirs from `util base`): still theirs, but no two Seedelfs minted for them share a datum. | `-l, --label`, `-g, --generator`, `-p, --public-value`, `--utxo` |
+| `util mint` | Mints a new Seedelf paid from your balance, with no browser wallet. With `--generator` and `--public-value`, it mints a Seedelf for someone else, under a fresh re-randomization of the register they give you (theirs from `util base`): still theirs, but no two Seedelfs minted for them share a datum. | `-l, --label`, `-g, --generator`, `-p, --public-value`, `--utxo`, `--own-collateral` |
 | `util extract` | Sends a UTxO at the contract that has no datum to an address. A payment sent to the contract without a datum has no register, so the contract lets anyone spend it. The address pays the fee and needs a 5 ADA collateral UTxO, and its browser wallet signs. | `-u, --utxo`, `-a, --address` |
 | `util migrate` | For moving funds to a newer contract variant. Variant 1 is the only one, so it does nothing yet. | `--from-variant` |
 | `external balance` | The external wallet's address and balance (see below). | |
@@ -175,7 +175,7 @@ seedelf-cli external sweep
 
 The `external balance` command shows the external wallet's address. It's your key's own address, with no stake part, so no one earns staking rewards on what it holds.
 
-Earlier versions gave it a shared staking key instead, delegated to the LOGIC stake pool, so the rewards on what sat there went to that key, not to you. The contract outputs the CLI made from January 2025 to May 2026 carry the same key until they're spent. `external balance` and `external sweep` still find and move what's at the earlier address, and sending your contract UTxOs to yourself (`sweep`) moves them to the contract's address with no stake part.
+Earlier versions gave it a shared staking key instead, delegated to the LOGIC stake pool, so the rewards on what sat there went to that key, not to you. The contract outputs the CLI made from January 2025 to May 2026 carry the same key until they're spent. `external balance` and `external sweep` still find and move what's at the earlier address, and `--own-collateral` puts up a UTxO there too. Spending your contract UTxOs moves them: a `transfer` to one of your own Seedelfs pays the contract's address with no stake part, and its change goes there too.
 
 ```bash
 seedelf-cli external balance
@@ -191,7 +191,7 @@ Both flows keep the dApp apart from your Seedelf. The new wallet is funded from 
 - **Your first Seedelf is tied to the wallet that paid for it.** `create` is paid by a browser wallet, in the open. `util mint` makes a new Seedelf from your balance, with no tie to that wallet as long as the balance it spends came from other people's payments: money you funded from that wallet yourself leads back to it. `remove` can then burn the first.
 - **`fund` is public on the payer's side.** The chain shows the browser wallet paying into the contract, and how much, though not which Seedelf it pays.
 - **The services see your IP address.** Koios reads the chain and submits your Seedelf spends, giveme.my puts up their collateral, and most commands ask `api.github.com` for the latest version (the update check). Koios and giveme.my can group your spends as one person's by that address.
-- **Spends from your balance use giveme.my's collateral.** When it can't help (it's down, or it refuses), `transfer`, `sweep`, `remove` and `util mint` take `--own-collateral`: an ADA-only UTxO of at least 5 ADA at your External Wallet goes up instead, and comes back unless a script fails, which the CLI checks before it submits. Anyone can then tie that spend to the External Wallet's address. The contract never needs giveme.my.
+- **Spends from your balance use giveme.my's collateral.** When it can't help (it's down, or it refuses), `transfer`, `sweep`, `remove` and `util mint` take `--own-collateral`: an ADA-only UTxO of at least 5 ADA at your External Wallet goes up instead. The transaction states what's at stake, 3/2 of its fee, which is taken only if a script fails (Koios measures the scripts before the CLI submits); the rest comes back to the External Wallet's address. Anyone can then tie that spend to that address. `external sweep` takes that UTxO with everything else there, so leave one, or send one, before you need it. The contract never needs giveme.my.
 - **Change can tie spends together.** A spend's change comes back to you, so the spend that later uses it can be assumed to be yours too.
 - **A submit Koios doesn't confirm may still have gone through.** The CLI prints a transaction's id before it submits, and says so when Koios doesn't answer in time, answers with a server error, or answers with something other than the id. Look the id up before you run the command again: a second run builds and pays again.
 - **The CLI trusts Koios.** It runs no node. Koios can't spend your funds, since a spend needs your key's proof, but a Koios that lied could hide UTxOs, or report a wrong register for a Seedelf or a wrong address for an ADA Handle, and so redirect a payment.
