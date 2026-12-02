@@ -435,6 +435,42 @@ describe("a submit through the data layer", () => {
     expect(await make("mainnet").evaluate("00")).toEqual({ jsonrpc: "2.0", result: [] });
     expect(s.calls.filter((c) => c.path === "ogmios").map((c) => c.host)).toEqual([DATA, DATA, KOIOS]);
   });
+
+  // 1.11.0's release review (res#4): a submit the data layer's name answers 2xx with no transaction's hash (a parked page on a
+  // lapsed name, JSON of someone else's) may have gone, so it stays maybe sent, never refused; but what answered isn't
+  // the data layer, and the resend went back to it every time, never to Koios. The submit part goes to Koios now.
+  it.each([
+    ["a parked page", () => new Response("<html><body>This domain is for sale</body></html>", { status: 200, headers: { "content-type": "text/html" } })],
+    ["JSON that isn't a hash", () => Response.json({ ok: true })],
+  ])("sends the resend through Koios after %s, the first try kept maybe sent", async (_, answer) => {
+    const s = servers();
+    s.data.set("submittx", answer);
+    s.koios.set("submittx", () => Response.json(TX, { status: 202 }));
+    const { make } = client(s);
+    const first = await make("mainnet").submitTx(new Uint8Array([1])).catch((e: unknown) => e);
+    expect(first).toBeInstanceOf(KoiosBusyError);
+    expect((first as KoiosBusyError).maybeSent).toBe(true);
+    // pending.ts's resend of the same bytes, or the next Send: Koios.
+    expect(await make("mainnet").submitTx(new Uint8Array([1]))).toBe(TX);
+    expect(sent(s)).toEqual([DATA, KOIOS]);
+  });
+
+  // 1.11.0's release review (geo#1): an evaluation's 451 held the submit part for DOWN_MS alone, where a submit's holds it the
+  // hour its Retry-After asks, so every private spend asked the data layer again five minutes on, to be turned away.
+  it("holds the submit part for an evaluation's 451 the hour it asks, as a submit's, and asks the data layer nothing in it", async () => {
+    const s = servers();
+    // The edge's refusal of a place it isn't offered in (seedelf-data's edge).
+    s.data.set("ogmios", error(451, "not available in your region", { "retry-after": "3600" }));
+    s.koios.set("ogmios", Response.json({ jsonrpc: "2.0", result: [] }));
+    const { make, clock, session } = client(s);
+    const start = clock.now;
+    expect(await make("mainnet").evaluate("00")).toEqual({ jsonrpc: "2.0", result: [] });
+    expect(await session.get(SESSION_DATA_DOWN)).toEqual({ submit: start + 3_600_000 });
+    // Past DOWN_MS, inside the hour: Koios, the data layer not asked first.
+    clock.now += DOWN_MS + 1;
+    await make("mainnet").evaluate("00");
+    expect(s.calls.filter((c) => c.path === "ogmios").map((c) => c.host)).toEqual([DATA, KOIOS, KOIOS]);
+  });
 });
 
 describe("the data layer's limits", () => {

@@ -9,6 +9,7 @@ import { Collateral } from "../src/background/collateral";
 import type { KoiosUtxo } from "../src/background/koios";
 import { Minswap } from "../src/background/minswap";
 import { SessionService, sessionTied } from "../src/background/sessions";
+import { madePrivate, merged, sessionClass } from "../src/shared/histories";
 import { txIdOf } from "./fixtures/cbor";
 import { sessionSwap, testBalances, vectors } from "./fakes";
 import { pastSpent } from "./swap-session";
@@ -221,6 +222,53 @@ describe("a session's return Koios didn't answer (independent review M7)", () =>
     await t.sessions.list("preprod", true);
     expect(await classOf(t, review.txHash)).toEqual(sessionTied(0, [0]));
     expect(sessionTied(0, [0]).id).toBe("public:0+session:0");
+  });
+
+  // 1.11.0's release review: the account's tie is added to what the return carries of its fundings (independent review L41),
+  // never put in its place, so what paid for the session is still said once the funding's own entry ages out.
+  it("keeps what paid for its funding beside the accounts its collateral tied it to", async () => {
+    const t = await unlocked();
+    await t.store.set("sessions.preprod", {
+      next: 1,
+      sessions: [
+        {
+          index: 0,
+          ownStake: true,
+          createdAt: t.clock.now,
+          txs: [{ kind: "out", txHash: OUT, at: t.clock.now, confirmed: true }],
+          site: { origin: "https://example.org" },
+          ties: [0],
+        },
+      ],
+    });
+    // Its funding's entry, as Send writes it from buildFunding's origin: money made private from account 2 paid it, under
+    // account 0's collateral.
+    type History = { entries: Array<{ txHash: string; origin?: { id: string } }> };
+    const h = (await t.store.get<History>("history.preprod"))!;
+    const funding = {
+      txHash: OUT,
+      at: t.clock.now,
+      kind: "session-out",
+      direction: "out",
+      lovelace: "40000000",
+      tokens: 0,
+      fee: "250000",
+      session: 0,
+      origin: merged([madePrivate(2), sessionClass(0), madePrivate(0)]),
+    };
+    await t.store.set("history.preprod", { ...h, entries: [...h.entries, funding] });
+    t.koios.addedToAccounts.push(atSession(OUT, 0, "40000000"), atSession(OUT, 1, "5000000"));
+    const review = await t.sessions.backBuild("preprod", 0, true);
+    await t.sessions.backSubmit("preprod", review.txHash);
+    t.koios.spent.add(`${OUT}#0`).add(`${OUT}#1`);
+    await t.sessions.list("preprod", true);
+
+    const all = ["public:0", "public:2", "session:0"];
+    const after = (await t.store.get<History>("history.preprod"))!;
+    expect(after.entries.find((e) => e.txHash === review.txHash)?.origin?.id.split("+")).toEqual(expect.arrayContaining(all));
+    // The funding's entry aged out (activity.ts KEEP_ENTRIES): the return still says what paid for the session.
+    await t.store.set("history.preprod", { ...after, entries: after.entries.filter((e) => e.txHash !== OUT) });
+    expect((await classOf(t, review.txHash))?.id.split("+")).toEqual(expect.arrayContaining(all));
   });
 });
 

@@ -14,6 +14,7 @@ import type { ContactsService } from "./contacts";
 import type { MessagingService } from "./messaging";
 import type { DappService } from "./dapp";
 import type { DataParts } from "./data-layer";
+import type { GivemeStatusService } from "./giveme-status";
 import type { MintService } from "./mint";
 import type { MoveInService } from "./move-in";
 import type { NftImageService } from "./nft-image";
@@ -104,6 +105,11 @@ export interface Context {
   accounts: AccountsService;
   /** Which of the data layer's parts are on Koios for now (data-layer.ts). */
   dataParts: DataParts;
+  /**
+   * Whether giveme.my can lend collateral now, Settings → Collateral's line (giveme-status.ts). Undefined outside the
+   * worker, in tests that don't ask it: the line then says it isn't answering, having asked nothing.
+   */
+  giveme?: GivemeStatusService;
   /**
    * Says what a build is doing, on this request's own port (ui-port.ts): the
    * screen shows it instead of only greying out its button. Undefined outside
@@ -465,6 +471,9 @@ export async function handle(message: Message, ctx: Context): Promise<Requests[M
     }
     case "data-layer":
       return ctx.dataParts.held();
+    // Locked or not: it needs no keys, and asks giveme.my at most one GET a minute, none with the account's collateral.
+    case "giveme-status":
+      return ctx.giveme ? ctx.giveme.status(ctx.network) : "down";
     case "price":
       return ctx.prices.get(ctx.network);
     // Only for a wallet that's open: a locked one shows no tokens to ask about.

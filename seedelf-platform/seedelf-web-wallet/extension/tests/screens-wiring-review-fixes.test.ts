@@ -323,7 +323,9 @@ describe("the Collateral page's watch of its payment, wired (1.6.0's review of t
     answer("balances", { cardano: { utxos: 2 } });
     answer("pending-tx", { txHash: TX, confirmations: null, submittedAt: NOW - 60_000 });
     render(createElement(Collateral, { onBack: noop, onSent: noop }));
-    expect(asked()).toEqual(["collateral", "balances", "collateral"]);
+    // And giveme.my's line asks the worker for its status as the page opens (1.11.0's release review, the owner's
+    // addition): the worker's own request, never one about the payment.
+    expect(asked()).toEqual(["collateral", "balances", "giveme-status", "collateral"]);
   });
 
   it("from Settings, which replaces Home, asks about its payment itself, as Home would", () => {
@@ -332,7 +334,7 @@ describe("the Collateral page's watch of its payment, wired (1.6.0's review of t
     answer("balances", { cardano: { utxos: 2 } });
     answer("pending-tx", { txHash: TX, confirmations: null, submittedAt: NOW - 60_000 });
     render(createElement(Collateral, { onBack: noop }));
-    expect(asked()).toEqual(["collateral", "balances", "pending-tx"]);
+    expect(asked()).toEqual(["collateral", "balances", "giveme-status", "pending-tx"]);
   });
 
   it("pays again from its late payment's button as Set collateral pays, never going back instead (309#1's leftover)", () => {

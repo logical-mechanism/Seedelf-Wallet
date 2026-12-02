@@ -94,7 +94,7 @@ const NO_GRANT_NEEDED = async () => true;
 /** What a failure of a call means for its part: `down`, it stays on Koios a while; otherwise only this call goes. */
 interface Fallback {
   down: boolean;
-  /** A 429's Retry-After, held if longer than DOWN_MS. */
+  /** A 429's or a 451's Retry-After, held if longer than DOWN_MS (holdsAsSaid). */
   holdMs?: number;
 }
 
@@ -385,13 +385,16 @@ export class DataLayerKoios extends Koios {
    */
   override async evaluate(txCborHex: string, additionalUtxo?: RawJson): Promise<unknown> {
     if (!(await this.uses("submit"))) return super.evaluate(txCborHex, additionalUtxo);
+    let failure: Failure | undefined;
     try {
       const answer = await this.data.evaluate(txCborHex, additionalUtxo);
       if ((answer as { jsonrpc?: unknown } | null)?.jsonrpc === "2.0") return answer;
-    } catch {
-      // Below, as an answer that wasn't Ogmios's.
+    } catch (e) {
+      // Below, as an answer that wasn't Ogmios's. Its failure kept: a 429's or a 451's hold is as long as it says, as
+      // a submit's is (1.11.0's release review, geo#1).
+      failure = failureOf(e);
     }
-    await this.deps.parts.down("submit");
+    await this.deps.parts.down("submit", holdsAsSaid(failure) ? failure?.retryAfterMs : undefined);
     return super.evaluate(txCborHex, additionalUtxo);
   }
 
@@ -409,7 +412,13 @@ export class DataLayerKoios extends Koios {
       return await this.data.submitTx(txCbor);
     } catch (e) {
       const failed = failureOf(e);
-      if (!failed) throw e;
+      if (!failed) {
+        // Taken, with an answer that isn't a transaction's hash (koios.ts: maybe sent, no failure): whatever answers there
+        // isn't the data layer, so the submit part goes to Koios, and the resend of these bytes with it; this one stays
+        // maybe sent, never refused (1.11.0's release review, res#4).
+        if (e instanceof KoiosBusyError && e.maybeSent) await this.deps.parts.down("submit");
+        throw e;
+      }
       failure = failed;
     }
     await this.deps.parts.down("submit", holdsAsSaid(failure) ? failure.retryAfterMs : undefined);

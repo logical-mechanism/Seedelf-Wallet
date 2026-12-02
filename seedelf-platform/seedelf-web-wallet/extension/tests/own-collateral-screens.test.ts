@@ -5,15 +5,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_PREFERENCES, type Preferences } from "../src/shared/preferences";
+import type { GivemeStatus } from "../src/shared/rpc";
 import { GivemeNote } from "../src/ui/components/GivemeNote";
 import { PreferencesContext } from "../src/ui/preferences";
 
 let Collateral: typeof import("../src/ui/screens/Collateral").Collateral;
+let GivemeStatusLine: typeof import("../src/ui/screens/Collateral").GivemeStatusLine;
 
 beforeAll(async () => {
   // The page's view (ui/view.ts) is read from its URL when the module loads.
   vi.stubGlobal("location", { search: "?view=tab", hash: "" });
-  Collateral = (await import("../src/ui/screens/Collateral")).Collateral;
+  ({ Collateral, GivemeStatusLine } = await import("../src/ui/screens/Collateral"));
 });
 
 /** The text a person reads, without the markup. */
@@ -43,6 +45,46 @@ describe("the Collateral page's switch for private payments (chunk 58)", () => {
       "Private payments put up this 5 ₳ instead of giveme.my's, so they need no service, and anyone can tie each one to this account.",
     );
     expect(text(on)).not.toContain("Private payments use giveme.my's collateral instead");
+  });
+});
+
+describe("the Collateral page's light for giveme.my (the owner, 2026-12-02)", () => {
+  const line = (status?: GivemeStatus) => renderToStaticMarkup(createElement(GivemeStatusLine, { status }));
+
+  it("is green while giveme.my answers", () => {
+    const html = line("up");
+    expect(html).toContain('class="server-status server-status--up"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('data-testid="giveme-status"');
+    expect(text(html)).toBe("giveme.my is answering.");
+  });
+
+  it("is red when it doesn't, and says private payments need it or the switch", () => {
+    const html = line("down");
+    expect(html).toContain("server-status--down");
+    expect(text(html)).toBe("giveme.my isn't answering. Private payments need it, or the switch above.");
+  });
+
+  it("is red where giveme.my isn't offered, which a health check alone would show green, and points at the switch", () => {
+    const html = line("notHere");
+    expect(html).toContain("server-status--down");
+    expect(text(html)).toBe("giveme.my isn't offered where you are. Private payments need the switch above.");
+  });
+
+  it("is grey with the account's collateral chosen, which asks giveme.my nothing", () => {
+    const html = line("unused");
+    expect(html).toContain("server-status--off");
+    expect(text(html)).toBe("giveme.my isn't asked while this is on.");
+  });
+
+  it("says nothing before the worker has answered, on the page as it first renders too", () => {
+    expect(line()).toBe("");
+    for (const prefs of [{}, { privateCollateral: "account" as const }]) {
+      const page = withPrefs(prefs, createElement(Collateral, { onBack: () => undefined }));
+      expect(page).toContain('data-testid="collateral-private-switch"');
+      expect(page).not.toContain("giveme-status");
+      expect(page).not.toContain("server-status");
+    }
   });
 });
 

@@ -3249,5 +3249,11 @@
   "collateral.privacy.ownOn": "machine",
   "collateral.warn.ownNone": "machine",
   "collateral.warn.reclaimingOwn": "machine",
-  "settings.lovejoin.privacy.collateralOwn": "machine"
+  "settings.lovejoin.privacy.collateralOwn": "machine",
+  "worker.collateral.unexpected": "machine",
+  "collateral.giveme.down": "machine",
+  "collateral.giveme.notHere": "machine",
+  "collateral.giveme.unused": "machine",
+  "collateral.giveme.up": "machine",
+  "lj.tail.ownCollateral": "machine"
 }

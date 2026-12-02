@@ -2658,6 +2658,8 @@ test("private payments with the account's collateral: giveme.my down, the Collat
 }) => {
   koios.evaluation = transferPreprod.evaluation;
   koios.collateral = { status: 503, body: { detail: "Service Unavailable" } };
+  // Its health check says so too, as giveme.my's does when it can't sign.
+  koios.health = { status: 503, body: { status: "error", problems: ["collateral key not loaded"] } };
   // A 5 ₳ of ADA alone at the 12-word phrase's own 0/0, which the wallet takes as its collateral.
   const SET_ASIDE = "5a".repeat(32);
   type Row = Record<string, unknown> & { address: string; payment_cred: string };
@@ -2709,11 +2711,18 @@ test("private payments with the account's collateral: giveme.my down, the Collat
   const toggle = page.getByRole("switch", { name: "Put it up for private payments too" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("collateral-private-note")).toContainText("Private payments use giveme.my's collateral instead");
+  // giveme.my's light, under the switch: its health check asked once as the page opened, apart from the transactions.
+  const giveme = page.getByTestId("giveme-status");
+  await expect(giveme).toHaveText("giveme.my isn't answering. Private payments need it, or the switch above.");
+  expect(koios.healthAsked).toBe(1);
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("collateral-private-note")).toContainText(
     "Private payments put up this 5 ₳ instead of giveme.my's, so they need no service, and anyone can tie each one to this account.",
   );
+  // With the account's collateral chosen, giveme.my is asked nothing, this included.
+  await expect(giveme).toHaveText("giveme.my isn't asked while this is on.");
+  expect(koios.healthAsked).toBe(1);
   await snap(page, "collateral-private");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Settings" }).click();
@@ -2728,6 +2737,7 @@ test("private payments with the account's collateral: giveme.my down, the Collat
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("pending-tx")).toContainText("Private payment sent. Waiting for the network");
   expect(koios.collateralAsked).toBe(1);
+  expect(koios.healthAsked).toBe(1);
   expect(koios.submitted).toHaveLength(1);
 });
 

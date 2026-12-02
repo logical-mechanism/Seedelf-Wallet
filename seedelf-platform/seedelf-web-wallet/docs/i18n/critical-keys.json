@@ -600,6 +600,7 @@
   "withdraw.warn.publicAccount",
   "withdraw.warn.staked",
   "withdraw.warn.stakedNth",
+  "worker.collateral.orAccount",
   "worker.messaging.warn.otherKey",
   "worker.record.warn.unreadable",
   "worker.staking.warn.rewardsOnTheWay"

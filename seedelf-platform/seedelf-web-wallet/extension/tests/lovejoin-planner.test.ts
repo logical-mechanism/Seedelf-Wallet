@@ -2322,6 +2322,22 @@ describe("a return's 5 ₳ collateral mixed once into the 5 ₳ pool (the owner,
       expect((await schedule(t)).chains.at(-1)!.tail?.over).toBeUndefined();
     });
 
+    // A chain built under giveme.my's collateral, its collateral's mix next, when the user turns on the account's
+    // collateral for private spends: giveme.my is asked nothing from then on, this mix's witness included, so the
+    // chain stops there, as a cut mix isn't built again (1.11.0's release review, its last look, F4). Settings,
+    // Collateral says "giveme.my isn't asked while this is on."
+    it("stops at its collateral's mix, giveme.my unasked, once private spends put up the account's collateral", async () => {
+      const { t, sessions } = await setUp(ONE_BOX);
+      const review = await sessions.backBuild("preprod", 0);
+      await sessions.backSubmit("preprod", review.txHash);
+      t.koios.confirmations = 1;
+      await t.deps.preferences.set({ privateCollateral: "account" });
+      await sessions.runAll("preprod");
+      expect(t.collateral.asked).toEqual([]);
+      const stopped = (await schedule(t)).chains.at(-1)! as TailRecord & { stopped?: string };
+      expect(stopped.stopped).toBe(tr("lj.tail.ownCollateral"));
+    });
+
     it("stops at its collateral's mix once giveme.my kept it waiting a day, and the rest comes back without it (323-worker#8)", async () => {
       const { t, five, sessions } = await setUp(ONE_BOX);
       const review = await sessions.backBuild("preprod", 0);

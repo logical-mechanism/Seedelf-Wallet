@@ -23,6 +23,7 @@ import { answerSite, DappError, DappService, SITE_TRAPPED, type DappSession } fr
 import { approvalWindow } from "./dapp-window";
 import { handle, type Context } from "./handlers";
 import { chainClient, DataParts } from "./data-layer";
+import { GivemeNotHere, GivemeStatusService } from "./giveme-status";
 import { privateIndexClient } from "./private-index";
 import { excludedProtocols, Minswap } from "./minswap";
 import { MintService } from "./mint";
@@ -220,7 +221,11 @@ function getContext(): Promise<Worker> {
     const coins = new CoinControlService({ wallet, session, store, now: Date.now, activity, activeAccount: () => activeAccount(local) });
     const balances = new BalanceService({ wasm, wallet, session, local, koios, index, now: Date.now, activity, coins, store });
     const moveIn = new MoveInService({ wasm, wallet, session, koios, index, now: Date.now, activity, coins, preferences, store });
-    const collateral = (network: keyof typeof NETWORKS) => new Collateral(NETWORKS[network].collateral);
+    // giveme.my's 451s, heard by every collateral request, for Settings → Collateral's line (giveme-status.ts).
+    const givemeNotHere = new GivemeNotHere(session);
+    const collateral = (network: keyof typeof NETWORKS) =>
+      new Collateral(NETWORKS[network].collateral, undefined, (heard) => givemeNotHere.heard(network, heard));
+    const giveme = new GivemeStatusService({ preferences, notHere: givemeNotHere });
     const spends = {
       wasm,
       wallet,
@@ -390,6 +395,7 @@ function getContext(): Promise<Worker> {
       networks,
       networkChoice,
       dataParts,
+      giveme,
     };
     return worker;
   });

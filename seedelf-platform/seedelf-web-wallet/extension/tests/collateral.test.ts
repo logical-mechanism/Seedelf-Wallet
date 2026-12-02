@@ -59,4 +59,39 @@ describe("giveme.my client", () => {
     const garbled = new Collateral(URL_, async () => new Response("ok"));
     await expect(garbled.witness("84a4")).rejects.toThrow("isn't JSON");
   });
+
+  it("tells who listens of a 451 and of a request served, for Settings → Collateral's line, and of nothing else", async () => {
+    const heard: string[] = [];
+    let answer: () => Response | Promise<Response> = () => Response.json({ detail: "Unavailable For Legal Reasons" }, { status: 451 });
+    const collateral = new Collateral(URL_, async () => answer(), async (h) => void heard.push(h));
+    const notHere = await collateral.witness("84a4").catch((e: unknown) => e);
+    expect(notHere).toBeInstanceOf(CollateralRefusedError);
+    expect(refusedBy(notHere)).toBe("givemeNotHere");
+    expect(heard).toEqual(["notHere"]);
+    // A refusal, an outage, a limit and no answer at all say nothing of where giveme.my is offered.
+    for (const next of [
+      () => Response.json({ detail: "Transaction Fails Validation" }, { status: 400 }),
+      () => new Response("", { status: 503 }),
+      () => new Response("", { status: 429 }),
+      () => Promise.reject(new TypeError("Failed to fetch")),
+    ]) {
+      answer = next;
+      await expect(collateral.witness("84a4")).rejects.toBeInstanceOf(CollateralError);
+    }
+    expect(heard).toEqual(["notHere"]);
+    // A later request served, the witness it came for still the answer.
+    answer = () => Response.json({ witness: "a100818258" });
+    expect(await collateral.witness("84a4")).toEqual({ witness: "a100818258" });
+    expect(heard).toEqual(["notHere", "served"]);
+  });
+
+  it("answers as it would whatever happens to who listens", async () => {
+    const failing = async () => {
+      throw new Error("storage gone");
+    };
+    const served = new Collateral(URL_, async () => Response.json({ witness: "a1" }), failing);
+    expect(await served.witness("84a4")).toEqual({ witness: "a1" });
+    const refused = new Collateral(URL_, async () => new Response("", { status: 451 }), failing);
+    expect(refusedBy(await refused.witness("84a4").catch((e: unknown) => e))).toBe("givemeNotHere");
+  });
 });

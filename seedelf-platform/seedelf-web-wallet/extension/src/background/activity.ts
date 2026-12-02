@@ -439,9 +439,11 @@ export class ActivityService {
     return this.update(network, (h) => {
       // A return's money came from the session's account, which its fundings paid: it carries what they
       // spent, as their change does, and keeps it should their entries age out. `classes` reads all of a
-      // session's entries as one history (independent review L41).
+      // session's entries as one history (independent review L41). Its own origin, where the summary has one (the
+      // accounts its fundings' collateral tied it to, sessions.ts tiedBack), is added to theirs, never put in their
+      // place (1.11.0's release review).
       const back =
-        pending.kind === "session-back" && !isHistoryClass(s.origin) && session !== undefined
+        pending.kind === "session-back" && session !== undefined
           ? h.entries
               .filter((e) => e.kind === "session-out" && entrySession(e) === session && isHistoryClass(e.origin))
               .map((e) => e.origin!)

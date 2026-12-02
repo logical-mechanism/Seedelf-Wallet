@@ -401,8 +401,10 @@ export function TxDetailBody({
         <Section
           title={d.collateral.length ? tr("tx.collateralCount", { count: d.collateral.length }) : tr("utxos.tag.collateral")}
           id={`${testId}-collateral`}
-          // Whose collateral, and what "Comes back" means: T04b asked whose money it was (blind test §9.5).
-          hint={tr("tx.privacy.collateralHint")}
+          // Whose collateral, and what "Comes back" means: T04b asked whose money it was (blind test §9.5). Its return the
+          // user's, in one the wallet prepared, it's theirs: a private spend under the account's collateral (Settings,
+          // chunk 58) said giveme.my lent it (1.11.0's release review). A site's keeps the general words.
+          hint={tr(d.collateralReturn?.yours && !site ? "review.privacy.ownCollateralHint" : "tx.privacy.collateralHint")}
         >
           {d.collateral.length > 0 && <Outpoints list={d.collateral} testId={`${testId}-collateral-list`} />}
           <ReviewRows testId={`${testId}-collateral-rows`}>

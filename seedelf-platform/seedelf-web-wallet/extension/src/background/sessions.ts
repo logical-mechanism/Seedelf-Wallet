@@ -92,6 +92,7 @@ import {
   isLovejoinDelay,
   isLovejoinDepth,
   mixesCollateral,
+  ownsCollateral,
   type LovejoinDelay,
   type LovejoinDepth,
   type LovejoinWidth,
@@ -2587,13 +2588,20 @@ export class SessionService {
         if (afterFunding(s).some((x) => x.txHash !== txHash && topUpOnItsWay(x, now()))) throw new Error(t("sess.topUpOnItsWay"));
       }
       const out = await this.outRecord(network, built.index, txHash, built.txCbor);
+      // Whether this top-up is what ties the session to the account whose collateral it puts up: taken back if it's
+      // turned away, as no transaction then put that collateral up beside the session (1.11.0's release review).
+      let tied: number | undefined;
       await this.update(network, built.index, (s) => {
         // Once in the record: a try turned away gives way to this one, and one that may have gone stays as it was.
         s.txs = s.txs.filter((x) => x.txHash !== txHash || !x.unsent);
         if (!s.txs.some((x) => x.txHash === txHash)) s.txs.push(out);
         if (built.tailReserved) s.collateralReserve = true;
-        // Under the account's collateral, the session is tied to that account too (chunk 58).
-        if (built.own) s.ties = [...new Set([...(s.ties ?? []), built.own.account])];
+        // Under the account's collateral, the session is tied to that account too (chunk 58). Written before it's sent,
+        // so a lock or a stopped worker after Koios took it never loses the tie.
+        if (built.own && !s.ties?.includes(built.own.account)) {
+          tied = built.own.account;
+          s.ties = [...(s.ties ?? []), tied];
+        }
       });
       // Looked for until it lands, as a funding is (runAll, final review F13).
       await this.deps.alarm?.start().catch(() => undefined);
@@ -2603,6 +2611,14 @@ export class SessionService {
         // Sent again, an earlier try may have gone and the watch still sends it: whatever this one met (a 429, a
         // node down), it stays on its way, and Disconnect waits for it (sendRecorded's `unanswered`).
         if (!again) await this.markUnsent(network, built.index, txHash, e);
+        // Turned away, nothing of it went: the tie it alone wrote goes too. One that may have gone keeps it.
+        if (tied !== undefined && !maybeSent(e) && !(e instanceof WalletLocked)) {
+          const account = tied;
+          await this.update(network, built.index, (s) => {
+            s.ties = s.ties?.filter((a) => a !== account);
+            if (!s.ties?.length) delete s.ties;
+          }).catch(() => undefined);
+        }
         throw e;
       }
     });
@@ -5794,6 +5810,10 @@ export class SessionService {
     if (!lovejoin) throw new Error(t("lj.notOnNetwork"));
     // The rest brought back without it (skipCollateralMix): the chain stops there, as a day gone by stops it.
     if (await lovejoin.tailIsOver(network, pending.txs.at(-1)!.txHash)) throw new Error(t("lj.tail.skipped"));
+    // Private spends put up the account's collateral now (chunk 58): giveme.my is asked nothing, this mix's witness
+    // included, as a cut one isn't built again (lovejoin.ts tailOf). The chain stops there and the rest comes back,
+    // its box as any box does (1.11.0's release review, F4).
+    if (ownsCollateral((await this.deps.preferences?.get()) ?? DEFAULT_PREFERENCES)) throw new Error(t("lj.tail.ownCollateral"));
     if (pending.witnessAfter !== undefined && this.deps.now() < pending.witnessAfter) return false;
     const landed = await lovejoin.tailLanded(network, pending.txs.at(-1)!.txHash);
     const waited = this.deps.now() - landed;

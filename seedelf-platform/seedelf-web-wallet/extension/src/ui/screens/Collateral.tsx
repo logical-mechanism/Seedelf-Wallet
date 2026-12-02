@@ -22,9 +22,9 @@
 // it again anyway (WaitingFoot).
 
 import { useCallback, useEffect, useState } from "react";
-import { joinSentences, useT } from "../../i18n";
+import { joinSentences, useT, type I18nKey } from "../../i18n";
 
-import type { CollateralStatus, PendingTx, SendSummary } from "../../shared/rpc";
+import type { CollateralStatus, GivemeStatus, PendingTx, SendSummary } from "../../shared/rpc";
 import { call } from "../background";
 import { Callout } from "../components/Callout";
 import { ReviewRows, Row } from "../components/ReviewRows";
@@ -94,6 +94,31 @@ export function WaitingFoot({
   );
 }
 
+/** Each of giveme.my's states as its line shows it: the data layer's light's tones (Settings.tsx `ServerStatusLine`) and words. */
+const GIVEME_LINE: Record<GivemeStatus, { tone: "up" | "down" | "off"; key: I18nKey }> = {
+  up: { tone: "up", key: "collateral.giveme.up" },
+  down: { tone: "down", key: "collateral.giveme.down" },
+  notHere: { tone: "down", key: "collateral.giveme.notHere" },
+  unused: { tone: "off", key: "collateral.giveme.unused" },
+};
+
+/**
+ * Whether giveme.my can lend collateral now, under the switch (the owner, 2026-12-02), as the worker answered
+ * (giveme-status.ts): green, it's answering; red, it isn't, or it isn't offered where the user is; grey with the
+ * account's collateral chosen, which asks it nothing. Nothing until the worker has answered.
+ */
+export function GivemeStatusLine({ status }: { status?: GivemeStatus }) {
+  const t = useT();
+  if (!status) return null;
+  const { tone, key } = GIVEME_LINE[status];
+  return (
+    <p className={`server-status server-status--${tone}`} role="status" data-testid="giveme-status">
+      <span className="server-status__light" aria-hidden="true" />
+      <span>{t(key)}</span>
+    </p>
+  );
+}
+
 export function Collateral({
   onBack,
   onSent,
@@ -119,6 +144,8 @@ export function Collateral({
   const [error, setError] = useState<string>();
   // From the last reading, no request: an empty account has nothing to set aside.
   const [empty, setEmpty] = useState(false);
+  // Whether giveme.my can lend collateral now: asked as the page opens and again as the switch changes, never polled.
+  const [giveme, setGiveme] = useState<GivemeStatus>();
 
   const run = useCallback(async (task: () => Promise<void>) => {
     setBusy(true);
@@ -139,6 +166,21 @@ export function Collateral({
       () => undefined,
     );
   }, []);
+
+  // The worker reads the switch itself, so an answer is for the switch as it's written: `own` changes only once the
+  // worker has it (usePreferences' set). As it changes, or the network does (a 451 is remembered per network), the line
+  // goes until the new answer comes, and an older answer that comes after is dropped. A failed ask shows nothing.
+  useEffect(() => {
+    let live = true;
+    setGiveme(undefined);
+    call("giveme-status", {}).then(
+      (s) => live && setGiveme(s),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [own, network]);
 
   // While its payment is on its way: asked about at once and every 15 s, the question Home asks, and the status read
   // again once it has landed or was let go, or once the worker watches another (the owner, 2026-10-14: it showed
@@ -320,6 +362,7 @@ export function Collateral({
           data-testid="collateral-private-switch"
         />
       </div>
+      <GivemeStatusLine status={giveme} />
       {own && status && status.state !== "set" && (
         <Callout tone="warn" testId="collateral-own-none">
           {t("collateral.warn.ownNone")}
