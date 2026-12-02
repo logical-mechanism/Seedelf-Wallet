@@ -39,10 +39,11 @@ test("builds a transfer, measured in the wallet, and prepares it for signing", (
   assert.equal(final.changeOutputs, 1);
   assert.equal(final.changeTokens, 1);
 
-  // Signing checks giveme.my's signature first; a refusal says why.
+  // Signing checks giveme.my's signature first. An answer that isn't one is refused without its words:
+  // the worker reads a refusal itself, by its status (collateral.ts; 1.11.0's release review, F5).
   assert.throws(
     () => signScriptSpend(key, JSON.stringify({ txCbor: final.txCbor, seed: final.seed, collateral: recorded.collateral.answer })),
-    /Transaction Fails Validation/,
+    (e) => /isn't its signature/.test(e.message) && !/Transaction Fails Validation/.test(e.message),
   );
   key.free();
 });

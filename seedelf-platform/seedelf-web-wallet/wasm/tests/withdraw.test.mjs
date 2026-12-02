@@ -39,9 +39,11 @@ test("withdraws an amount, or everything, to an address", () => {
   // Measured on the finished transaction, within a hair of Ogmios's measure of a draft.
   const fee = Number(final.fee.total);
   assert.ok(Math.abs(fee - Number(recorded.amount.final.fee.total)) < fee / 100, final.fee.total);
+  // Signing checks giveme.my's signature first. An answer that isn't one is refused without its words:
+  // the worker reads a refusal itself, by its status (collateral.ts; 1.11.0's release review, F5).
   assert.throws(
     () => signScriptSpend(key, JSON.stringify({ txCbor: final.txCbor, seed: final.seed, collateral: recorded.collateral.answer })),
-    /Transaction Fails Validation/,
+    (e) => /isn't its signature/.test(e.message) && !/Transaction Fails Validation/.test(e.message),
   );
 
   const max = withdrawal("max");
