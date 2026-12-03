@@ -138,6 +138,7 @@ Seedelf Wallet's versions are their own line, from 1.0.0, apart from the CLI's 0
 - [docs/keys-and-accounts.md](docs/keys-and-accounts.md): one phrase and two key trees, the kinds of account, and the password encryption.
 - [docs/flows.md](docs/flows.md): each flow, step by step.
 - [docs/lovejoin-mix-width.md](docs/lovejoin-mix-width.md): why a Lovejoin mix takes three boxes by default, and four is an option.
+- [docs/post-quantum.md](docs/post-quantum.md): leaving 256-bit elliptic curves: what breaks if they fall, what we can do, what needs research, and what only Cardano can change.
 - [wasm/README.md](wasm/README.md): the WebAssembly bindings over the Rust crates.
 - [docs/i18n/glossary.md](docs/i18n/glossary.md): the translations: the words fixed in every language, and how each string is recorded.
 - [docs/store/](docs/store/README.md): the Chrome Web Store listing's text, images and privacy policy.
