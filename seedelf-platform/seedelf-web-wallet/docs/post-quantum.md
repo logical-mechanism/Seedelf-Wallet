@@ -2,6 +2,8 @@
 
 Seedelf Wallet's public-key cryptography is all on ~256-bit elliptic curves: BLS12-381 for Seedelfs, Lovejoin and Messages, and Ed25519 for Cardano itself. On 2026-12-01 and 02 the U.S. government said AI labs had found attacks on "some cryptography currently in use", and told operators to move off exactly these curves. This page is the list we work from: what breaks if those curves fall, what we can do about it ourselves, what needs research first, and what only Cardano can change. Update it as facts come in. When an item is done, mark it with its PR.
 
+**The order of work** (the owner, 2026-12-03): Messages open on mainnet as planned (chunk 56), and the work after that turns to this list.
+
 ## The threat, as of 2026-12-03
 
 ### What's confirmed
@@ -57,17 +59,17 @@ So a later version can derive new keys from the same phrase, and nobody writes d
 
 ## A. Work we can do ourselves
 
-These have known answers, to apply as listed (the owner, 2026-12-03). Two calls are still open: A2 and A7.
+These have known answers, to apply as listed (the owner, 2026-12-03).
 
 | # | What | State |
 |---|---|---|
 | A1 | Messages: follow Signal, with hybrid ML-KEM in the first message and the ratchet | To do (decided) |
-| A2 | Hold Messages' mainnet opening (chunk 56i) until A1 ships | **The owner's call, pending** |
+| A2 | Messages' mainnet opening (chunk 56i) before A1 | Decided: it opens as planned |
 | A3 | WireGuard preshared key between home and the VPS | To do (owner, both machines) |
 | A4 | Check the VPS's SSH key exchange; move the deploy key off Ed25519 | To do (owner) |
 | A5 | CLI release signing off Ed25519 | To do (owner) |
 | A6 | Ask Koios to turn on post-quantum TLS | To do |
-| A7 | Say it plainly in privacy.md and SECURITY.md | **Wording: the owner's call** |
+| A7 | The other docs | Decided: each changes with the transition it describes |
 
 ### A1. Messages: follow Signal
 
@@ -77,9 +79,9 @@ These have known answers, to apply as listed (the owner, 2026-12-03). Two calls 
 - **Before any code:** CLAUDE.md's rule for a new use of a key applies. joint-security.md's inventory and argument are updated first, and the Tamarin model gains the KEM.
 - **What a KEM doesn't fix on its own:** finding your envelopes. The tag of w and c = [r]p rest on G1, so who writes to whom would stay exposed after a break. That needs its own design, as part of this work.
 
-### A2. Hold Messages' mainnet opening
+### A2. Messages' mainnet opening comes first
 
-Messages are on preprod only. If they open on mainnet before A1, every mainnet message becomes readable later by anyone who kept the relay's posts, should G1 fall. Preprod's messages are test data.
+**Decided** (the owner, 2026-12-03): Messages open on mainnet as planned, before A1, since that opening is close, and the work after it turns to this list. The cost, accepted: mainnet messages sent before A1 ships can be read later by anyone who kept the relay's posts, should G1 fall.
 
 ### A3. WireGuard preshared key
 
@@ -152,9 +154,9 @@ On 2026-12-03:
 
 Mainnet reads go to the data layer first. Koios carries mainnet only when the data layer is down, or for wallets with Koios-only on. Preprod reads Koios alone. Turning it on is a server setting for Koios's operators, so ask them.
 
-### A7. Say it in the docs
+### A7. The other docs change with the transitions
 
-privacy.md's model rests on discrete logs in BLS12-381 being hard. It should say what happens to past links if they stop being hard (items 1 to 3 above), and SECURITY.md likewise. The wording is the owner's call.
+**Decided** (the owner, 2026-12-03): privacy.md, SECURITY.md, architecture.md and the rest change as each transition lands, not before. Leaving these curves will be a large fork, a new variant beside variant 1, and the docs follow it. Until then, this page is where the exposure is written down.
 
 ## B. Research first
 
