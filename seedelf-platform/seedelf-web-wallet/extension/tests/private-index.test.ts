@@ -7,7 +7,8 @@ import type * as Wasm from "@seedelf/wasm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OWNED_BATCH, readContractView, SESSION_CONTRACT_PREFIX } from "../src/background/contract-scan";
-import { DataParts, DOWN_MS } from "../src/background/data-layer";
+import { DATA_LIMIT, DataParts, DOWN_MS } from "../src/background/data-layer";
+import type { RateLimit } from "../src/background/koios";
 import { privateIndexClient, utxoOf, type IndexRow } from "../src/background/private-index";
 import { outpoint, SESSION_SPENT } from "../src/background/spent";
 import { WalletLocked } from "../src/background/wallet";
@@ -302,6 +303,27 @@ describe("the private index", () => {
     // Its whole row, ours, as Remove builds from: never another's, with nothing but its register.
     expect(outpoint(view.seedelfs[name]!)).toBe(moved.ref);
     expect(view.seedelfs[name]!.value).toBe(old.row.lovelace);
+  });
+});
+
+describe("the private index's rate limit", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // `limits: {}` used to fall to the constructor's default, so every test shared DATA_LIMIT's real 10-second window:
+  // the moved Seedelf's test above then waited it out, 3 to 6 s once #438 added a test before it, and timed out on
+  // main at #442's merge.
+  it("takes from the worker's shared limit with none given, and from none with `limits: {}`, as the tests give", async () => {
+    const { t, index } = await onIndex();
+    const take = vi.spyOn(DATA_LIMIT, "take").mockResolvedValue();
+    const client = (limits?: { data?: RateLimit }) =>
+      privateIndexClient(
+        { koiosOnly: async () => false, parts: new DataParts(t.session, () => t.clock.now), fetch: index.fetch, ...(limits ? { limits } : {}) },
+        () => "https://data.test",
+      );
+    await (await client({})("mainnet"))!.names();
+    expect(take).not.toHaveBeenCalled();
+    await (await client()("mainnet"))!.names();
+    expect(take).toHaveBeenCalledOnce();
   });
 });
 

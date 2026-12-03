@@ -198,7 +198,11 @@ export class PrivateIndex {
     private readonly base: string,
     private readonly parts: DataParts,
     private readonly fetchFn: FetchLike = (url, init) => fetch(url, init),
-    private readonly limit: RateLimit | undefined = DATA_LIMIT,
+    /**
+     * `privateIndexClient` gives the worker's DATA_LIMIT; undefined is no limit. No default here: one would take an
+     * undefined passed in (a test's `limits: {}`) for DATA_LIMIT, and every test would share its real window.
+     */
+    private readonly limit?: RateLimit,
   ) {}
 
   /** The contract's rows unspent as of a stable cursor. */
