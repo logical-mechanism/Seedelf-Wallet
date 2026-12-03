@@ -2,7 +2,7 @@
 
 No builtin verifies a lattice signature, and none is close ([lovejoin.md](lovejoin.md#the-limits)). This page is how a script could check one anyway, with the builtins mainnet has. It's what the step counts in [lovejoin.md](lovejoin.md) rest on, and it applies to any lattice check a script makes: a plain signature for a spend (B1, B2) as much as a ring signature.
 
-**Nothing here was run on chain.** The arithmetic was checked against schoolbook multiplication off chain. The costs are the cost model's own formulas at mainnet's parameters (the wallet's fixture, epoch 658, protocol 11), counting builtin calls. A prototype in Aiken on preprod replaces every figure.
+**One signature check has been run in Plutus V3's evaluator** ([Measured](#measured), below): 2.25 billion steps. Nothing has been run on chain. The rest of the page is the cost model's own formulas at mainnet's parameters (the wallet's fixture, epoch 658, protocol 11), counting builtin calls, and a transaction on preprod is still the last word.
 
 ## The idea: a polynomial is one big integer
 
@@ -55,9 +55,39 @@ For the illustrative shape in [lovejoin.md](lovejoin.md#sizes-and-cost): 4 rows,
 - **Keys stored for cheap use are bigger.** A key ready to multiply has limbs as wide as the product needs, about 20 bits a coefficient where a tight one has 10. It's twice the bytes. In a UTxO read by reference those bytes lock ADA but cost the transaction nothing, so the trade goes that way there, and the other way for keys carried in a redeemer.
 - **Not counted:** the interpreter's own steps (16,000 each, a few hundred builtin calls' worth) and the script's bookkeeping. Memory looks small: each call allocates a few hundred words against 16.5 million.
 
+## Measured
+
+A scratch prototype, outside the repository: a verifier in Aiken (v1.1.24, Plutus V3) and a reference signer that makes real signatures for it. Run with `aiken check`, which evaluates with Aiken's built-in Plutus V3 cost model.
+
+**What it checks.** A signature of ML-DSA-44's shape: 256 coefficients, q = 8,380,417, a 4 by 4 matrix, responses below 2^17. It isn't ML-DSA: it hashes with blake2b, makes its challenge its own way, keeps the top 5 bits of each coefficient with no hints, and takes the whole key. The matrix and the key come in as integers, as a datum would hold them.
+
+| | Steps | Memory |
+|---|---|---|
+| **One signature, verified** | **2,245,613,311** | **1,062,349** |
+| A transaction's limit | 10,000,000,000 | 16,500,000 |
+| Share of the limit | 22% | 6% |
+
+A tampered response and a different message were both refused, at the same cost. The signature is 2,336 bytes: 32 for the challenge and 576 for each of four polynomials.
+
+**Where the steps go:**
+
+| Part | Steps |
+|---|---|
+| Constants made at the start (masks, the fold's modulus) | 46 million |
+| The response: four polynomials spread to limbs, and their bounds checked | 386 million |
+| The challenge, from 32 bytes | 157 million |
+| Folding X^256 = −1, four rows | 264 million |
+| Reducing mod q, four rows at five passes each | 772 million |
+| Twenty products, the top bits, the hash and the rest | about 620 million |
+
+- **The estimate above held:** about 2 billion was the count by hand, and 2.25 is the run.
+- **Reduction is a third of it,** as expected, and unpacking the response is more than the estimate said.
+- **Nothing was tuned.** Fewer passes for a narrower input, a cheaper challenge and one conversion shared between steps are all untried.
+- **Not in the figure:** reading the datums and the redeemer from a real script context, and the script's own size.
+
 ## What to find out
 
-- **The real figures.** Everything above, as a script on preprod.
+- **The real figures on chain.** The prototype as a validator, in a transaction on preprod, with mainnet's cost model named.
 - **How much of the reduction can go.** It's nearly half the fixed work, all of it changes between integers and bytestrings. A signature that hashes only the high bits, as ML-DSA does, still needs it.
 - **The encoding.** Plutus data splits a long bytestring into 64-byte chunks, about 3% more bytes, and that comes out of a transaction's room.
 - **Whether another shape is cheaper.** Rings of 128 coefficients with more rows cost about the same in products and less in changes of form.

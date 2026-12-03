@@ -239,7 +239,7 @@ Lovejoin's kind, on the lattice: I = B·s for a second public row B, with the pr
 | Seal before leaving | required (6d) | not needed: a tag can't be copied into a key |
 | One key, one tag | 6b | the same argument, on the two equations |
 
-Both work with section 7. The shift is smaller and has less to get wrong. The idea is the one linkable Raptor uses, as far as we recall: that paper is unread here.
+Both work with section 7. The shift is smaller and has less to get wrong. The idea is linkable [Raptor](https://eprint.iacr.org/2018/857)'s: there a member's key is masked by the hash of a one-time signature's public key, and that public key is the tag.
 
 ## 10. In UTxO terms
 
