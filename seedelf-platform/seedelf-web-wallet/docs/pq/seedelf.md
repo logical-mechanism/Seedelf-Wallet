@@ -6,7 +6,7 @@ This is the research spike [post-quantum.md](../post-quantum.md) lists as B2, wi
 
 ## The answer
 
-- **It can be done, and the shape is published.** The owner's register holds two keys: one to find payments, one to spend. A payer shares a secret with the first, and shifts the second by a hidden amount made from that secret. Only the owner can find the result, and only the owner can spend it.
+- **It can be done, and it's published with proofs** (Spirit, CCS 2023). The owner's register holds two keys: one to find payments, one to spend. A payer shares a secret with the first, and shifts the second by a hidden amount made from that secret. Only the owner can find the result, and only the owner can spend it.
 - **The spend is the lattice Schnorr of [pool-by-hand.md](pool-by-hand.md#4-schnorr-on-the-lattice),** alone: no OR and no tag.
 - **Nothing in it proves less than it needs to.** A payer who makes a bad key spoils its own payment, as with a wrong address. Nobody re-keys anyone else's money.
 - **The cost is size.** A key is 1.3 to 2.9 KB where a register is 96 bytes today. Either an output holds more ADA, or a spend takes fewer inputs. That's a product choice, in [Where the key sits](#where-the-key-sits).
@@ -62,8 +62,10 @@ s + ρ = (1, 1 + X)             check: (37 + 12X)·1 + (1 + X) = 38 + 13X
 ```
 
 - **The payer can't spend:** it knows ρ, and a small preimage of P′ would give it one of t.
-- **Nobody links P′ to t:** A·ρ looks random (Module-LWE), so P′ does. The ciphertext doesn't show whose key it was made for: ML-KEM is reported to have that property, which this page takes from memory and hasn't checked.
-- **Textbook, mostly.** Adding A·(hashed small vector) to a Dilithium key is *key blinding*, with unlinkability and unforgeability proved for one variant ([Eaton, Stebila, Stracovsky 2021](https://eprint.iacr.org/2021/963), read). Kyber plus this shift is a published stealth address ([Mikić, Srbakoski, Praška 2025](https://arxiv.org/abs/2501.13733), read: it gives no spending scheme and no proofs). "Spirit" ([2023/1148](https://eprint.iacr.org/2023/1148)) is described as stealth signatures from Dilithium and Kyber with proofs, and is **unread**: the publisher refuses automated reads.
+- **Nobody links P′ to t:** A·ρ looks random (Module-LWE), so P′ does, and the ciphertext mustn't show whose key it was made for.
+- **Textbook.** This is [Spirit](https://eprint.iacr.org/2023/1148) (Pu, Thyagarajan, Döttling, Hanzlik, CCS 2023), figure 8: the register is (t, a Kyber key), a payment's key is t + A·s′₁ + s′₂ rounded as Dilithium rounds a key, with the small s′ expanded from the shared secret, and the spend is a Dilithium signature that Dilithium's own verifier checks. It proves that nobody forges and nobody links, in the random-oracle model, as long as no one-time secret leaks ([below](#the-spend)).
+- **Around it:** adding a hashed small vector to a Dilithium key is *key blinding* ([Eaton, Stebila, Stracovsky 2021](https://eprint.iacr.org/2021/963)), and Kyber plus this shift is also [Mikić, Srbakoski, Praška 2025](https://arxiv.org/abs/2501.13733), which gives no spending scheme and no proofs.
+- **Spirit calls the find key a tracking key** and defines handing it to a server that watches for you. It also asks more of the encryption than hiding the secret: a ciphertext mustn't show whose key it was made for, even to someone who can test guesses. It uses Kyber "with slight modification" for that. Whether ML-KEM as standardized needs the change is unchecked here.
 
 ### Multiplied: an encryption of zero
 
@@ -112,7 +114,8 @@ z  = (15 − 8X, −15 + 8X)
 check: (37 + 12X)(15 − 8X) + (−15 + 8X) − (1 + X)(38 + 13X) = 5 + 43X
 ```
 
-- **The secret is twice the size of a fresh one,** so answers are thrown away a little more often. Had y₂ been −17 + 6X as in the pool page, z₂ would be −17 + 8X: over the bound of 16, and thrown away.
+- **The secret is twice the size of a fresh one,** so answers are thrown away more often. Had y₂ been −17 + 6X as in the pool page, z₂ would be −17 + 8X: over the bound of 16, and thrown away. At ML-DSA-44's bounds, Spirit's formula gives about 18 tries a signature in place of 4 (our arithmetic), or the bounds are doubled, which changes the parameters.
+- **If a one-time secret ever leaks to the payer who made its shift, the payer has s:** it subtracts ρ. Spirit says so, and its repair has the one-time key sign a fresh ordinary key that signs the message, at 4.1 to 6.4 KB a signature. A proof doesn't leak a secret, so this is about a broken sampler or a stolen device. Today's x is the same kind of single secret.
 - **The key goes into the challenge.** Many keys share one s, and payers know the shifts between them. The key-blinding paper hashes the public key into c for this reason.
 - **What a payer learns from a spend:** nothing of s. It knows ρ and can subtract c·ρ from z, which leaves y + c·s: uniform over a window it could already work out.
 - **The relaxed proof is enough,** by [pool-by-hand.md](pool-by-hand.md#6-why-the-relaxed-proof-is-enough-here)'s point (a): a proof on P′ without s gives a small vector that [A | P′] sends to 0.
@@ -149,11 +152,12 @@ Estimates, from mainnet's 4,310 lovelace a byte, the standards' sizes and [latti
 |---|---|---|---|
 | Datum | 2,944 bytes | about 1,300 bytes | 32 bytes |
 | An output must hold | about 14 ₳ | about 7 ₳ | about what it does today |
-| A spend carries | one proof, about 2.4 KB | a signature for each input, 2.4 KB each | each input's key, and one proof |
+| A spend carries | one proof, about 2.4 KB | a signature for each input, about 2.5 KB each | each input's key, and one proof |
 | Inputs a transaction | about 20, by steps: 2 billion + 0.2 billion each | 4 or 5 | about 4 |
-| If Cardano adds ML-DSA verification ([CIPs PR #1300](https://github.com/cardano-foundation/CIPs/pull/1300)) | no help | one builtin call an input, if a shifted key verifies as a standard one (ours, unchecked) | no help |
+| If Cardano adds ML-DSA verification ([CIPs PR #1300](https://github.com/cardano-foundation/CIPs/pull/1300)) | no help | one builtin call an input: Spirit's keys verify with the standard verifier | no help |
 
 - The ADA an output must hold isn't a fee: it's the payment's own floor, and it comes back when the output is spent. It decides the smallest payment and what a token costs to hold.
+- The middle column is Spirit as published: its table gives 2.08 KB for a one-time key, which by our count is the rounded key and a Kyber-512 ciphertext together, and 2.54 KB for a signature.
 - A script could accept more than one of these, and let the payer choose.
 
 ## What it hides, against today
@@ -185,8 +189,8 @@ Estimates, from mainnet's 4,310 lovelace a byte, the standards' sizes and [latti
 
 ## Still open
 
-1. **Read Spirit** (2023/1148), which seems to be this construction with proofs. Its PDF isn't in the papers folder.
-2. **Parameters,** and whether a shifted key's signatures pass an unmodified ML-DSA verifier.
+1. **Read Spirit's proofs** (its appendix F), and check that they cover a message that is the transaction's outputs and inputs.
+2. **Parameters:** ML-DSA's own with more tries, or doubled bounds. And whether ML-KEM as standardized hides whose key a ciphertext is for.
 3. **A proof for the weighted proof** over keys an attacker put on chain.
 4. **Where the key sits:** the owner's call, once one input is measured on preprod.
 5. **The find key.** It's a new key with a new use, so [joint-security.md](../../../seedelf-messaging/docs/joint-security.md)'s inventory comes first. Who may hold it, and whether the wallet ever hands it out, are decisions.
@@ -201,8 +205,9 @@ Estimates, from mainnet's 4,310 lovelace a byte, the standards' sizes and [latti
 - the deployed `wallet.ak` (commit `5b82530`)
 - [Post-quantum key-blinding for authentication in anonymity networks](https://eprint.iacr.org/2021/963) (Eaton, Stebila, Stracovsky, LATINCRYPT 2021), from [the author's copy](https://www.douglas.stebila.ca/research/papers/LATINCRYPT-EatSteStr21): its section 4 and figure 2
 - [Post-Quantum Stealth Address Protocols](https://arxiv.org/abs/2501.13733) (Mikić, Srbakoski, Praška, 2025): read in full by an agent
+- [Spirit: Post Quantum Fuzzy Stealth Signatures and Applications](https://eprint.iacr.org/2023/1148) (Pu, Thyagarajan, Döttling, Hanzlik, CCS 2023): sections 2.1, 2.2 and 6.1, figure 8 and table 1. Not its proofs or its fuzzy tracking
 - [DualRing](https://eprint.iacr.org/2021/1213), Algorithm 6, for the lattice Schnorr
 
-**From memory or search results only:** ML-KEM's and ML-DSA's sizes and ML-KEM's key privacy; [Spirit](https://eprint.iacr.org/2023/1148); the [lattice PDPKS](https://ro.uow.edu.au/eispapers1/4406) line of work and [its 2024 revisit](https://eprint.iacr.org/2024/2019); Monero's [Carrot](https://gist.github.com/jeffro256/146bfd5306ea3a8a2a0ea4d660cd2243) and [Jamtis](https://gist.github.com/tevador/639d083c994c1ef9401832c08e2b7832); [ERC-8441](https://eips.ethereum.org/EIPS/eip-8441).
+**From memory or search results only:** ML-KEM's and ML-DSA's sizes; the [lattice PDPKS](https://ro.uow.edu.au/eispapers1/4406) line of work and [its 2024 revisit](https://eprint.iacr.org/2024/2019); Monero's [Carrot](https://gist.github.com/jeffro256/146bfd5306ea3a8a2a0ea4d660cd2243) and [Jamtis](https://gist.github.com/tevador/639d083c994c1ef9401832c08e2b7832); [ERC-8441](https://eips.ethereum.org/EIPS/eip-8441).
 
 **Ours, to check:** the multiplied form and its three faults, what the proof signs, the weighted proof and its exercise, the table of where the key sits, and every step count.
