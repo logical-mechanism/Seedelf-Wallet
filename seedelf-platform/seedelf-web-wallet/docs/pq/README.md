@@ -2,7 +2,7 @@
 
 Research for the list in [post-quantum.md](../post-quantum.md): what Seedelf Wallet does if 256-bit elliptic curves can't be trusted. That page is the list of work. This folder holds what the research spikes find, for now.
 
-**It's research, not a plan.** Nothing here is built or decided. A page becomes a chunk, with a plan in [docs/plans/](../plans/), only when the owner says so.
+**It's research, not a plan.** Nothing here is built or decided. For Seedelf the owner's call is to wait and see what Cardano does ([seedelf.md](seedelf.md#build-it-now-or-wait-for-cardano), 2026-12-03). A page becomes a chunk, with a plan in [docs/plans/](../plans/), only when the owner says so.
 
 ## Pages
 
@@ -17,7 +17,7 @@ Research for the list in [post-quantum.md](../post-quantum.md): what Seedelf Wal
 
 Each page says where a figure comes from. The kinds, weakest last:
 
-- **Measured:** run on chain or in the wallet's own evaluator. None yet.
+- **Measured:** run on chain or in an evaluator. One so far, off chain: a signature check in Aiken's Plutus V3 evaluator, in [lattice-arithmetic.md](lattice-arithmetic.md#measured).
 - **From the cost model or a paper read in full.**
 - **From an abstract or a search result.** ePrint, MDPI and Springer refuse automated reads, so a paper is read only once its PDF is in `seedelf-platform/_reference/papers/`. The pages list which were seen only this way.
 - **Ours, to check:** reasoning or an estimate made here. It needs an independent check before anything is built on it.

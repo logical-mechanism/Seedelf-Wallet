@@ -2,12 +2,13 @@
 
 This is the research spike [post-quantum.md](../post-quantum.md) lists as B2, with B1 inside it: can a Seedelf be paid privately and spent once 256-bit elliptic curves can't be trusted? It comes before the pool in [lovejoin.md](lovejoin.md) is taken further, because a pool pays out to a Seedelf and a Seedelf spend is one branch of the pool's proof.
 
-**Research only.** Nothing here is built, no parameter is chosen, and no cost was measured on chain. Each part says whose it is: **textbook** (in a paper or standard read for this page), or **ours** (worked out here, to be checked). The toy numbers can be redone by hand.
+**Research only.** Nothing here is built, no parameter is chosen, and no cost was measured on chain: one signature check was run in Plutus V3's evaluator, off chain. Each part says whose it is: **textbook** (in a paper or standard read for this page), or **ours** (worked out here, to be checked). The toy numbers can be redone by hand.
 
 ## The answer
 
 - **It can be done, and it's published with proofs** (Spirit, CCS 2023). The owner's register holds two keys: one to find payments, one to spend. A payer shares a secret with the first, and shifts the second by a hidden amount made from that secret. Only the owner can find the result, and only the owner can spend it.
 - **The spend is the lattice Schnorr of [pool-by-hand.md](pool-by-hand.md#4-schnorr-on-the-lattice),** alone: no OR and no tag.
+- **Plutus V3 can check it today.** A scratch verifier checked a real signature in Aiken's evaluator in 2.25 billion steps, 22% of a transaction ([lattice-arithmetic.md](lattice-arithmetic.md#measured)). So a spend of up to four inputs, each with its own signature, fits now, with no change to Cardano.
 - **Nothing in it proves less than it needs to.** A payer who makes a bad key spoils its own payment, as with a wrong address. Nobody re-keys anyone else's money.
 - **The cost is size.** A key is 1.3 to 2.9 KB where a register is 96 bytes today. Either an output holds more ADA, or a spend takes fewer inputs. That's a product choice, in [Where the key sits](#where-the-key-sits).
 - **Two things change in kind.** Finding and spending become separate keys, so a wallet could watch without being able to spend. And the proof must cover the transaction's outputs itself: today's one-time signing key no longer protects it.
@@ -133,6 +134,7 @@ Ours. Every key of an owner is over the same A, so their secrets add.
 - Give each input a weight γᵢ, a small polynomial hashed from **the whole list** of keys and the message.
 - Prove once, for the combined key T = Σ γᵢ·P′ᵢ, with the secret Σ γᵢ·(s + ρᵢ).
 - One script run checks it for the whole transaction, as `mix_logic` does for a mix today, and each input only checks that it ran.
+- **It isn't free.** The combined secret is far bigger than one secret: up to the number of inputs times the weight's size. The answer has to hide it, so the bounds and q grow, and with them the signature and the keys. That parameter set isn't sized. Until it is, a signature for each input is the measured way: four inputs a transaction.
 
 **Exercise: why the weights.** Without them, T = P′₁ + P′₂. You want a stranger's P′₂. Put a datum on chain with P′₁ = A·s₁ − P′₂. Then T = A·s₁, and you can prove it. With hashed weights the made-up key would have to be chosen after the hash that depends on it. On a toy ring the unweighted theft verified, and the same proof failed with weights. Hashing each key alone isn't enough: the weights must depend on every key in the list.
 
@@ -152,8 +154,8 @@ Estimates, from mainnet's 4,310 lovelace a byte, the standards' sizes and [latti
 |---|---|---|---|
 | Datum | 2,944 bytes | about 1,300 bytes | 32 bytes |
 | An output must hold | about 14 ₳ | about 7 ₳ | about what it does today |
-| A spend carries | one proof, about 2.4 KB | a signature for each input, about 2.5 KB each | each input's key, and one proof |
-| Inputs a transaction | about 20, by steps: 2 billion + 0.2 billion each | 4 or 5 | about 4 |
+| A spend carries | a signature for each input, 2.3 KB each | a signature for each input, about 2.5 KB each | each input's key and a signature |
+| Inputs a transaction | 4 with a signature each, measured: 2.25 billion steps and 2.3 KB each. More only with one proof for all, which needs bigger parameters | 4 or 5 by size. Not measured: its hints add steps | about 4 |
 | If Cardano adds ML-DSA verification ([CIPs PR #1300](https://github.com/cardano-foundation/CIPs/pull/1300)) | no help | one builtin call an input: Spirit's keys verify with the standard verifier | no help |
 
 - The ADA an output must hold isn't a fee: it's the payment's own floor, and it comes back when the output is spent. It decides the smallest payment and what a token costs to hold.
@@ -178,6 +180,16 @@ Estimates, from mainnet's 4,310 lovelace a byte, the standards' sizes and [latti
 - **They needn't share a modulus.** A pool key and a Seedelf key never meet in an equation. Seedelf could use ML-DSA's own ring, which a future builtin would verify. The pool needs q ≡ 5 (mod 8) and a larger q for its tags.
 - **No Seedelf secret enters the pool.** A pool key is a one-time key of its own.
 
+## Build it now, or wait for Cardano
+
+**The owner's call (2026-12-03): wait and see what Cardano does.** Nothing is built on this page's design for now. What follows is what each path is, so the choice can be made again when Cardano moves.
+
+The two paths can share the same keys.
+
+- **Now, with what Plutus V3 has.** The script does the arithmetic itself, as measured. It can't be standard ML-DSA: that hashes with SHAKE, and Plutus has no SHAKE builtin. So the signature is ours in its hashing and its rounding, on ML-DSA's ring and sizes.
+- **Later, if Cardano adds ML-DSA verification** ([CIPs PR #1300](https://github.com/cardano-foundation/CIPs/pull/1300)). One builtin call an input would replace 2.25 billion steps. It would check standard signatures, so it's a second way to spend, in a later script.
+- **What keeps both open:** make the key a standard one. The matrix is ML-DSA's own, expanded off chain and stored for the script, and a payment's key is the whole t, from which the standard's rounded key follows. Then today's script and a later builtin spend the same outputs.
+
 ## To work through, in order
 
 1. The added form on the curve: who knows what, and why the payer can't spend.
@@ -191,7 +203,7 @@ Estimates, from mainnet's 4,310 lovelace a byte, the standards' sizes and [latti
 
 1. **Read Spirit's proofs** (its appendix F), and check that they cover a message that is the transaction's outputs and inputs.
 2. **Parameters:** ML-DSA's own with more tries, or doubled bounds. And whether ML-KEM as standardized hides whose key a ciphertext is for.
-3. **A proof for the weighted proof** over keys an attacker put on chain.
+3. **The weighted proof:** its parameters, its cost, and a proof over keys an attacker put on chain.
 4. **Where the key sits:** the owner's call, once one input is measured on preprod.
 5. **The find key.** It's a new key with a new use, so [joint-security.md](../../../seedelf-messaging/docs/joint-security.md)'s inventory comes first. Who may hold it, and whether the wallet ever hands it out, are decisions.
 6. **Datums that aren't keys.** Today a UTxO with any other datum can be spent by anyone. The new script needs its own rule.
@@ -209,5 +221,7 @@ Estimates, from mainnet's 4,310 lovelace a byte, the standards' sizes and [latti
 - [DualRing](https://eprint.iacr.org/2021/1213), Algorithm 6, for the lattice Schnorr
 
 **From memory or search results only:** ML-KEM's and ML-DSA's sizes; the [lattice PDPKS](https://ro.uow.edu.au/eispapers1/4406) line of work and [its 2024 revisit](https://eprint.iacr.org/2024/2019); Monero's [Carrot](https://gist.github.com/jeffro256/146bfd5306ea3a8a2a0ea4d660cd2243) and [Jamtis](https://gist.github.com/tevador/639d083c994c1ef9401832c08e2b7832); [ERC-8441](https://eips.ethereum.org/EIPS/eip-8441).
+
+**Measured, off chain:** one signature check in Aiken's Plutus V3 evaluator ([lattice-arithmetic.md](lattice-arithmetic.md#measured)).
 
 **Ours, to check:** the multiplied form and its three faults, what the proof signs, the weighted proof and its exercise, the table of where the key sits, and every step count.
