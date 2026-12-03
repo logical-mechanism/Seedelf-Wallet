@@ -57,9 +57,11 @@ So a later version can derive new keys from the same phrase, and nobody writes d
 
 ## A. Work we can do ourselves
 
+These have known answers, to apply as listed (the owner, 2026-12-03). Two calls are still open: A2 and A7.
+
 | # | What | State |
 |---|---|---|
-| A1 | Messages: hybrid ML-KEM in the envelope and the ratchet | To do |
+| A1 | Messages: follow Signal, with hybrid ML-KEM in the first message and the ratchet | To do (decided) |
 | A2 | Hold Messages' mainnet opening (chunk 56i) until A1 ships | **The owner's call, pending** |
 | A3 | WireGuard preshared key between home and the VPS | To do (owner, both machines) |
 | A4 | Check the VPS's SSH key exchange; move the deploy key off Ed25519 | To do (owner) |
@@ -67,12 +69,13 @@ So a later version can derive new keys from the same phrase, and nobody writes d
 | A6 | Ask Koios to turn on post-quantum TLS | To do |
 | A7 | Say it plainly in privacy.md and SECURITY.md | **Wording: the owner's call** |
 
-### A1. Messages: hybrid ML-KEM
+### A1. Messages: follow Signal
 
+- **The decision** (the owner, 2026-12-03): Messages take Signal's approach. ML-KEM goes beside the Diffie–Hellman in the first message (PQXDH), and an ML-KEM ratchet beside the Double Ratchet (SPQR), so an attacker has to break both. Start from Signal's published specifications.
 - **What breaks today:** the envelope is ECIES on BLS12-381 G1 (`seedelf-messaging/src/envelope.rs`). The Double Ratchet's Diffie–Hellman runs on G1 too (`src/session/ratchet.rs`), and so do the certificate and keys proofs. A post recorded today can be read once G1 falls.
-- **The fix:** add ML-KEM to both, combined with today's Diffie–Hellman, so an attacker has to break both. Signal's PQXDH and its ML-KEM ratchet (SPQR) are the precedent. ML-KEM-768's encapsulation key is 1,184 bytes and its ciphertext 1,088. ML-KEM-1024's are 1,568 and 1,568. Messages' padding sizes (2, 8 and 32 KiB) have room for either.
+- **Sizes:** ML-KEM-768's encapsulation key is 1,184 bytes and its ciphertext 1,088. ML-KEM-1024's are 1,568 and 1,568. Messages' padding sizes (2, 8 and 32 KiB) have room for either.
 - **Before any code:** CLAUDE.md's rule for a new use of a key applies. joint-security.md's inventory and argument are updated first, and the Tamarin model gains the KEM.
-- **What a KEM doesn't fix on its own:** finding your envelopes. The tag of w and c = [r]p rest on G1, so who writes to whom would stay exposed after a break. That needs its own design.
+- **What a KEM doesn't fix on its own:** finding your envelopes. The tag of w and c = [r]p rest on G1, so who writes to whom would stay exposed after a break. That needs its own design, as part of this work.
 
 ### A2. Hold Messages' mainnet opening
 
@@ -155,16 +158,22 @@ privacy.md's model rests on discrete logs in BLS12-381 being hard. It should say
 
 ## B. Research first
 
-This is the spike. It runs in its own session, and its result is a plan file in `docs/plans/` with a recommendation for each item, and costs measured where they can be: an Aiken prototype on preprod beats an estimate.
+**The spikes go where there's no known answer: Seedelf's privacy and Lovejoin** (the owner, 2026-12-03). The rest of the list already has one. Messages follow Signal (A1), the rest of A is applied as listed, and C waits on Cardano and others.
 
-| # | Question | Why it matters |
+Each spike runs in its own session, on a model the owner picks. It brings back a write-up in `docs/plans/` with the post-quantum details we need:
+- the constructions it looked at, with sources, and what each one assumes;
+- their sizes on chain (per payment, per spend, per mix) against a 16 KB transaction, and their costs against its CPU budget, measured where they can be: an Aiken prototype on preprod beats an estimate;
+- what each one hides and what it doesn't, compared with today's design;
+- a recommendation, and what's still open.
+
+| # | Question | |
 |---|---|---|
-| B1 | Seedelf spending without curves | Keeps the money safe |
-| B2 | Stealth without curves | Seedelf's whole point |
-| B3 | A classical stopgap outside elliptic curves | Could keep today's design, Lovejoin's included, for new activity |
-| B4 | Lovejoin without curves | Mixing |
-| B5 | Moving users to a new variant | Every path above ends here |
-| B6 | Tracking the threat, and post-quantum signing tools | Everything above depends on it |
+| B2 | Seedelf's privacy without curves | **Spike** |
+| B3 | Seedelf's privacy and Lovejoin in a group that isn't an elliptic curve | **Spike, first:** the one near-term path for new activity in both |
+| B4 | Lovejoin without curves | **Spike** |
+| B1 | Seedelf spending without curves | A known answer (hash-based one-time signatures). B2's spike measures it, since B2's design needs it |
+| B5 | Moving users to a new variant | After the spikes |
+| B6 | Tracking the threat, and post-quantum signing tools | As facts land |
 
 ### B1. Spending without curves
 
@@ -179,7 +188,7 @@ A one-time key suits a UTxO, which is spent once. WOTS+ with 32-byte hashes and 
 - What exactly does the signature sign? It has to be fields the script can see in its context. It can't be the transaction ID, which commits to the redeemer the signature sits in.
 - Collateral and fees still need an Ed25519 key input (C1). How much is then at risk?
 
-### B2. Stealth without curves
+### B2. Seedelf's privacy without curves
 
 This is the hard one. Today's privacy comes from re-randomizing the owner's key, (g, u) to (g^d, u^d), so a payer makes an output only the owner can spend, and nobody can link it. Hash-based keys can't be re-randomized.
 
@@ -227,6 +236,8 @@ Compare their sizes with a 16 KB transaction and their checks with its CPU budge
 **And choose** a signing tool for A5's post-quantum signature.
 
 ## C. Only Cardano can change these
+
+We wait for these, and follow them when they come (the owner, 2026-12-03).
 
 | # | What | Ours to do |
 |---|---|---|
