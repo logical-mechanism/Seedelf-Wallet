@@ -1,0 +1,36 @@
+# Post-quantum research
+
+Research for the list in [post-quantum.md](../post-quantum.md): what Seedelf Wallet does if 256-bit elliptic curves can't be trusted. That page is the list of work. This folder holds what the research spikes find, for now.
+
+**It's research, not a plan.** Nothing here is built or decided. A page becomes a chunk, with a plan in [docs/plans/](../plans/), only when the owner says so.
+
+## Pages
+
+| Page | Spike | Says |
+|---|---|---|
+| [lovejoin.md](lovejoin.md) | B4, Lovejoin without curves | Sigmajoin can't be carried over to lattices: the short proofs aren't exact, so a mixer could spoil a stranger's box. A batch pool can. Its ring is 3 or 4 with a signature argued by hand, and 32 to 64 only if an unproven one holds. |
+| [pool-by-hand.md](pool-by-hand.md) | B4, the pool's mathematics | The pool derived step by step, on the curve and then on a lattice, with toy numbers to check on paper, and what it is in UTxO terms. Start here to check the design. |
+| [lattice-arithmetic.md](lattice-arithmetic.md) | for B1, B2 and B4 | How a Plutus script can check a lattice signature with the builtins it has, and what that costs by the cost model. |
+
+## How to read a claim
+
+Each page says where a figure comes from. The kinds, weakest last:
+
+- **Measured:** run on chain or in the wallet's own evaluator. None yet.
+- **From the cost model or a paper read in full.**
+- **From an abstract or a search result.** ePrint, MDPI and Springer refuse automated reads, so a paper is read only once its PDF is in `seedelf-platform/_reference/papers/`. The pages list which were seen only this way.
+- **Ours, to check:** reasoning or an estimate made here. It needs an independent check before anything is built on it.
+
+## Papers
+
+In `seedelf-platform/_reference/papers/` (gitignored):
+
+| Paper | File | Read |
+|---|---|---|
+| [DualRing](https://eprint.iacr.org/2021/1213) (CRYPTO 2021) | `2021-1213.pdf` | its construction, lattice form, sizes and appendix D |
+| [Quantum-safe DualRing with shorter signature and public key](https://link.springer.com/article/10.1007/s10207-026-01273-7) (2026) | `s10207-026-01273-7.pdf` | its review of DualRing-LB and its size tables |
+| [Post-quantum secure ID-based linkable dual-ring signature](https://www.mdpi.com/2410-387X/8/4/48) (2024) | `cryptography-08-00048.pdf` | its construction |
+| [Short, invertible elements in partially splitting cyclotomic rings](https://eprint.iacr.org/2017/523) (EUROCRYPT 2018) | `978-3-319-78381-9_8.pdf` | the introduction and Corollary 1.2 |
+| [Efficient Updatable Public-Key Encryption from Lattices](https://eprint.iacr.org/2023/1400) (ASIACRYPT 2023) | `978-981-99-8733-7_11.pdf` | not yet: it's for B2 |
+
+Still wanted, for the pool's second tag and for a smaller answer a member: [Raptor](https://eprint.iacr.org/2018/857) (2018/857).
