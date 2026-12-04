@@ -239,6 +239,18 @@ export function conversationTail(
   return shown.contact === undefined ? `…${shown.tail}` : undefined;
 }
 
+/**
+ * Whether a conversation's last sixteen and index are its whole name: its Seedelf has no tag, so the list and the header
+ * show them alone, never "Seedelf" before them. Under a tag they go on a line of their own, so the tag has the width.
+ */
+export function tailIsName(
+  c: Pick<MessagingConversation, "role" | "handle" | "name" | "revealed">,
+  contacts: readonly Contact[] | undefined,
+): boolean {
+  const seedelf = seedelfOf(c);
+  return seedelf !== undefined && conversationTail(c, contacts) !== undefined && seedelfShown(seedelf, contacts).tag === undefined;
+}
+
 /** protocol.md §7's label for the other side: its Seedelf, written to or verified, or an unknown sender. */
 function labelOf(c: Pick<MessagingConversation, "role" | "handle" | "revealed">, contacts: readonly Contact[] | undefined): string {
   const seedelf = seedelfOf(c);

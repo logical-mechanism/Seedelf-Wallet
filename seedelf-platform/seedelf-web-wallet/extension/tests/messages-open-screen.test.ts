@@ -59,8 +59,6 @@ describe("the Messages page, where Messages isn't open", () => {
     expect(tagOf(html, "messages-new")).toContain("disabled");
     expect(has(html, "messages-none")).toBe(false);
     expect(html).not.toContain("Turn Messages on");
-    // The test's own line belongs with the switch.
-    expect(has(html, "messages-test-wallet")).toBe(false);
   });
 
   it("says the same before the overview is read, and whatever it says", () => {
@@ -70,37 +68,37 @@ describe("the Messages page, where Messages isn't open", () => {
     expect(has(page("mainnet", { ...off, on: true }), "messages-switch")).toBe(false);
   });
 
-  it("draws the switch on preprod, and the line about which wallet to test with, as a warning, on or off", () => {
+  // The line about which wallet to test with is off the page (the owner, 2026-12-03): the advice is privacy.md's.
+  it("draws the switch on preprod, on or off, with no line about which wallet to test with", () => {
     for (const overview of [off, { ...off, on: true }]) {
       const html = page("preprod", overview);
       expect(has(html, "messages-switch")).toBe(true);
       expect(has(html, "messages-closed")).toBe(false);
       expect(tagOf(html, "messages-new")).not.toContain("disabled");
-      expect(tagOf(html, "messages-test-wallet")).toContain("callout--warn");
-      expect(html).toContain("Messages are a test for now: use a wallet that isn&#x27;t your mainnet wallet.");
+      expect(has(html, "messages-test-wallet")).toBe(false);
+      expect(html).not.toContain("mainnet wallet");
     }
     expect(page("preprod", off)).toContain("Turn Messages on to write to a Seedelf");
   });
 
-  // The owner's call of 2026-11-24: the Seedelfs' switches are behind one row under the list, as the page is first
-  // drawn too (no effect has run in this markup).
-  it("draws the Seedelfs' row under the list only while Messages are on: folded where one takes messages, open where none does", () => {
+  // The owner's call of 2026-12-03: the Seedelfs' switches are a page of their own, from a button in the list's head, as
+  // the page is first drawn too (no effect has run in this markup).
+  it("offers the Seedelfs' page from the list's head only while Messages are on, with no switch in the list, and says over the list when none takes messages", () => {
     const seedelfs = [{ name: MINE, register: { generator: "a".repeat(96), publicValue: "b".repeat(96) }, made: true, on: true }];
     const at = (html: string, testId: string) => html.indexOf(`data-testid="${testId}"`);
-    expect(has(page("preprod", { ...off, seedelfs }), "messages-seedelfs-row")).toBe(false);
+    expect(has(page("preprod", { ...off, seedelfs }), "messages-seedelfs-open")).toBe(false);
     const some = page("preprod", { ...off, on: true, seedelfs });
-    expect(tagOf(some, "messages-seedelfs-row")).toContain('aria-expanded="false"');
+    expect(has(some, "messages-seedelfs-open")).toBe(true);
+    expect(at(some, "messages-new")).toBeGreaterThan(at(some, "messages-seedelfs-open"));
     expect(has(some, "messages-seedelf-switch")).toBe(false);
-    expect(some).toContain("taking messages: 1 of 1");
-    expect(at(some, "messages-none")).toBeGreaterThan(at(some, "messages-test-wallet"));
-    expect(at(some, "messages-seedelfs-row")).toBeGreaterThan(at(some, "messages-none"));
-    expect(at(some, "messages-notes")).toBeGreaterThan(at(some, "messages-seedelfs-row"));
+    expect(has(some, "messages-seedelfs-off")).toBe(false);
+    expect(at(some, "messages-none")).toBeGreaterThan(at(some, "messages-switch"));
+    expect(at(some, "messages-notes")).toBeGreaterThan(at(some, "messages-none"));
     const none = page("preprod", { ...off, on: true, seedelfs: seedelfs.map((s) => ({ ...s, on: false })) });
-    expect(tagOf(none, "messages-seedelfs-row")).toContain('aria-expanded="true"');
-    expect(has(none, "messages-seedelf-switch")).toBe(true);
-    expect(none).toContain("taking messages: 0 of 1");
-    expect(at(none, "messages-seedelf-switch")).toBeGreaterThan(at(none, "messages-seedelfs-row"));
-    expect(at(none, "messages-notes")).toBeGreaterThan(at(none, "messages-seedelf-switch"));
+    expect(has(none, "messages-seedelf-switch")).toBe(false);
+    expect(none).toContain("None of your Seedelfs takes messages, so no one can write to you first.");
+    expect(at(none, "messages-seedelfs-off")).toBeGreaterThan(at(none, "messages-switch"));
+    expect(at(none, "messages-none")).toBeGreaterThan(at(none, "messages-seedelfs-off"));
   });
 });
 

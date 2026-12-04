@@ -166,7 +166,7 @@
 
 - **The switch per network** [code]. `MESSAGING_NETWORKS` is `["preprod"]` ([networks.ts](../../extension/src/networks.ts)), and `messagingOpen` is the one gate for the worker, the preferences and the page.
   - On a network not in it, a switch can't be turned on, one kept on reads as off (`messagingSwitches`, shared/preferences.ts), the worker refuses in words (messaging.ts), and the page shows `messages.warn.openOn` in the switch's place.
-  - On preprod, `messages.warn.testWallet` stands under the switch: "Messages are a test for now: use a wallet that isn't your mainnet wallet." (Messages.tsx, testId `messages-test-wallet`).
+  - On preprod, `messages.warn.testWallet` stood under the switch: "Messages are a test for now: use a wallet that isn't your mainnet wallet." (Messages.tsx, testId `messages-test-wallet`). **Taken off early** (the owner, 2026-12-03, on `web-wallet/messaging-fe`, while the screens are worked on): the key, its callout, its tests and its rows in docs/i18n are gone. The advice stays in privacy.md and the privacy policy, which 56i still revises.
 - **Mainnet's x_m can already be derived** [code]. `MessagingKey.fromEntropy(entropy, 0, "mainnet")` takes network byte 0x01 (wasm/src/lib.rs `messaging_network`; seedelf-crypto derivation.rs `MESSAGING_MAINNET`). Its vectors cover both networks (seedelf-crypto's `seedelf_messaging_key_v1.json`). wallet.ts's `derive` makes one for each network in `MESSAGING_NETWORKS` at every unlock.
 - **One module, one instance, one heap** [code]:
   - wasm.ts loads the module once per worker (`loadWasm`). It replaces the instance at a lock and zeroes the old memory (`renewWasm`), and does the same after a trap (`freshWasm`).
@@ -271,7 +271,7 @@ Every item chunks 54 and 55 and 55h's review left for mainnet, by area, with the
 - **The relay-side A/B of the take margin** (chunk 54): not a gate. Request timing is an assumption (the owner, 2026-11-24), so it stays a stated limit.
 
 ### Screens and words
-- **`messages.warn.testWallet` retired** with the opening (chunk 55's call 7: "kept word for word until mainnet opens"). Chunk 54's call 22, its words, ends with it: **56i**.
+- **`messages.warn.testWallet` retired**, early: on 2026-12-03 (the owner, `web-wallet/messaging-fe`), not with the opening as chunk 55's call 7 had it ("kept word for word until mainnet opens"). Chunk 54's call 22, its words, ended with it.
 - **Chunk 54's *For 1.10.x* screen items,** where a user meets one: **56a, 56g**.
 - **Chunk 54's open calls 14, 23 and 24, and 54f′'s item 7:** each stays the owner's, and none blocks the opening [choice]: **56g**.
 
@@ -615,7 +615,7 @@ Branch `web-wallet/messaging-mainnet-open`, the last PR before the opening relea
 
 - **`MESSAGING_NETWORKS` gains mainnet** (networks.ts). Mainnet's x_m is then derived at every unlock, as preprod's is (wallet.ts `derive`). The closed page's path stays for a network not in the list [choice], with its tests.
 - **The tests that hold mainnet closed change:** messaging-open.test.ts, messages-open-screen.test.ts, the worker's own, and the e2e tests on the fakes for both networks.
-- **The warning goes** on both networks: `messages.warn.testWallet`, its callout, and its rows in docs/i18n's critical-keys.json, the provenance files and the verified-critical files. Chunk 54's call 22 ends with it. The switch then stands alone with its privacy line, as 54f′'s item 5 asked [choice].
+- **The warning goes** on both networks: ✅ done early (the owner, 2026-12-03, `web-wallet/messaging-fe`): `messages.warn.testWallet`, its callout, and its rows in docs/i18n's critical-keys.json, the provenance files and the verified-critical files. Chunk 54's call 22 ends with it. The switch then stands alone with its privacy line, as 54f′'s item 5 asked [choice].
 - **The freeze:**
   - protocol.md §20 names the opening release and starts at it, and §21.2's "frozen in its turn" becomes "frozen";
   - seedelf-platform's CLAUDE.md: `seedelf_messaging_key_v1.json` is never edited, as v1's file isn't;

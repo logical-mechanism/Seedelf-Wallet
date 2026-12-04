@@ -324,7 +324,6 @@
   "messages.warn.revealFailed",
   "messages.warn.sharedName",
   "messages.warn.stopped",
-  "messages.warn.testWallet",
   "messages.warn.trimmed",
   "messages.warn.waitForReply",
   "messages.warn.withdrawalsChecking",

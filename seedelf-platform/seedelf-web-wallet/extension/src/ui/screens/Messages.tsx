@@ -47,11 +47,10 @@ import {
 import { call } from "../background";
 import { Callout } from "../components/Callout";
 import { ContactEditor, useContacts } from "../components/Contacts";
+import { EmojiPicker } from "../components/EmojiPicker";
 import {
   BackIcon,
   CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   CopyIcon,
   MessageIcon,
   PencilIcon,
@@ -59,6 +58,7 @@ import {
   SendIcon,
   ShieldIcon,
   SpinnerIcon,
+  SproutIcon,
   TrashIcon,
   UserPlusIcon,
 } from "../components/Icons";
@@ -86,6 +86,7 @@ import {
   seedelfOf,
   shareUsedUp,
   tagShared,
+  tailIsName,
   timeOf,
   utf8Length,
 } from "../messaging";
@@ -109,7 +110,8 @@ const GAP_SHOWN_MS = 48 * 3600_000;
 export const PRESS_WAIT_SHOWN_MS = 700;
 
 /** What the right-hand pane shows. A thread may open with a text still to send, and why it wasn't: a reply's. */
-type Open = { kind: "thread"; cid: string; draft?: Draft } | { kind: "request"; cid: string } | { kind: "new" };
+/** What the pane shows: a conversation, a request, New message, or the Seedelfs' switches (`SeedelfsPane`). */
+type Open = { kind: "thread"; cid: string; draft?: Draft } | { kind: "request"; cid: string } | { kind: "new" } | { kind: "seedelfs" };
 
 /** A text the box opens with, and why it wasn't sent: a request's reply, accepted, whose message was refused. */
 interface Draft {
@@ -164,10 +166,18 @@ export function Messages({
     (asker: Open) =>
     (next: Open | undefined): boolean => {
       const now = shown.current;
-      const still = now?.kind === asker.kind && (now.kind === "new" || (asker.kind !== "new" && now.cid === asker.cid));
+      const still = now?.kind === asker.kind && (!("cid" in now) || !("cid" in asker) || now.cid === asker.cid);
       if (still) setOpen(next);
       return still;
     };
+
+  // The Seedelfs' page, while Messages are on and the wallet holds one, as its button in the list's head: turned off
+  // beside it (wide), it closes.
+  const seedelfs = overview?.seedelfs ?? [];
+  const seedelfsShown = on && seedelfs.length > 0;
+  useEffect(() => {
+    if (open?.kind === "seedelfs" && !seedelfsShown) setOpen(undefined);
+  }, [open, seedelfsShown]);
 
   // Back, the browser's too: from a conversation to the list where only one shows, else Home.
   const back = !wide && open ? () => setOpen(undefined) : onBack;
@@ -232,6 +242,8 @@ export function Messages({
         }}
         onGone={() => from(open)(undefined)}
       />
+    ) : open.kind === "seedelfs" ? (
+      <SeedelfsPane seedelfs={seedelfs} onSwitched={setOverview} onBack={wide ? undefined : () => setOpen(undefined)} />
     ) : (
       <NewMessagePane
         on={on}
@@ -428,18 +440,36 @@ function ListPane({
           <BackIcon />
         </button>
         <h1 className="messages__title">{t("messages.title")}</h1>
-        <button
-          type="button"
-          className="icon-button"
-          onClick={() => onOpen({ kind: "new" })}
-          aria-label={t("messages.new")}
-          title={t("messages.new")}
-          aria-pressed={open?.kind === "new"}
-          disabled={!overview || closed}
-          data-testid="messages-new"
-        >
-          <PenIcon size={17} />
-        </button>
+        <span className="messages__head-actions">
+          {/* The Seedelfs' switches, a page of their own while Messages are on (the owner, 2026-12-03): folded at the
+              foot of the list, they opened in the conversations' scroll, too much in one place for a wallet with many
+              of both. The pen stays the outer button, so it doesn't move when this one comes. */}
+          {on && seedelfs.length > 0 && (
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => onOpen({ kind: "seedelfs" })}
+              aria-label={t("messages.seedelfs")}
+              title={t("messages.seedelfs")}
+              aria-pressed={open?.kind === "seedelfs"}
+              data-testid="messages-seedelfs-open"
+            >
+              <SproutIcon size={17} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => onOpen({ kind: "new" })}
+            aria-label={t("messages.new")}
+            title={t("messages.new")}
+            aria-pressed={open?.kind === "new"}
+            disabled={!overview || closed}
+            data-testid="messages-new"
+          >
+            <PenIcon size={17} />
+          </button>
+        </span>
       </header>
 
       <div className="messages__scroll">
@@ -472,6 +502,15 @@ function ListPane({
             {t("messages.privacy.listsSeedelfs")}
           </p>
         )}
+        {/* None of the wallet's Seedelfs takes messages (one restored from its phrase has every switch off): said over the
+            list with the way to their page, since nobody's first message would come and nothing else would say why. */}
+        {on && seedelfs.length > 0 && !seedelfs.some((s) => s.on) && (
+          <StateLine testId="messages-seedelfs-off" text={t("messages.seedelfsOff")}>
+            <button type="button" className="secondary" onClick={() => onOpen({ kind: "seedelfs" })}>
+              {t("messages.seedelfs")}
+            </button>
+          </StateLine>
+        )}
         {/* Withdrawals of the wallet's own still on their way, the switch on or off (the 55h gate's W2): while they wait,
             removing the wallet would leave those Seedelfs listed, as Remove wallet's warning says. Nothing once gone. */}
         {!!overview?.withdrawalsWaiting && (
@@ -495,13 +534,8 @@ function ListPane({
             {press.error}
           </p>
         )}
-        {/* While Messages are a test (the owner, 2026-11-24): the Seedelf key is the same on every network, so the test
-            is for a wallet that holds nothing on mainnet (seedelf-messaging/docs/security.md). */}
-        {!closed && (
-          <Callout tone="warn" testId="messages-test-wallet">
-            {t("messages.warn.testWallet")}
-          </Callout>
-        )}
+        {/* No line about which wallet to test with: shown under the switch from 2026-11-24, taken off by the owner
+            (2026-12-03) while the screens are worked on. The advice stays in privacy.md and the privacy policy. */}
 
         {/* The overview the worker couldn't read: its words, Try again, and, for an inbox that won't open, starting this
             network's Messages again behind a question (screens#7, cross-feature#8). */}
@@ -715,10 +749,6 @@ function ListPane({
             {on ? t("messages.none") : t("messages.noneOff")}
           </p>
         )}
-        {/* The wallet's Seedelfs, under the requests and the conversations and folded into one row (the owner,
-            2026-11-24): a switch for each over the list put a conversation with unread messages off the screen of a
-            wallet that holds fifteen. */}
-        {on && seedelfs.length > 0 && <SeedelfsRow seedelfs={seedelfs} onSwitched={onSwitched} />}
         {/* What the page always says: when messages come and how long the server keeps them, and that the phrase
             doesn't bring conversations back (where the can't-place count was, W3). */}
         <p className="note messages__unlock" data-testid="messages-notes">
@@ -750,47 +780,49 @@ function StateLine({ text, testId, children }: { text: string; testId?: string; 
 }
 
 /**
- * The Seedelfs' switches behind one row at the foot of the list (the owner, 2026-11-24): the row says how many of the
- * wallet's Seedelfs take messages, and a press shows the switches under it, or hides them. It starts folded, but for a
- * wallet none of whose Seedelfs takes messages (one restored from its phrase has every switch off): there it starts
- * open, since nobody's first message would come and nothing would say why. The start is taken once, when the row first
- * shows: read from the count at every draw, turning the first switch on would fold the row under the press, its
- * waiting line and its error with it. Kept here and saved nowhere.
+ * The Seedelfs' switches as a page of their own (the owner, 2026-12-03), opened from the list's head as New message is:
+ * in the pane where the list is beside it, in the list's place with Back where it isn't. Before, one row at the foot of
+ * the list opened them in the conversations' scroll (the owner, 2026-11-24: a switch for each over the list put a
+ * conversation with unread messages off the screen of a wallet that holds fifteen).
  */
-function SeedelfsRow({ seedelfs, onSwitched }: { seedelfs: MessagingSeedelf[]; onSwitched: (o: MessagingOverview) => void }) {
+function SeedelfsPane({
+  seedelfs,
+  onSwitched,
+  onBack,
+}: {
+  seedelfs: MessagingSeedelf[];
+  onSwitched: (o: MessagingOverview) => void;
+  onBack?: () => void;
+}) {
   const t = useT();
-  const id = useId();
   const taking = seedelfs.filter((s) => s.on).length;
-  const [open, setOpen] = useState(taking === 0);
-  // Opened by a press, the switches come into view: at the foot of a full list they'd open under its edge, and the
-  // press would seem to do nothing. Never at the first draw, which leaves the list where it is.
-  const fold = useRef<HTMLDivElement>(null);
-  const pressed = useRef(false);
-  useLayoutEffect(() => {
-    if (open && pressed.current) fold.current?.scrollIntoView({ block: "nearest" });
-  }, [open]);
   return (
-    <div className="messages__seedelfs-fold" ref={fold}>
-      <button
-        type="button"
-        className="menu-row menu-row--plain messages__seedelfs-row"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => {
-          pressed.current = true;
-          setOpen(!open);
-        }}
-        data-testid="messages-seedelfs-row"
-      >
-        <span className="menu-row__text">
-          <span>{t("messages.seedelfs")}</span>
-          <span className="menu-row__sub menu-row__sub--wrap" data-testid="messages-seedelfs-count">
-            {t("messages.seedelfsTaking", { on: taking, total: seedelfs.length })}
-          </span>
+    <div className="thread" data-testid="messages-seedelfs-page">
+      <header className="thread__head">
+        <div className="thread__bar">
+          {onBack && (
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => {
+                pressedBack();
+                onBack();
+              }}
+              aria-label={t("common.back")}
+              title={t("common.back")}
+            >
+              <BackIcon />
+            </button>
+          )}
+          <h2 className="thread__name thread__name--alone">{t("messages.seedelfs")}</h2>
+        </div>
+        <span className="thread__detail" data-testid="messages-seedelfs-count">
+          {t("messages.seedelfsTaking", { on: taking, total: seedelfs.length })}
         </span>
-        {open ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
-      </button>
-      {open && <SeedelfSwitches boxId={id} seedelfs={seedelfs} onSwitched={onSwitched} />}
+      </header>
+      <div className="thread__scroll">
+        <SeedelfSwitches seedelfs={seedelfs} onSwitched={onSwitched} />
+      </div>
     </div>
   );
 }
@@ -802,12 +834,9 @@ function SeedelfsRow({ seedelfs, onSwitched }: { seedelfs: MessagingSeedelf[]; o
  * certificate is listed all the same (another browser's, or from before) says so (the 55h gate's W3).
  */
 function SeedelfSwitches({
-  boxId,
   seedelfs,
   onSwitched,
 }: {
-  /** What the row that opens them names as the box it controls. */
-  boxId: string;
   seedelfs: MessagingSeedelf[];
   onSwitched: (o: MessagingOverview) => void;
 }) {
@@ -818,7 +847,7 @@ function SeedelfSwitches({
   const flip = (s: MessagingSeedelf) =>
     press.run(async () => onSwitched(await call("messaging-answer-at", { name: s.name, register: s.register, on: !s.on })), keyOf(s));
   return (
-    <div className="messages__seedelfs" id={boxId} data-testid="messages-seedelfs">
+    <div className="messages__seedelfs" data-testid="messages-seedelfs">
       {/* Over the switches, where they're read before one is pressed: under fifteen of them, the second line was off
           the screen (the 1.10.0 gate's blind reading). With none on, what that means, which the count alone didn't
           say. */}
@@ -838,7 +867,9 @@ function SeedelfSwitches({
             <span id={`${id}-${i}`} className="messages__seedelf-name">
               {ownShown(s.name)}
             </span>
-            <span className="note" id={`${id}-${i}-what`}>
+            {/* What the switch does, said to a screen reader with the Seedelf's name: on screen, the same under every
+                Seedelf of the page, it was read once too often (the owner, 2026-12-03). */}
+            <span className="sr-only" id={`${id}-${i}-what`}>
               {t("messages.answerAt")}
             </span>
             {/* Its good certificate on the relay's list names another key (chunk 55, protocol.md §21.8): nothing was
@@ -927,8 +958,10 @@ function ConversationRow({
   // A Seedelf no contact names goes by its tag, which anyone can mint: its name's last sixteen and its output index
   // beside it, so two Seedelfs tagged alike don't read as one. The sixteen are bytes of the transaction its mint spent,
   // which one minted from another output of it shares; the index tells those apart (seedelf-name.ts `seedelfIndex`).
-  // Its own, never the first thing cut (screens#4).
+  // Its own, never the first thing cut (screens#4). A tag has the top line to itself and they go on a line under it:
+  // beside it in a 330 px list they left a tag four letters. With no tag they're the name (`tailIsName`).
   const tail = conversationTail(c, contacts);
+  const alone = tailIsName(c, contacts);
   // Started again and answered here since: live, so its last message says, never "Started again" (screens#2).
   const restarted = c.restartedAs !== undefined && !answeredAfterRestart(c);
   // A last message of the user's that ended unsent (the server refused it, or the wallet couldn't seal it) is said, as
@@ -967,10 +1000,10 @@ function ConversationRow({
       </span>
       <span className="convo__text">
         <span className="convo__top">
-          <span className="convo__name">{title}</span>
-          {tail && <span className="convo__tail">{tail}</span>}
+          {tail && alone ? <span className="convo__tail convo__tail--name">{tail}</span> : <span className="convo__name">{title}</span>}
           <span className="convo__time">{listTimeOf(c.lastAt, now)}</span>
         </span>
+        {tail && !alone && <span className="convo__tail">{tail}</span>}
         <span className="convo__bottom">
           <span
             className={
@@ -989,13 +1022,15 @@ function ConversationRow({
 /**
  * A conversation's header: Back where the list isn't beside it, its mark and name, its §7 label; and, where the other
  * side's Seedelf is known (written to, or shown and verified), Copy and Save to contacts beside Rename and Delete. A name
- * that's a tag has its last sixteen and its output index beside it, as the list's row does (screens#3). Narrow, with
+ * that's a tag has its last sixteen and its output index under it, and a Seedelf with no tag has them as its name, as the
+ * list's row does (screens#3, `tailIsName`). Narrow, with
  * Back, the name and the label's lines go under the row of buttons, across the pane: beside four buttons they broke
  * anywhere in a 112 px column, and the sixteen had no room (screens#14).
  */
 function PaneHead({
   title,
   tail,
+  tailAlone = false,
   known,
   detail,
   shared,
@@ -1008,6 +1043,8 @@ function PaneHead({
   title: string;
   /** The last sixteen and the output index of a Seedelf the name is the tag of (`conversationTail`). */
   tail?: string;
+  /** `tail` is the whole name: the Seedelf has no tag (`tailIsName`). */
+  tailAlone?: boolean;
   known: boolean;
   detail: string[];
   /** The tag reads as a contact's name or another conversation's (`tagShared`). */
@@ -1035,12 +1072,19 @@ function PaneHead({
       </span>
     ),
   ].filter(Boolean);
+  const alone = !!tail && tailAlone;
   const name = (
-    <h2 className="thread__name" id={id}>
-      <span className="thread__title" data-testid="thread-name">
-        {title}
-      </span>
-      {tail && (
+    <h2 className={tail && !alone ? "thread__name thread__name--stacked" : "thread__name"} id={id}>
+      {alone ? (
+        <span className="thread__tail thread__tail--name" data-testid="thread-tail">
+          {tail}
+        </span>
+      ) : (
+        <span className="thread__title" data-testid="thread-name">
+          {title}
+        </span>
+      )}
+      {tail && !alone && (
         <span className="thread__tail" data-testid="thread-tail">
           {tail}
         </span>
@@ -1310,6 +1354,7 @@ function ThreadPane({
       <PaneHead
         title={title}
         tail={conversationTail(c, contacts)}
+        tailAlone={tailIsName(c, contacts)}
         known={!!seedelf || !!c.name}
         detail={conversationDetail(c, contacts, titleOf)}
         shared={!!seedelf && tagShared(seedelf, contacts, others)}
@@ -2073,7 +2118,8 @@ function NewMessagePane({
  * conversation's keeps it; a send that comes back clears only what it sent, never what was typed since (screens#6).
  * One send at a time: a press while one runs is dropped, and one that waits while Messages read or post (O8) says so on
  * its button and under the box, its text still in it. Never spell-checked: what's typed stays on the device until it's
- * sealed (privacy.md).
+ * sealed (privacy.md). An emoji picked goes in where the caret was, and the caret after it, with the box focused again so
+ * Enter sends it: a wave alone is a first message like any other.
  */
 export function Composer({
   text,
@@ -2112,13 +2158,29 @@ export function Composer({
   const over = maxBytes !== undefined && bytes > maxBytes;
   const near = maxBytes !== undefined && bytes > maxBytes * 0.8;
   const can = !!text.trim() && !over && !busy && !disabled && !closed;
+  // Where the caret goes once a picked emoji is in the text.
+  const caret = useRef<number | undefined>(undefined);
 
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    if (caret.current !== undefined) {
+      el.setSelectionRange?.(caret.current, caret.current);
+      caret.current = undefined;
+    }
   }, [text]);
+
+  function pick(emoji: string) {
+    const el = box.current;
+    // The box keeps its selection while the picker has the focus; one never set is the text's end.
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? start;
+    caret.current = start + emoji.length;
+    onText(text.slice(0, start) + emoji + text.slice(end));
+    el?.focus();
+  }
 
   async function send() {
     if (!can || sendingNow.current) return;
@@ -2181,6 +2243,7 @@ export function Composer({
           disabled={closed || undefined}
           data-testid="composer"
         />
+        <EmojiPicker onPick={pick} disabled={closed} />
         <button
           type="submit"
           className="composer__send"
