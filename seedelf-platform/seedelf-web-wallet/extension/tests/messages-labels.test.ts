@@ -17,13 +17,16 @@ import {
   expiresOf,
   heldOf,
   initialOf,
+  ownNamed,
   ownShown,
   revealVerifiedText,
   rowWaiting,
+  SEEDELF_ID_IN_TEXT,
   seedelfOf,
   seedelfShown,
   shareUsedUp,
   tagShared,
+  verifiedBesideTail,
 } from "../src/ui/messaging";
 
 afterAll(async () => {
@@ -54,11 +57,14 @@ const label = (c: Labelled, contacts?: Contact[]) => ({
 
 describe("§7's labels, each row of its table", () => {
   it("names a Seedelf the user wrote to by its tag, with its last sixteen beside it, and by a contact as Send does", () => {
+    // The last sixteen are said once, beside the tag: no line under them says them again (the owner, 2026-12-03).
     expect(label({ role: "initiator", handle: ALICE })).toEqual({
       title: "alice",
       tail: "…0123456789abcdef\u00a0#0",
-      detail: ["5eed0e1f…0123456789abcdef\u00a0#0"],
+      detail: [],
     });
+    // With no tag, the last sixteen are the name, and nothing under it.
+    expect(label({ role: "initiator", handle: BARE })).toEqual({ title: "Seedelf", tail: "…0123456789abcdef\u00a0#0", detail: [] });
     // A contact's name only for the contact's own Seedelf, and said to be one; no tail, which marks a tag.
     expect(label({ role: "initiator", handle: ALICE }, CONTACTS)).toEqual({
       title: "Alice B",
@@ -81,11 +87,15 @@ describe("§7's labels, each row of its table", () => {
     // But the tag carries its last sixteen and no "your contact"; the contact's line says it's one.
     expect(stranger.tail).toBe("…aaaabbbbccccdddd\u00a0#0");
     expect(contact.tail).toBeUndefined();
-    expect(stranger.detail).toEqual(["Verified Seedelf 5eed0e1f…aaaabbbbccccdddd\u00a0#0", "Wrote to your Seedelf web-wallet (5eed0e1f…1111222233334444\u00a0#0)"]);
+    // The stranger's tag shows its last sixteen, so "Verified on the chain" goes beside them, not in a line naming it
+    // again; the contact's name shows none, so its line names the Seedelf, short name and all.
+    expect(stranger.detail).toEqual(["Wrote to your Seedelf web-wallet (5eed0e1f…1111222233334444\u00a0#0)"]);
+    expect(verifiedBesideTail({ role: "responder", revealed: { name: LOOKALIKE, at: 1 } }, CONTACTS)).toBe(true);
     expect(contact.detail).toEqual([
       "Verified Seedelf 5eed0e1f…0123456789abcdef\u00a0#0 · your contact",
       "Wrote to your Seedelf web-wallet (5eed0e1f…1111222233334444\u00a0#0)",
     ]);
+    expect(verifiedBesideTail({ role: "responder", revealed: { name: ALICE, at: 1 } }, CONTACTS)).toBe(false);
     // And the shared name is flagged, for the stranger's alone.
     expect(tagShared(LOOKALIKE, CONTACTS, [])).toBe(true);
     expect(tagShared(ALICE, CONTACTS, [])).toBe(false);
@@ -135,6 +145,46 @@ describe("§7's labels, each row of its table", () => {
     expect(continuedName({ role: "responder", name: "Bea" }, undefined)).toBe("Bea");
     expect(continuedName({ role: "initiator", handle: ALICE }, CONTACTS)).toBe("Alice B");
     expect(continuedName({ role: "initiator", handle: BARE }, undefined)).toBe("5eed0e1f…0123456789abcdef\u00a0#0");
+  });
+});
+
+describe("which of the user's own Seedelfs a stranger wrote to", () => {
+  const OTHER = nameOf("vault", "5555666677778888");
+  it("is said by its tag alone where no other of theirs reads the same, else with its short name", () => {
+    expect(ownNamed(MINE, [MINE, OTHER])).toBe("web-wallet");
+    expect(conversationDetail({ role: "responder", to: MINE }, undefined, titleOf, { own: [MINE, OTHER] })).toEqual([
+      "Wrote to your Seedelf web-wallet",
+    ]);
+    // Another of theirs with a tag that reads the same, lookalike letters and case folded: the short name tells them
+    // apart.
+    const twin = nameOf("Web-Wallet", "9999aaaabbbbcccc");
+    expect(ownNamed(MINE, [MINE, twin])).toBe("web-wallet (5eed0e1f…1111222233334444\u00a0#0)");
+    // No list of them yet, or a Seedelf not on it: the short name stays.
+    expect(ownNamed(MINE, undefined)).toBe("web-wallet (5eed0e1f…1111222233334444\u00a0#0)");
+    expect(ownNamed(MINE, [OTHER])).toBe("web-wallet (5eed0e1f…1111222233334444\u00a0#0)");
+    // With no tag there's only the short name.
+    expect(ownNamed(BARE, [BARE, MINE])).toBe("5eed0e1f…0123456789abcdef\u00a0#0");
+  });
+
+  it("never takes away a verified Seedelf's line where the name's place doesn't show its last sixteen", () => {
+    // A user's own name for the conversation: the tag and the short name are said under it, verified.
+    expect(label({ role: "responder", to: MINE, revealed: { name: LOOKALIKE, at: 1 }, name: "Work" }, CONTACTS).detail).toEqual([
+      "Alice B",
+      "Verified Seedelf 5eed0e1f…aaaabbbbccccdddd\u00a0#0",
+      "Wrote to your Seedelf web-wallet (5eed0e1f…1111222233334444\u00a0#0)",
+    ]);
+    expect(verifiedBesideTail({ role: "responder", revealed: { name: LOOKALIKE, at: 1 }, name: "Work" }, CONTACTS)).toBe(false);
+    // The side that wrote first: its Seedelf is the one it wrote to, never "verified".
+    expect(verifiedBesideTail({ role: "initiator", handle: ALICE }, undefined)).toBe(false);
+  });
+
+  it("finds each short name, and each last sixteen alone, in the wallet's words, and nothing else", () => {
+    const found = (text: string) => [...text.matchAll(SEEDELF_ID_IN_TEXT)].map((m) => m[0]);
+    expect(found("Your contact · 5eed0e1f…0123456789abcdef\u00a0#0")).toEqual(["5eed0e1f…0123456789abcdef\u00a0#0"]);
+    expect(found(revealVerifiedText(LOOKALIKE, CONTACTS))).toEqual(["5eed0e1f…aaaabbbbccccdddd\u00a0#0"]);
+    expect(found("…aaaabbbbccccdddd\u00a0#12 and 5eed0e1f…0123456789abcdef")).toEqual(["…aaaabbbbccccdddd\u00a0#12", "5eed0e1f…0123456789abcdef"]);
+    expect(found("Wrote to your Seedelf web-wallet")).toEqual([]);
+    expect(found("…0123456789abcde")).toEqual([]);
   });
 });
 

@@ -279,27 +279,35 @@ export function continuedName(
  * to (verified by its proof); and what it continues, verified or only said. `titleOf` names the conversation continued,
  * where it has a name to give; with none, the sentence says "an earlier conversation" whole (i18n#2). A request's row
  * says what it continues first (`continuesFirst`), where its one line would cut it off (screens#14).
+ *
+ * The Seedelf's last sixteen and index are said once: where the name's place already shows them (`conversationTail`),
+ * no line under it says them again, and a verified Seedelf's "Verified on the chain" goes beside them
+ * (`verifiedBesideTail`) instead of a line that named it a second time. Which of the user's own Seedelfs a stranger
+ * wrote to is said by its tag alone where no other of theirs reads the same (`ownNamed`, with `own`, the wallet's
+ * Seedelfs): its proof already says it's theirs.
  */
 export function conversationDetail(
   c: Pick<MessagingConversation, "role" | "handle" | "to" | "continues" | "name" | "revealed">,
   contacts: readonly Contact[] | undefined,
   titleOf: (cid: string) => string | undefined,
-  { continuesFirst = false }: { continuesFirst?: boolean } = {},
+  { continuesFirst = false, own }: { continuesFirst?: boolean; own?: readonly string[] } = {},
 ): string[] {
   // A name the user gave stands over §7's label, which is still said under it: the name is theirs, the label the
   // protocol's.
   const lines: string[] = c.name ? [labelOf(c, contacts)] : [];
+  const tailShown = conversationTail(c, contacts) !== undefined;
   if (c.role === "initiator" && c.handle) {
     const shown = seedelfShown(c.handle, contacts);
-    lines.push(shown.contact !== undefined ? t("messages.privacy.yourContact", { short: shown.short }) : shown.short);
+    if (shown.contact !== undefined) lines.push(t("messages.privacy.yourContact", { short: shown.short }));
+    else if (!tailShown) lines.push(shown.short);
   } else {
-    if (c.revealed) {
+    if (c.revealed && !tailShown) {
       const shown = seedelfShown(c.revealed.name, contacts);
       lines.push(
         t(shown.contact !== undefined ? "messages.privacy.verifiedContact" : "messages.privacy.verifiedSeedelf", { name: shown.short }),
       );
     }
-    if (c.to) lines.push(t("messages.privacy.wroteTo", { name: ownShown(c.to) }));
+    if (c.to) lines.push(t("messages.privacy.wroteTo", { name: ownNamed(c.to, own) }));
   }
   if (c.continues) {
     const name = titleOf(c.continues.cid);
@@ -402,6 +410,43 @@ export function ownShown(name: string): string {
   const short = shortCounterparty(name);
   return tag ? `${tag} (${short})` : short;
 }
+
+/**
+ * Which of the user's own Seedelfs a stranger wrote to, as a conversation's lines name it: its tag alone, where it's
+ * one of `own` (the wallet's Seedelfs, `MessagingOverview.seedelfs`) and no other of them has a tag that reads the same,
+ * lookalike letters and case folded (`nameSkeleton`); else as `ownShown` does, with its short name. The proof already
+ * says it's the user's (protocol.md §7's `to`), so a tag can only be mistaken for another of theirs. With no list of
+ * them yet, or a Seedelf not on it, the short name stays.
+ */
+export function ownNamed(name: string, own: readonly string[] | undefined): string {
+  const tag = seedelfLabel(name);
+  if (!tag || !own?.includes(name)) return ownShown(name);
+  const looks = nameSkeleton(tag);
+  const alike = own.some((other) => {
+    if (other === name) return false;
+    const otherTag = seedelfLabel(other);
+    return otherTag !== undefined && nameSkeleton(otherTag) === looks;
+  });
+  return alike ? ownShown(name) : tag;
+}
+
+/**
+ * Whether a conversation's header says "Verified on the chain" beside its Seedelf's last sixteen and index: the other
+ * side showed it and it verified (protocol.md §7's "Verified ⟨Seedelf⟩"), and the name's place shows those sixteen
+ * (`conversationTail`), so no line under it names the Seedelf again (`conversationDetail`).
+ */
+export function verifiedBesideTail(
+  c: Pick<MessagingConversation, "role" | "handle" | "name" | "revealed">,
+  contacts: readonly Contact[] | undefined,
+): boolean {
+  return c.role === "responder" && c.revealed !== undefined && conversationTail(c, contacts) !== undefined;
+}
+
+/**
+ * A Seedelf's short name, or its last sixteen and index alone, wherever the wallet's own words carry one (a header's
+ * line, a reveal's notice): what `IdText` sets in the same type as the name's place sets them. Never a message's text.
+ */
+export const SEEDELF_ID_IN_TEXT = /(?:5eed0e1f)?…[0-9a-f]{16}(?: #[0-9]{1,3})?/gi;
 
 /** The first letter a row's round mark shows: the name's, or a question mark for an unknown sender. */
 export function initialOf(title: string, known: boolean): string {

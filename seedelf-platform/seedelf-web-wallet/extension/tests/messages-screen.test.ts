@@ -74,6 +74,11 @@ const button = (root: FakeNode, text: string) => {
   return found[0]!;
 };
 const classes = (e: FakeElement) => (e.getAttribute("class") ?? "").split(/\s+/);
+/** Whether the list's line `id` is a row of the list's one box of warnings (a warning callout). */
+const inWarnings = (root: FakeNode, id: string) => {
+  const box = one(root, "messages-notices");
+  return classes(box).includes("callout--warn") && elements(box).includes(one(root, id));
+};
 
 /** The worker's broadcast that the network's messages changed. */
 async function changed() {
@@ -577,19 +582,30 @@ describe("a tag that reads as a contact's name (S2, screens#3)", () => {
     // The stranger's header: no "your contact", and the shared name said.
     click(sRow!);
     await answer("messaging-thread", threadOf(stranger, [verified]));
+    // Its last sixteen are said once, beside the tag, with "Verified on the chain" beside them: no line under them names
+    // the Seedelf again (the owner, 2026-12-03).
     expect(byTest(container, "thread-detail").map((e) => e.textContent)).toEqual([
-      "Verified Seedelf 5eed0e1f…aaaabbbbccccdddd\u00a0#0",
       "Wrote to your Seedelf web-wallet (5eed0e1f…1111222233334444\u00a0#0)",
     ]);
+    expect(one(container, "thread-verified").textContent).toBe("Verified on the chain");
     expect(one(container, "thread-shared-name").textContent).toBe("Another Seedelf has this name too, in your contacts or another conversation.");
-    // The header's name is the tag, its last sixteen on a line under it, as the list's row has them.
+    // The header's name is the tag, its last sixteen on a line under it, as the list's row has them, and the verified
+    // mark on that line.
     expect(one(container, "thread-name").textContent).toBe("Alice B");
     expect(one(container, "thread-tail").textContent).toBe("…aaaabbbbccccdddd\u00a0#0");
-    expect(classes(one(container, "thread-tail").parentNode as FakeElement)).toContain("thread__name--stacked");
-    // Narrow, the name and the lines sit under the row of buttons, across the pane (screens#14).
+    const idRow = one(container, "thread-tail").parentNode as FakeElement;
+    expect(classes(idRow)).toContain("thread__idrow");
+    expect(elements(idRow)).toContain(one(container, "thread-verified"));
+    // The short name in a line is set in the type the tail is: one name never in two (the owner, 2026-12-03).
+    const wrote = one(container, "thread-detail");
+    expect(elements(wrote).find((e) => classes(e).includes("mono-id"))?.textContent).toBe("5eed0e1f…1111222233334444\u00a0#0");
+    // The mark is the stranger's Seedelf's own picture, never a letter.
+    expect(byTest(container, "seedelf-mark").length).toBeGreaterThan(0);
+    // Narrow, the mark, the name and the lines sit under the row of buttons, across the pane (screens#14).
     const details = elements(container).find((e) => classes(e).includes("thread__details"))!;
-    expect(details.textContent).toContain("Verified Seedelf");
+    expect(details.textContent).toContain("Verified on the chain");
     expect(elements(details).some((e) => e.getAttribute("data-testid") === "thread-tail")).toBe(true);
+    expect(elements(details).some((e) => e.getAttribute("data-testid") === "seedelf-mark")).toBe(true);
     click(labelled(container, "Back")[0]!);
     // The contact's: says it's one, and nothing shared.
     click(byTest(container, "messages-conversation")[1]!);
@@ -597,6 +613,7 @@ describe("a tag that reads as a contact's name (S2, screens#3)", () => {
     expect(byTest(container, "thread-detail").map((e) => e.textContent)).toEqual(["Your contact · 5eed0e1f…0123456789abcdef\u00a0#0"]);
     expect(byTest(container, "thread-shared-name")).toHaveLength(0);
     expect(byTest(container, "thread-tail")).toHaveLength(0);
+    expect(byTest(container, "thread-verified")).toHaveLength(0);
     act(() => root.unmount());
   });
 
@@ -612,7 +629,9 @@ describe("a tag that reads as a contact's name (S2, screens#3)", () => {
     await answer("messaging-thread", threadOf(untagged, []));
     expect(one(container, "thread-tail").textContent).toBe("…eeeeffff00001111\u00a0#0");
     expect(byTest(container, "thread-name")).toHaveLength(0);
-    expect(classes(one(container, "thread-tail").parentNode as FakeElement)).not.toContain("thread__name--stacked");
+    // It's the heading itself, and no line under it says it again.
+    expect((one(container, "thread-tail").parentNode as FakeElement).localName).toBe("h2");
+    expect(byTest(container, "thread-detail")).toHaveLength(0);
     act(() => root.unmount());
   });
 });
@@ -652,7 +671,7 @@ describe("the list's states (S4)", () => {
     const both = await mount(overviewOf([], { dropped: 2, droppedUnread: 5 }));
     expect(one(both.container, "messages-dropped-text").textContent).toBe("2 messages couldn't be kept. Deleting a conversation makes room.");
     expect(one(both.container, "messages-dropped-unread-text").textContent).toBe("5 messages were dropped before they could be read.");
-    expect(classes(one(both.container, "messages-dropped-unread"))).toContain("callout--warn");
+    expect(inWarnings(both.container, "messages-dropped-unread")).toBe(true);
     act(() => both.root.unmount());
     const alone = await mount(overviewOf([], { droppedUnread: 1 }));
     expect(one(alone.container, "messages-dropped-unread-text").textContent).toBe("1 message was dropped before it could be read.");
@@ -686,7 +705,7 @@ describe("the list's states (S4)", () => {
     expect(one(held.container, "messages-day-read").textContent).toBe(
       `This connection has read its share for the day: new messages wait until ${when}. You can still send.`,
     );
-    expect(classes(one(held.container, "messages-day-read"))).toContain("callout--warn");
+    expect(inWarnings(held.container, "messages-day-read")).toBe(true);
     expect(byTest(held.container, "messages-offline")).toHaveLength(0);
     act(() => held.root.unmount());
     // Past its time, or with Messages off: nothing said.
@@ -1407,7 +1426,7 @@ describe("round 5: the list's lines and their presses (fix A, fix B, round 4's #
     expect(one(ahead.container, "messages-paused").textContent).toBe(
       `Messages are paused. An update of Seedelf Wallet is on its way. The server is asked again at ${momentOf(askAt)}.`,
     );
-    expect(classes(one(ahead.container, "messages-paused"))).toContain("callout--warn");
+    expect(inWarnings(ahead.container, "messages-paused")).toBe(true);
     // Saying it asks nothing: a line is drawn, no request made.
     expect(pending()).toEqual([]);
     act(() => ahead.root.unmount());
@@ -1706,5 +1725,88 @@ describe("round 5: the composer under padding", () => {
       const named = Object.entries(words).filter(([k, v]) => k.startsWith("messages.") && /\b512\b|2[.,\s]?048|32[.,\s]?768/.test(v));
       expect(named, code).toEqual([]);
     }
+  });
+});
+
+// The second front-end pass (the owner, 2026-12-03): a Seedelf's own picture in the mark's place, the list's warnings in
+// one box, Show my Seedelf as a button, and the switch named for what it is.
+describe("the second pass on the screens (the owner, 2026-12-03)", () => {
+  const marks = (root: FakeNode) => byTest(root, "seedelf-mark");
+  const letters = (root: FakeNode) => elements(root).filter((e) => classes(e).includes("convo__mark") && e.localName === "span").map((e) => e.textContent);
+
+  it("draws each known Seedelf's own picture in the list, a letter for a name with no Seedelf, and ? for an unknown sender", async () => {
+    const wrote = conversation({ cid: "a", role: "initiator", handle: ALICE });
+    const shown = conversation({ cid: "s", role: "responder", to: MINE, revealed: { name: LOOKALIKE, at: now } });
+    const named = conversation({ cid: "n", role: "responder", to: MINE, name: "Swap" });
+    const stranger = conversation({ cid: "u", role: "responder", to: MINE });
+    const { container, root } = await mount(overviewOf([wrote, shown, named, stranger]));
+    const rows = byTest(container, "messages-conversation");
+    expect(rows.map((r) => marks(r).length)).toEqual([1, 1, 0, 0]);
+    expect(letters(rows[2]!)).toEqual(["S"]);
+    expect(letters(rows[3]!)).toEqual(["?"]);
+    // Two Seedelfs, two pictures: never the same drawing for both.
+    const drawn = (r: FakeElement) => elements(marks(r)[0]!).map((e) => `${e.getAttribute("x")},${e.getAttribute("y")},${e.getAttribute("fill")}`).join(" ");
+    expect(drawn(rows[0]!)).not.toBe(drawn(rows[1]!));
+    // Decorative: the name beside it is what's said.
+    expect(marks(rows[0]!)[0]!.getAttribute("aria-hidden")).toBe("true");
+    act(() => root.unmount());
+  });
+
+  it("puts the list's warnings in one box, a row each, in the order they were said, each with its own Dismiss or Turn off", async () => {
+    const { container, root } = await mount(
+      overviewOf([], { full: true, dropped: 2, droppedUnread: 1, clockOff: 2, gapAt: now - 3600_000, alsoOn: ["mainnet"] }),
+    );
+    const box = one(container, "messages-notices");
+    expect(classes(box)).toContain("callout--warn");
+    expect(byTest(container, "messages-notices")).toHaveLength(1);
+    const rows = ["messages-full", "messages-dropped", "messages-dropped-unread", "messages-clock", "messages-gap", "messages-also-on"];
+    const inBox = elements(box).map((e) => e.getAttribute("data-testid"));
+    expect(rows.map((id) => inBox.indexOf(id)), rows.join(" < ")).toSatisfy((p: number[]) => p.every((x, i) => x >= 0 && (i === 0 || x > p[i - 1]!)));
+    expect(button(one(container, "messages-also-on"), "Turn off")).toBeDefined();
+    expect(one(container, "messages-dropped-dismiss").textContent).toBe("Dismiss");
+    expect(one(container, "messages-dropped-seen").textContent).toBe("Dismiss");
+    expect(one(container, "messages-clock-dismiss").textContent).toBe("Dismiss");
+    act(() => root.unmount());
+    // With nothing to say, no box.
+    const quiet = await mount(overviewOf([]));
+    expect(byTest(quiet.container, "messages-notices")).toHaveLength(0);
+    act(() => quiet.root.unmount());
+  });
+
+  it("names the switch for what it is, whichever way it's set", async () => {
+    for (const on of [true, false]) {
+      const { container, root } = await mount(overviewOf([], { on }));
+      const label = elements(container).find((e) => e.getAttribute("id") === one(container, "messages-switch").getAttribute("aria-labelledby"));
+      expect(label?.textContent).toBe("Use Messages");
+      act(() => root.unmount());
+    }
+  });
+
+  it("offers Show my Seedelf as a button with its shield, never a link", async () => {
+    const answered = conversation({ cid: "c1", role: "initiator", handle: ALICE });
+    const { container, root } = await openThread(answered, [{ id: 1, dir: "in", at: now, text: "hi!" }], { seedelfs: [MINE] });
+    const reveal = one(container, "thread-reveal");
+    expect(classes(reveal)).toContain("secondary");
+    expect(classes(reveal)).not.toContain("link");
+    expect(elements(reveal).some((e) => e.localName === "svg")).toBe(true);
+    expect(reveal.textContent).toBe("Show my Seedelf");
+    act(() => root.unmount());
+  });
+
+  it("says which of the user's Seedelfs a stranger wrote to by its tag alone where it's the only one so named", async () => {
+    const stranger = conversation({ cid: "u", role: "responder", to: MINE });
+    const mine = { name: MINE, register: REGISTER, made: true, on: true };
+    const { container, root } = await openThread(stranger, [], {}, { overview: { seedelfs: [mine] } });
+    expect(byTest(container, "thread-detail").map((e) => e.textContent)).toEqual(["Wrote to your Seedelf web-wallet"]);
+    act(() => root.unmount());
+  });
+
+  it("draws each of the user's Seedelfs' pictures on their page", async () => {
+    const mine = (tag: string, on: boolean) => ({ name: nameOf(tag, "1111222233334444"), register: REGISTER, made: true, on });
+    const { container, root } = await mount(overviewOf([], { seedelfs: [mine("one", true), mine("two", false)] }));
+    click(one(container, "messages-seedelfs-open"));
+    const rows = byTest(container, "messages-seedelf");
+    expect(rows.map((r) => marks(r).length)).toEqual([1, 1]);
+    act(() => root.unmount());
   });
 });

@@ -4389,6 +4389,17 @@ button.dapp-tile:hover {
   color: var(--muted);
 }
 
+/* A Seedelf's own picture in the mark's place (components/SeedelfMark.tsx): its disc is drawn in it. */
+.seedelf-mark {
+  flex: none;
+  display: block;
+  border-radius: 50%;
+}
+
+.convo__mark--picture {
+  background: none;
+}
+
 .convo__text {
   display: flex;
   flex-direction: column;
@@ -4490,15 +4501,16 @@ button.dapp-tile:hover {
   min-height: 40px;
 }
 
-/* Narrow, Back and the buttons share the bar, and the name and the label's lines go under it, across the pane: beside
-   four buttons they broke anywhere in a 112 px column, and a tag's last sixteen had no room (screens#14). */
+/* Narrow, Back and the buttons share the bar, and the mark, the name and the label's lines go under it, across the
+   pane: beside four buttons they broke anywhere in a 112 px column, and a tag's last sixteen had no room (screens#14). */
 .thread__spacer {
   flex: 1;
 }
 
 .thread__details {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: var(--s3);
   padding: 0 var(--s1);
   min-width: 0;
 }
@@ -4518,13 +4530,6 @@ button.dapp-tile:hover {
   font-size: 15px;
   font-weight: 600;
   color: var(--text);
-}
-
-/* A tag over its last sixteen and index, as the list's row has them: the tag has the header's width. */
-.thread__name--stacked {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
 }
 
 /* The name takes the ellipsis, never its last sixteen and index (screens#4's rule, in the header). */
@@ -4550,6 +4555,25 @@ button.dapp-tile:hover {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
+}
+
+/* Under a tag, its last sixteen and index, and "Verified on the chain" beside them where the other side showed it
+   (messaging.ts verifiedBesideTail); the line breaks between the two, never inside either. */
+.thread__idrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--s2);
+  row-gap: 2px;
+}
+
+.thread__verified {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--accent);
+  white-space: nowrap;
 }
 
 .thread__name--alone {
@@ -4739,11 +4763,29 @@ button.dapp-tile:hover {
   font-size: 12.5px;
 }
 
-/* What the side that wrote first can do once answered, over the box: Show my Seedelf. Quiet, never a state. */
+/* What the side that wrote first can do once answered, over the box: Show my Seedelf, a small button with its shield
+   where the message is written. Never a state. */
 .thread__actions {
   display: flex;
-  justify-content: flex-end;
-  padding: 0 var(--s2);
+  justify-content: flex-start;
+  padding: 0 var(--s1);
+}
+
+.thread__action {
+  min-height: 30px;
+  gap: 6px;
+  padding: 0 var(--s3);
+  font-size: 12.5px;
+}
+
+.thread__action svg {
+  color: var(--accent);
+}
+
+/* While the emoji set is open over the box, Show my Seedelf's line goes from under it: at the box's left, its start
+   showed past the set's edge in a side panel. */
+.thread:has(.composer__emoji[aria-expanded="true"]) .thread__actions {
+  visibility: hidden;
 }
 
 /* A conversation's state over the box: no reply, can't continue, started again, a request. */
@@ -4834,8 +4876,8 @@ button.dapp-tile:hover {
 }
 
 /* The emoji button beside Send, and its set over the box (EmojiPicker): the system's own emoji, in its font. The set
-   is placed by the box's right edge, not the button's, so it covers the line over the box whole: by the button's, the
-   end of Show my Seedelf's link stuck out past it. */
+   is placed by the box's right edge, not the button's, and Show my Seedelf's line, at the box's left, goes from under
+   it while it's open (.thread__actions, above). */
 .emoji {
   flex: none;
 }
@@ -4967,6 +5009,22 @@ button.dapp-tile:hover {
   gap: var(--s3);
 }
 
+/* The list's warnings, a row each in one box (Messages.tsx ListPane's notices), a line between them. */
+.messages__notices {
+  display: flex;
+  flex-direction: column;
+}
+
+.messages__notice {
+  margin: 0;
+}
+
+.messages__notice + .messages__notice {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--warn-line);
+}
+
 /* A warning with its way out at its end (Dismiss, for messages dropped before they could be read): the words take the
    room, the button keeps its own and never wraps. */
 .callout__row {
@@ -5009,4 +5067,10 @@ button.dapp-tile:hover {
 
 .messages__seedelf-name {
   overflow-wrap: anywhere;
+}
+
+/* A Seedelf's row on its page: its picture, its name and notes, its switch. */
+.messages__seedelf {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
 }

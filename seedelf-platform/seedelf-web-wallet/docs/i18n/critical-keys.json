@@ -290,6 +290,7 @@
   "messages.privacy.saysContinuesEarlier",
   "messages.privacy.unlock",
   "messages.privacy.verifiedContact",
+  "messages.privacy.verifiedOnChain",
   "messages.privacy.verifiedSeedelf",
   "messages.privacy.wroteTo",
   "messages.privacy.yourContact",
