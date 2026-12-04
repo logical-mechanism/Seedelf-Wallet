@@ -3499,6 +3499,7 @@
   "messages.seedelfs": "Tus Seedelfs",
   "messages.seedelfsTaking": "recibiendo mensajes: {{on}} de {{total}}",
   "messages.seedelfsNone": "Un Seedelf recibe mensajes cuando lo activas abajo: hasta entonces, nadie puede escribirte primero.",
+  "messages.seedelfsOff": "Ninguno de tus Seedelfs recibe mensajes, así que nadie puede escribirte primero.",
   "messages.privacy.notRestored": "Las conversaciones no se restauran con la frase de recuperación.",
   "messages.clear": "Empezar Mensajes de nuevo",
   "messages.clearTitle": "¿Empezar Mensajes de nuevo en {{network}}?",

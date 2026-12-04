@@ -3107,6 +3107,7 @@
   "messages.seedelfs": "machine",
   "messages.seedelfsTaking": "machine",
   "messages.seedelfsNone": "machine",
+  "messages.seedelfsOff": "machine",
   "messages.privacy.notRestored": "machine",
   "messages.clear": "machine",
   "messages.clearTitle": "machine",

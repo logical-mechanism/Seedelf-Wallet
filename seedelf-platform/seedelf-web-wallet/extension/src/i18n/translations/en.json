@@ -3315,6 +3315,7 @@
   "messages.seedelfs": "Your Seedelfs",
   "messages.seedelfsTaking": "taking messages: {{on}} of {{total}}",
   "messages.seedelfsNone": "A Seedelf takes messages once you turn it on below: until then, no one can write to you first.",
+  "messages.seedelfsOff": "None of your Seedelfs takes messages, so no one can write to you first.",
   "messages.privacy.notRestored": "Conversations aren't restored with the recovery phrase.",
   "messages.clear": "Start Messages again",
   "messages.clearTitle": "Start Messages again on {{network}}?",

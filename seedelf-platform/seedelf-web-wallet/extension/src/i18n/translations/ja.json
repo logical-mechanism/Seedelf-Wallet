@@ -3131,6 +3131,7 @@
   "messages.seedelfs": "あなたの Seedelf",
   "messages.seedelfsTaking": "メッセージ受け取り中: {{total}} 件中 {{on}} 件",
   "messages.seedelfsNone": "Seedelf は下でオンにすると、メッセージを受け取ります。それまでは、誰もあなたに最初のメッセージを送れません。",
+  "messages.seedelfsOff": "メッセージを受け取る Seedelf がないため、誰もあなたに最初のメッセージを送れません。",
   "messages.privacy.notRestored": "会話はリカバリーフレーズでは復元されません。",
   "messages.clear": "メッセージを最初からやり直す",
   "messages.clearTitle": "{{network}} のメッセージを最初からやり直しますか？",
