@@ -3527,6 +3527,7 @@
   "messages.write": "machine",
   "messages.reply": "machine",
   "messages.firstMessage": "machine",
+  "messages.emoji": "exact-reuse",
   "messages.firstTakes": "machine",
   "messages.warn.ownSeedelf": "machine",
   "messages.offWaits": "machine",

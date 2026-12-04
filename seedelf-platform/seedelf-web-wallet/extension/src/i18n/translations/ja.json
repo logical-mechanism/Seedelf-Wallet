@@ -3180,6 +3180,7 @@
   "messages.write": "メッセージ",
   "messages.reply": "返信",
   "messages.firstMessage": "最初のメッセージ",
+  "messages.emoji": "絵文字",
   "messages.firstTakes": "最初のメッセージは、送信前に数秒の計算が必要で、ときにはずっと長くかかります。",
   "messages.warn.ownSeedelf": "それはあなた自身の Seedelf です。",
   "messages.offWaits": "メッセージはオフです。書いた内容は、オンにするまで送信を待ちます。",

@@ -4788,6 +4788,7 @@ button.dapp-tile:hover {
 }
 
 .composer {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: var(--s2);
@@ -4830,6 +4831,60 @@ button.dapp-tile:hover {
 .composer__send:disabled {
   background: var(--surface-hover);
   color: var(--muted);
+}
+
+/* The emoji button beside Send, and its set over the box (EmojiPicker): the system's own emoji, in its font. The set
+   is placed by the box's right edge, not the button's, so it covers the line over the box whole: by the button's, the
+   end of Show my Seedelf's link stuck out past it. */
+.emoji {
+  flex: none;
+}
+
+.composer__emoji {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--muted);
+  transition: color 120ms, background-color 120ms;
+}
+
+.composer__emoji:hover:not(:disabled),
+.composer__emoji[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.emoji__grid {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--s2));
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(8, 34px);
+  gap: 2px;
+  padding: var(--s2);
+  /* Opaque, as the suggestion menu's: --surface is see-through, and Show my Seedelf's link showed through it. */
+  background: var(--menu);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+}
+
+.emoji__pick {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-sm);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.emoji__pick:hover,
+.emoji__pick:focus-visible {
+  background: var(--surface-hover);
 }
 
 .composer__count {

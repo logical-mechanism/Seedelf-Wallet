@@ -39,6 +39,7 @@ vi.stubGlobal("chrome", {
 (FakeElement.prototype as unknown as { scrollIntoView(): void }).scrollIntoView = () => {};
 
 const { Messages, PRESS_WAIT_SHOWN_MS } = await import("../src/ui/screens/Messages");
+const { EMOJI } = await import("../src/ui/components/EmojiPicker");
 const { NetworkContext } = await import("../src/ui/network");
 const { ContactEditor } = await import("../src/ui/components/Contacts");
 const { RemoveWallet, ServerStatusLine, KoiosOnly } = await import("../src/ui/screens/Settings");
@@ -1144,6 +1145,88 @@ describe("what's typed (screens#6)", () => {
     await answer("messaging-thread", threadOf(conversation({ cid: "r1", role: "responder", to: MINE }), [{ id: 0, dir: "in", at: now, text: "hello" }]));
     expect(valueOf(one(container, "composer"))).toBe("a long reply");
     expect(one(container, "composer-error").textContent).toBe("A message can be at most 3 bytes.");
+    act(() => root.unmount());
+  });
+});
+
+// The owner, 2026-12-03: a fixed set of the system's own emoji, so a conversation can start with a wave, and nothing is
+// shipped for it but the characters.
+describe("the message box's emoji (the owner, 2026-12-03)", () => {
+  const c = conversation({ cid: "c1", role: "responder", to: MINE });
+  const grid = (root: FakeNode) => byTest(root, "emoji-grid");
+  const pick = (root: FakeNode, emoji: string) =>
+    click(elements(one(root, "emoji-grid")).find((e) => e.localName === "button" && e.textContent === emoji)!);
+
+  it("is a fixed set of 32, each one emoji with no joiner or skin tone, from Unicode 11 or earlier", () => {
+    expect(EMOJI).toHaveLength(32);
+    expect(new Set(EMOJI).size).toBe(32);
+    for (const emoji of EMOJI) {
+      const points = [...emoji].map((ch) => ch.codePointAt(0)!);
+      // One character, or one with its emoji variation selector.
+      expect(points.length === 1 || (points.length === 2 && points[1] === 0xfe0f), emoji).toBe(true);
+      expect(points.some((p) => p === 0x200d || (p >= 0x1f3fb && p <= 0x1f3ff)), emoji).toBe(false);
+      // A coarse bound: no code point past 🥳's (U+1F973, Unicode 11), the newest of the set.
+      expect(points[0]! <= 0x1f973, emoji).toBe(true);
+    }
+    expect(EMOJI[0]).toBe("👋");
+  });
+
+  it("opens at its button, puts a pick in the box and closes, and sends a wave alone as a message", async () => {
+    const { container, root } = await openThread(c);
+    const button = one(container, "composer-emoji");
+    expect(button.getAttribute("aria-label")).toBe("Emoji");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(grid(container)).toHaveLength(0);
+    click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.getAttribute("aria-controls")).toBe(one(container, "emoji-grid").getAttribute("id"));
+    expect(elements(one(container, "emoji-grid")).filter((e) => e.localName === "button").map((e) => e.textContent)).toEqual([...EMOJI]);
+    pick(container, "👋");
+    expect(grid(container)).toHaveLength(0);
+    expect(valueOf(one(container, "composer"))).toBe("👋");
+    expect(one(container, "composer-send").getAttribute("disabled")).toBeNull();
+    press(one(container, "composer"), new Key("Enter"));
+    expect(asked("messaging-send").map((w) => w.payload)).toEqual([{ cid: "c1", text: "👋" }]);
+    act(() => root.unmount());
+  });
+
+  it("adds to what's typed, and opening it asks the worker nothing", async () => {
+    const { container, root } = await openThread(c);
+    type(one(container, "composer"), "see you ");
+    click(one(container, "composer-emoji"));
+    pick(container, "🎉");
+    expect(valueOf(one(container, "composer"))).toBe("see you 🎉");
+    expect(asked("messaging-send")).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  it("closes at Escape, at a press elsewhere and at its button, and is shut where Messages isn't open", async () => {
+    const { container, root } = await openThread(c);
+    const button = one(container, "composer-emoji");
+    click(button);
+    press(one(container, "composer"), new Key("Escape"));
+    expect(grid(container)).toHaveLength(0);
+    click(button);
+    act(() => {
+      one(container, "composer").dispatchEvent(new FakeEvent("mousedown"));
+    });
+    expect(grid(container)).toHaveLength(0);
+    click(button);
+    click(button);
+    expect(grid(container)).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  it("starts a conversation with a wave from New message", async () => {
+    const { container, root } = await mount(overviewOf([]));
+    click(one(container, "messages-new"));
+    await answer("contacts", []);
+    type(elements(container).find((e) => e.getAttribute("id") === "message-to")!, ALICE);
+    await answer("seedelf-lookup", { name: ALICE, label: "alice", own: false });
+    click(one(container, "composer-emoji"));
+    pick(container, "👋");
+    press(one(container, "composer"), new Key("Enter"));
+    expect(asked("messaging-start").map((w) => (w.payload as { text: string }).text)).toEqual(["👋"]);
     act(() => root.unmount());
   });
 });

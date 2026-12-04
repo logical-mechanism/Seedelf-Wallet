@@ -3367,6 +3367,7 @@
   "messages.write": "Message",
   "messages.reply": "Reply",
   "messages.firstMessage": "First message",
+  "messages.emoji": "Emoji",
   "messages.firstTakes": "A first message takes several seconds of work before it's sent, sometimes much longer.",
   "messages.warn.ownSeedelf": "That's your own Seedelf.",
   "messages.offWaits": "Messages are off: what you write waits until you turn them on.",

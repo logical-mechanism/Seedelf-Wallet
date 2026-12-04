@@ -47,6 +47,7 @@ import {
 import { call } from "../background";
 import { Callout } from "../components/Callout";
 import { ContactEditor, useContacts } from "../components/Contacts";
+import { EmojiPicker } from "../components/EmojiPicker";
 import {
   BackIcon,
   CheckIcon,
@@ -2122,7 +2123,8 @@ function NewMessagePane({
  * conversation's keeps it; a send that comes back clears only what it sent, never what was typed since (screens#6).
  * One send at a time: a press while one runs is dropped, and one that waits while Messages read or post (O8) says so on
  * its button and under the box, its text still in it. Never spell-checked: what's typed stays on the device until it's
- * sealed (privacy.md).
+ * sealed (privacy.md). An emoji picked goes in where the caret was, and the caret after it, with the box focused again so
+ * Enter sends it: a wave alone is a first message like any other.
  */
 export function Composer({
   text,
@@ -2161,13 +2163,29 @@ export function Composer({
   const over = maxBytes !== undefined && bytes > maxBytes;
   const near = maxBytes !== undefined && bytes > maxBytes * 0.8;
   const can = !!text.trim() && !over && !busy && !disabled && !closed;
+  // Where the caret goes once a picked emoji is in the text.
+  const caret = useRef<number | undefined>(undefined);
 
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    if (caret.current !== undefined) {
+      el.setSelectionRange?.(caret.current, caret.current);
+      caret.current = undefined;
+    }
   }, [text]);
+
+  function pick(emoji: string) {
+    const el = box.current;
+    // The box keeps its selection while the picker has the focus; one never set is the text's end.
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? start;
+    caret.current = start + emoji.length;
+    onText(text.slice(0, start) + emoji + text.slice(end));
+    el?.focus();
+  }
 
   async function send() {
     if (!can || sendingNow.current) return;
@@ -2230,6 +2248,7 @@ export function Composer({
           disabled={closed || undefined}
           data-testid="composer"
         />
+        <EmojiPicker onPick={pick} disabled={closed} />
         <button
           type="submit"
           className="composer__send"

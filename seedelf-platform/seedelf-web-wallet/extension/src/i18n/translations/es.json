@@ -3554,6 +3554,7 @@
   "messages.write": "Mensaje",
   "messages.reply": "Responder",
   "messages.firstMessage": "Primer mensaje",
+  "messages.emoji": "Emoji",
   "messages.firstTakes": "Un primer mensaje requiere varios segundos de trabajo antes de enviarse, a veces mucho más.",
   "messages.warn.ownSeedelf": "Ese es tu propio Seedelf.",
   "messages.offWaits": "Los Mensajes están desactivados: lo que escribas espera hasta que los actives.",

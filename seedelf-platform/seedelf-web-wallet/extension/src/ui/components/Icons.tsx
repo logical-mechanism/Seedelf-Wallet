@@ -1,7 +1,7 @@
 // Inline icons, copied from Lucide (lucide-static 1.48.0): only the ones the
 // wallet uses, each under its Lucide name. Lucide is ISC, and some icons
 // (arrow-down-left, check, chevron-left, chevron-right, external-link, info,
-// lock, log-in, log-out, search, trash-2, x) come from Feather, MIT. Both notices ship in the
+// lock, log-in, log-out, search, smile, trash-2, x) come from Feather, MIT. Both notices ship in the
 // extension as licenses/lucide-ISC.txt.
 
 import type { ReactNode } from "react";
@@ -409,6 +409,16 @@ export const SwapIcon = icon(
 
 /** message-circle: Seedelf Messaging. */
 export const MessageIcon = icon(<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />);
+
+/** smile: the message box's emoji. */
+export const SmileIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+    <line x1="9" x2="9.01" y1="9" y2="9" />
+    <line x1="15" x2="15.01" y1="9" y2="9" />
+  </>,
+);
 
 /** square-pen: a new message. */
 export const PenIcon = icon(
