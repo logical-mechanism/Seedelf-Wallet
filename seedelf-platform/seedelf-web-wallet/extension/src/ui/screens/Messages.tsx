@@ -29,6 +29,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type ReactElement,
   type ReactNode,
   type SetStateAction,
 } from "react";
@@ -43,6 +44,7 @@ import {
   type MessagingOverview,
   type MessagingSeedelf,
   type MessagingThread,
+  type Requests,
 } from "../../shared/rpc";
 import { call } from "../background";
 import { Callout } from "../components/Callout";
@@ -64,6 +66,7 @@ import {
 } from "../components/Icons";
 import { Modal } from "../components/Modal";
 import { RadioCards } from "../components/RadioCards";
+import { SeedelfMark } from "../components/SeedelfMark";
 import { pressedBack, useBrowserBack } from "../history";
 import {
   answeredAfterRestart,
@@ -83,12 +86,14 @@ import {
   ownShown,
   revealVerifiedText,
   rowWaiting,
+  SEEDELF_ID_IN_TEXT,
   seedelfOf,
   shareUsedUp,
   tagShared,
   tailIsName,
   timeOf,
   utf8Length,
+  verifiedBesideTail,
 } from "../messaging";
 import { useNetwork } from "../network";
 import { usePreferences } from "../preferences";
@@ -175,6 +180,9 @@ export function Messages({
   // beside it (wide), it closes.
   const seedelfs = overview?.seedelfs ?? [];
   const seedelfsShown = on && seedelfs.length > 0;
+  // The wallet's own Seedelfs' names: which of them a stranger wrote to is said by its tag alone where no other of
+  // them reads the same (messaging.ts `ownNamed`). None before the worker has read them.
+  const own = overview?.seedelfs?.map((s) => s.name);
   useEffect(() => {
     if (open?.kind === "seedelfs" && !seedelfsShown) setOpen(undefined);
   }, [open, seedelfsShown]);
@@ -210,6 +218,7 @@ export function Messages({
       onBack={onBack}
       onSwitched={setOverview}
       titleOf={titleOf}
+      own={own}
     />
   );
   const pane = open ? (
@@ -223,6 +232,7 @@ export function Messages({
         contacts={contacts}
         onContacts={setContacts}
         titleOf={titleOf}
+        own={own}
         others={titles.filter((x) => x.cid !== open.cid)}
         onBack={wide ? undefined : () => setOpen(undefined)}
         onOpen={(cid) => from(open)({ kind: "thread", cid })}
@@ -235,6 +245,7 @@ export function Messages({
         request={overview?.requests.find((r) => r.cid === open.cid)}
         on={on}
         titleOf={titleOf}
+        own={own}
         onBack={wide ? undefined : () => setOpen(undefined)}
         onAccepted={(draft) => {
           // Moved on meanwhile: the text and why are kept for the conversation, said when it's next opened.
@@ -375,6 +386,7 @@ function ListPane({
   onBack,
   onSwitched,
   titleOf,
+  own,
 }: {
   overview: MessagingOverview | undefined;
   error?: string;
@@ -385,6 +397,8 @@ function ListPane({
   onBack: () => void;
   onSwitched: (o: MessagingOverview) => void;
   titleOf: (cid: string) => string | undefined;
+  /** The wallet's own Seedelfs' names (`ownNamed`). */
+  own: readonly string[] | undefined;
 }) {
   const t = useT();
   const network = useNetwork();
@@ -423,6 +437,95 @@ function ListPane({
   const droppedUnread = overview?.droppedUnread ?? 0;
   const empty = overview && !overview.conversations.length && !overview.requests.length;
   const seedelfs = overview?.seedelfs ?? [];
+
+  // A warning's row with its way out at its end, the words taking the room: its press asks the worker and shows what
+  // it answers.
+  const withAction = (
+    testId: string,
+    text: string,
+    label: string,
+    which: string,
+    ask: () => Promise<MessagingOverview>,
+    actionId?: string,
+    key = testId,
+  ) => (
+    <div className="messages__notice callout__row" key={key} data-testid={testId}>
+      <span data-testid={`${testId}-text`}>{text}</span>
+      <button
+        type="button"
+        className="link callout__dismiss"
+        onClick={() => void press.run(async () => onSwitched(await ask()), which)}
+        disabled={press.busy}
+        {...(actionId ? { "data-testid": actionId } : {})}
+      >
+        <PressLabel waits={press.waits(which)}>{label}</PressLabel>
+      </button>
+    </div>
+  );
+  // Dismiss, the user's press alone, telling the worker what was seen (56e).
+  const dismissable = (testId: string, text: string, which: string, seen: Requests["messaging-seen"]["payload"], dismissId = `${testId}-dismiss`) =>
+    withAction(testId, text, t("messages.dismissDropped"), which, () => call("messaging-seen", seen), dismissId);
+  const row = (testId: string, text: string) => (
+    <p className="messages__notice" key={testId} data-testid={testId}>
+      {text}
+    </p>
+  );
+  const notices = [
+    // The relay's off switch (W15, fix A) stands in for "can't reach": it's on purpose, and an update is coming; with
+    // when the wallet next asks the server, where the worker gives it. Its 451, Messages not offered in this device's
+    // place, is held the same and said as that.
+    on &&
+      overview?.paused &&
+      row(
+        "messages-paused",
+        joinSentences([
+          t(overview.pausedHere ? "messages.warn.notHere" : "messages.warn.paused"),
+          askAt !== undefined && t("messages.warn.pausedAskAt", { when: momentOf(askAt) }),
+        ]),
+      ),
+    on && overview?.offline && row("messages-offline", t("messages.warn.offline")),
+    // The relay answered that this connection read its share for the day (W16): not "can't reach", and sending goes on.
+    on && dayRead !== undefined && row("messages-day-read", t("messages.warn.dayRead", { when: momentOf(dayRead) })),
+    overview?.full && row("messages-full", t("messages.warn.full")),
+    // Not kept for want of room: Dismiss (56e) says how many were seen, so the notice goes until more aren't kept.
+    overview?.dropped !== undefined &&
+      overview.dropped > 0 &&
+      dismissable("messages-dropped", t("messages.warn.dropped", { count: overview.dropped }), "seenKept", { dropped: overview.dropped }),
+    // Dropped unopened, more having come at once than the wallet takes (the 1.10.0 gate's f5): they may be anyone's,
+    // and deleting a conversation doesn't bring them back, so never the no-room words above. It goes at Dismiss alone,
+    // never by itself, since what was dropped is the wallet's envelopes, and nothing they are may start a request
+    // (round 4's #6).
+    droppedUnread > 0 &&
+      dismissable(
+        "messages-dropped-unread",
+        t("messages.warn.droppedUnread", { count: droppedUnread }),
+        "seen",
+        { droppedUnread },
+        "messages-dropped-seen",
+      ),
+    // As the last fresh post measured it: Dismiss (56e) hides it until a later one measures the clock off again.
+    overview?.clockOff !== undefined &&
+      dismissable(
+        "messages-clock",
+        t(overview.clockOff > 0 ? "messages.warn.clockAhead" : "messages.warn.clockBehind", { hours: clockHoursOf(overview.clockOff) }),
+        "seenClock",
+        { clock: true },
+      ),
+    on && gap !== undefined && row("messages-gap", t("messages.warn.gap", { when: momentOf(gap) })),
+    // The worker reads every network whose switch is on, whichever the wallet shows (call 9): said, with the way to
+    // turn it off from here (docs-claims#3).
+    ...(overview?.alsoOn ?? []).map((other) =>
+      withAction(
+        "messages-also-on",
+        t("messages.warn.alsoOn", { network: NETWORKS[other].label }),
+        t("messages.turnOff"),
+        `off:${other}`,
+        () => call("messaging-switch", { on: false, network: other }),
+        undefined,
+        `also-on:${other}`,
+      ),
+    ),
+  ].filter((n): n is ReactElement => !!n && typeof n === "object");
 
   return (
     <>
@@ -561,27 +664,12 @@ function ListPane({
           </div>
         )}
 
-        {/* The relay's off switch (W15, fix A) stands in for "can't reach": it's on purpose, and an update is coming;
-            with when the wallet next asks the server, where the worker gives it. Its 451, Messages not offered in this
-            device's place, is held the same and said as that. */}
-        {on && overview?.paused && (
-          <Callout tone="warn" testId="messages-paused">
-            {joinSentences([
-              t(overview.pausedHere ? "messages.warn.notHere" : "messages.warn.paused"),
-              askAt !== undefined && t("messages.warn.pausedAskAt", { when: momentOf(askAt) }),
-            ])}
-          </Callout>
-        )}
-        {on && overview?.offline && (
-          <Callout tone="warn" testId="messages-offline">
-            {t("messages.warn.offline")}
-          </Callout>
-        )}
-        {/* The relay answered that this connection read its share for the day (W16): not "can't reach", and sending
-            goes on. */}
-        {on && dayRead !== undefined && (
-          <Callout tone="warn" testId="messages-day-read">
-            {t("messages.warn.dayRead", { when: momentOf(dayRead) })}
+        {/* The list's warnings in one box, a row each, so three of them don't push the conversations off a side panel
+            (the owner, 2026-12-03): what holds every message back first, then what happened. Each row keeps its own
+            words and its own Dismiss. Try again, for Messages stopped on an error, stays a line of its own. */}
+        {notices.length > 0 && (
+          <Callout tone="warn" testId="messages-notices">
+            <div className="messages__notices">{notices}</div>
           </Callout>
         )}
         {overview?.stopped && (
@@ -602,88 +690,6 @@ function ListPane({
             </button>
           </StateLine>
         )}
-        {overview?.full && (
-          <Callout tone="warn" testId="messages-full">
-            {t("messages.warn.full")}
-          </Callout>
-        )}
-        {/* Not kept for want of room: Dismiss, the user's press alone, says how many were seen (56e), so the notice goes
-            until more aren't kept. */}
-        {overview?.dropped !== undefined && overview.dropped > 0 && (
-          <Callout tone="warn" testId="messages-dropped">
-            <span className="callout__row">
-              <span data-testid="messages-dropped-text">{t("messages.warn.dropped", { count: overview.dropped })}</span>
-              <button
-                type="button"
-                className="link callout__dismiss"
-                onClick={() => void press.run(async () => onSwitched(await call("messaging-seen", { dropped: overview.dropped })), "seenKept")}
-                disabled={press.busy}
-                data-testid="messages-dropped-dismiss"
-              >
-                <PressLabel waits={press.waits("seenKept")}>{t("messages.dismissDropped")}</PressLabel>
-              </button>
-            </span>
-          </Callout>
-        )}
-        {/* Dropped unopened, more having come at once than the wallet takes (the 1.10.0 gate's f5): they may be anyone's,
-            and deleting a conversation doesn't bring them back, so never the no-room words above. It goes at Dismiss,
-            the user's press alone, which tells the worker how many were seen: never by itself, since what was dropped
-            is the wallet's envelopes, and nothing they are may start a request (round 4's #6). */}
-        {droppedUnread > 0 && (
-          <Callout tone="warn" testId="messages-dropped-unread">
-            <span className="callout__row">
-              <span data-testid="messages-dropped-unread-text">{t("messages.warn.droppedUnread", { count: droppedUnread })}</span>
-              <button
-                type="button"
-                className="link callout__dismiss"
-                onClick={() => void press.run(async () => onSwitched(await call("messaging-seen", { droppedUnread })), "seen")}
-                disabled={press.busy}
-                data-testid="messages-dropped-seen"
-              >
-                <PressLabel waits={press.waits("seen")}>{t("messages.dismissDropped")}</PressLabel>
-              </button>
-            </span>
-          </Callout>
-        )}
-        {/* As the last fresh post measured it: Dismiss (56e) hides it until a later one measures the clock off again. */}
-        {overview?.clockOff !== undefined && (
-          <Callout tone="warn" testId="messages-clock">
-            <span className="callout__row">
-              <span data-testid="messages-clock-text">
-                {t(overview.clockOff > 0 ? "messages.warn.clockAhead" : "messages.warn.clockBehind", { hours: clockHoursOf(overview.clockOff) })}
-              </span>
-              <button
-                type="button"
-                className="link callout__dismiss"
-                onClick={() => void press.run(async () => onSwitched(await call("messaging-seen", { clock: true })), "seenClock")}
-                disabled={press.busy}
-                data-testid="messages-clock-dismiss"
-              >
-                <PressLabel waits={press.waits("seenClock")}>{t("messages.dismissDropped")}</PressLabel>
-              </button>
-            </span>
-          </Callout>
-        )}
-        {on && gap !== undefined && (
-          <Callout tone="warn" testId="messages-gap">
-            {t("messages.warn.gap", { when: momentOf(gap) })}
-          </Callout>
-        )}
-        {/* The worker reads every network whose switch is on, whichever the wallet shows (call 9): said, with the way
-            to turn it off from here (docs-claims#3). */}
-        {overview?.alsoOn?.map((other) => (
-          <StateLine key={other} testId="messages-also-on" text={t("messages.warn.alsoOn", { network: NETWORKS[other].label })}>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => void press.run(async () => onSwitched(await call("messaging-switch", { on: false, network: other })), `off:${other}`)}
-              disabled={press.busy}
-            >
-              <PressLabel waits={press.waits(`off:${other}`)}>{t("messages.turnOff")}</PressLabel>
-            </button>
-          </StateLine>
-        ))}
-
         {overview && overview.requests.length > 0 && (
           <div className="messages__group">
             <h2>{t("messages.requests", { count: overview.requests.length })}</h2>
@@ -710,7 +716,7 @@ function ListPane({
                             { role: "responder", ...(r.to ? { to: r.to } : {}), ...(r.continues ? { continues: r.continues } : {}) },
                             undefined,
                             titleOf,
-                            { continuesFirst: true },
+                            { continuesFirst: true, own },
                           ).join(" · ")}
                         </span>
                         <Unread count={r.unread} />
@@ -862,10 +868,11 @@ function SeedelfSwitches({
       </p>
       {seedelfs.some((s) => !s.made) && <p className="note">{t("messages.privacy.answerAtMade")}</p>}
       {seedelfs.map((s, i) => (
-        <div className="setting-row" key={keyOf(s)} data-testid="messages-seedelf">
+        <div className="setting-row messages__seedelf" key={keyOf(s)} data-testid="messages-seedelf">
+          <SeedelfMark name={s.name} size={32} />
           <span className="stack-tight">
             <span id={`${id}-${i}`} className="messages__seedelf-name">
-              {ownShown(s.name)}
+              <IdText text={ownShown(s.name)} />
             </span>
             {/* What the switch does, said to a screen reader with the Seedelf's name: on screen, the same under every
                 Seedelf of the page, it was read once too often (the owner, 2026-12-03). */}
@@ -918,6 +925,42 @@ function SeedelfSwitches({
       )}
     </div>
   );
+}
+
+/**
+ * A conversation's round mark: its Seedelf's own picture where the wallet knows the other side's Seedelf (`SeedelfMark`),
+ * else the first letter of the name the user gave it, else a question mark for an unknown sender. Decorative: the name
+ * beside it says who it is.
+ */
+function ConvoMark({ seedelf, title, known }: { seedelf?: string; title: string; known: boolean }) {
+  if (seedelf) return <SeedelfMark name={seedelf} className="convo__mark convo__mark--picture" />;
+  return (
+    <span className={known ? "convo__mark" : "convo__mark convo__mark--unknown"} aria-hidden="true">
+      {initialOf(title, known)}
+    </span>
+  );
+}
+
+/**
+ * The wallet's own words with a Seedelf's short name in them (a header's line, a reveal's notice): each short name, or
+ * last sixteen and index, set in the type the name's place sets them in, so one name never shows in two (the owner,
+ * 2026-12-03). Only ever the wallet's words: a message's text is shown as it is.
+ */
+function IdText({ text }: { text: string }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const match of text.matchAll(SEEDELF_ID_IN_TEXT)) {
+    const start = match.index ?? 0;
+    if (start > at) parts.push(text.slice(at, start));
+    parts.push(
+      <span key={start} className="mono-id">
+        {match[0]}
+      </span>,
+    );
+    at = start + match[0].length;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  return <>{parts}</>;
 }
 
 /** Messages not yet shown, as a count a screen reader says in words. */
@@ -995,9 +1038,7 @@ function ConversationRow({
     );
   return (
     <button type="button" className="convo" aria-current={current ? "true" : undefined} onClick={onOpen} data-testid="messages-conversation">
-      <span className={known ? "convo__mark" : "convo__mark convo__mark--unknown"} aria-hidden="true">
-        {initialOf(title, known)}
-      </span>
+      <ConvoMark seedelf={seedelf} title={title} known={known} />
       <span className="convo__text">
         <span className="convo__top">
           {tail && alone ? <span className="convo__tail convo__tail--name">{tail}</span> : <span className="convo__name">{title}</span>}
@@ -1023,15 +1064,17 @@ function ConversationRow({
  * A conversation's header: Back where the list isn't beside it, its mark and name, its §7 label; and, where the other
  * side's Seedelf is known (written to, or shown and verified), Copy and Save to contacts beside Rename and Delete. A name
  * that's a tag has its last sixteen and its output index under it, and a Seedelf with no tag has them as its name, as the
- * list's row does (screens#3, `tailIsName`). Narrow, with
- * Back, the name and the label's lines go under the row of buttons, across the pane: beside four buttons they broke
- * anywhere in a 112 px column, and the sixteen had no room (screens#14).
+ * list's row does (screens#3, `tailIsName`); a Seedelf the other side showed and the wallet verified says so beside them,
+ * so no line under them names it again (`verifiedBesideTail`). Narrow, with Back, the mark, the name and the label's
+ * lines go under the row of buttons, across the pane: beside four buttons they broke anywhere in a 112 px column, and
+ * the sixteen had no room (screens#14).
  */
 function PaneHead({
   title,
   tail,
   tailAlone = false,
   known,
+  verified = false,
   detail,
   shared,
   seedelf,
@@ -1046,10 +1089,12 @@ function PaneHead({
   /** `tail` is the whole name: the Seedelf has no tag (`tailIsName`). */
   tailAlone?: boolean;
   known: boolean;
+  /** The Seedelf the name's place shows was shown by the other side and verified (`verifiedBesideTail`). */
+  verified?: boolean;
   detail: string[];
   /** The tag reads as a contact's name or another conversation's (`tagShared`). */
   shared?: boolean;
-  /** The other side's Seedelf (asset name, hex), to copy. */
+  /** The other side's Seedelf (asset name, hex), to copy, and whose picture the mark is. */
   seedelf?: string;
   onBack?: () => void;
   /** Saves `seedelf` to the contacts; absent once it's one. */
@@ -1060,10 +1105,27 @@ function PaneHead({
   const t = useT();
   const id = useId();
   const [copied, setCopied] = useState(false);
+  const alone = !!tail && tailAlone;
+  const idRow =
+    (tail && !alone) || verified ? (
+      <span className="thread__idrow">
+        {tail && !alone && (
+          <span className="thread__tail" data-testid="thread-tail">
+            {tail}
+          </span>
+        )}
+        {verified && (
+          <span className="thread__verified" data-testid="thread-verified">
+            <ShieldIcon size={13} />
+            {t("messages.privacy.verifiedOnChain")}
+          </span>
+        )}
+      </span>
+    ) : null;
   const lines = [
     ...detail.map((line) => (
       <span key={line} className="thread__detail" data-testid="thread-detail">
-        {line}
+        <IdText text={line} />
       </span>
     )),
     shared && (
@@ -1072,25 +1134,24 @@ function PaneHead({
       </span>
     ),
   ].filter(Boolean);
-  const alone = !!tail && tailAlone;
-  const name = (
-    <h2 className={tail && !alone ? "thread__name thread__name--stacked" : "thread__name"} id={id}>
-      {alone ? (
-        <span className="thread__tail thread__tail--name" data-testid="thread-tail">
-          {tail}
-        </span>
-      ) : (
-        <span className="thread__title" data-testid="thread-name">
-          {title}
-        </span>
-      )}
-      {tail && !alone && (
-        <span className="thread__tail" data-testid="thread-tail">
-          {tail}
-        </span>
-      )}
-    </h2>
+  const who = (
+    <span className="thread__who">
+      <h2 className="thread__name" id={id}>
+        {alone ? (
+          <span className="thread__tail thread__tail--name" data-testid="thread-tail">
+            {tail}
+          </span>
+        ) : (
+          <span className="thread__title" data-testid="thread-name">
+            {title}
+          </span>
+        )}
+      </h2>
+      {idRow}
+      {lines}
+    </span>
   );
+  const mark = <ConvoMark seedelf={seedelf} title={title} known={known} />;
   return (
     <header className={onBack ? "thread__head thread__head--narrow" : "thread__head"}>
       <div className="thread__bar">
@@ -1108,19 +1169,13 @@ function PaneHead({
             <BackIcon />
           </button>
         )}
-        {/* Narrow, with Back, the list's mark isn't repeated: the name keeps the room beside four buttons. */}
-        {!onBack && (
-          <span className={known ? "convo__mark" : "convo__mark convo__mark--unknown"} aria-hidden="true">
-            {initialOf(title, known)}
-          </span>
-        )}
         {onBack ? (
           <span className="thread__spacer" />
         ) : (
-          <span className="thread__who">
-            {name}
-            {lines}
-          </span>
+          <>
+            {mark}
+            {who}
+          </>
         )}
         {seedelf && (
           <button
@@ -1178,8 +1233,8 @@ function PaneHead({
       </div>
       {onBack && (
         <div className="thread__details">
-          {name}
-          {lines}
+          {mark}
+          {who}
         </div>
       )}
     </header>
@@ -1194,6 +1249,7 @@ function ThreadPane({
   contacts,
   onContacts,
   titleOf,
+  own,
   others,
   onBack,
   onOpen,
@@ -1207,6 +1263,8 @@ function ThreadPane({
   contacts: Contact[] | undefined;
   onContacts: (contacts: Contact[]) => void;
   titleOf: (cid: string) => string | undefined;
+  /** The wallet's own Seedelfs' names (`ownNamed`). */
+  own: readonly string[] | undefined;
   /** The other conversations' names, each with its Seedelf: what this one's tag is held to. */
   others: ReadonlyArray<{ title: string; seedelf?: string }>;
   onBack?: () => void;
@@ -1356,7 +1414,8 @@ function ThreadPane({
         tail={conversationTail(c, contacts)}
         tailAlone={tailIsName(c, contacts)}
         known={!!seedelf || !!c.name}
-        detail={conversationDetail(c, contacts, titleOf)}
+        verified={verifiedBesideTail(c, contacts)}
+        detail={conversationDetail(c, contacts, titleOf, { own })}
         shared={!!seedelf && tagShared(seedelf, contacts, others)}
         seedelf={seedelf}
         onBack={onBack}
@@ -1440,10 +1499,13 @@ function ThreadPane({
           </button>
         </div>
       )}
-      {/* Once answered, where this wallet wrote first: its Seedelf, proved to the other side alone (§19). */}
+      {/* Once answered, where this wallet wrote first: its Seedelf, proved to the other side alone (§19). A button with
+          its shield over the box, where a message is written: a link alone at the edge read as something left over
+          (the owner, 2026-12-03). */}
       {!dead && !restarting && !closed && thread.seedelfs && (
         <div className="thread__actions">
-          <button type="button" className="link" onClick={() => setRevealing(true)} data-testid="thread-reveal">
+          <button type="button" className="secondary thread__action" onClick={() => setRevealing(true)} data-testid="thread-reveal">
+            <ShieldIcon size={14} />
             {t("messages.reveal.button")}
           </button>
         </div>
@@ -1508,25 +1570,13 @@ function RevealSeedelf({
 }) {
   const t = useT();
   const [name, setName] = useState(seedelfs.length === 1 ? seedelfs[0] : undefined);
-  const [busy, setBusy] = useState(false);
-  const showing = useRef(false);
-  const waiting = useWaiting(busy);
-  const [error, setError] = useState<string>();
-  async function show() {
-    if (!name || showing.current) return;
-    showing.current = true;
-    setBusy(true);
-    setError(undefined);
-    try {
+  const press = usePress();
+  const show = () =>
+    press.run(async () => {
+      if (!name) return;
       await call("messaging-reveal", { cid, name });
       onShown();
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    } finally {
-      showing.current = false;
-    }
-  }
+    });
   return (
     <Modal
       title={t("messages.reveal.title")}
@@ -1534,10 +1584,10 @@ function RevealSeedelf({
       onClose={onClose}
       foot={
         <>
-          <button type="button" className="primary" onClick={() => void show()} disabled={busy || !name} data-testid="messages-reveal-show">
-            <PressLabel waits={waiting}>{t("messages.reveal.show")}</PressLabel>
+          <button type="button" className="primary" onClick={() => void show()} disabled={press.busy || !name} data-testid="messages-reveal-show">
+            <PressLabel waits={press.waiting}>{t("messages.reveal.show")}</PressLabel>
           </button>
-          <button type="button" className="secondary" onClick={onClose} disabled={busy}>
+          <button type="button" className="secondary" onClick={onClose} disabled={press.busy}>
             {t("common.cancel")}
           </button>
         </>
@@ -1556,9 +1606,9 @@ function RevealSeedelf({
           options={seedelfs.map((s) => ({ value: s, label: ownShown(s), icon: <ShieldIcon size={16} /> }))}
         />
         <Callout tone="privacy">{t("messages.privacy.reveal")}</Callout>
-        {error && (
+        {press.error && (
           <p className="error" role="alert">
-            {error}
+            {press.error}
           </p>
         )}
       </div>
@@ -1571,25 +1621,12 @@ function NameConversation({ cid, name, onClose }: { cid: string; name?: string; 
   const t = useT();
   const [value, setValue] = useState(name ?? "");
   // Save or Remove the name, one at a time, Enter's too: never sent twice.
-  const [busy, setBusy] = useState<"save" | "remove">();
-  const saving = useRef(false);
-  const waiting = useWaiting(busy !== undefined);
-  const [error, setError] = useState<string>();
-  async function save(next: string) {
-    if (saving.current) return;
-    saving.current = true;
-    setBusy(next ? "save" : "remove");
-    setError(undefined);
-    try {
+  const press = usePress();
+  const save = (next: string) =>
+    press.run(async () => {
       await call("messaging-name", { cid, name: next });
       onClose();
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(undefined);
-    } finally {
-      saving.current = false;
-    }
-  }
+    }, next ? "save" : "remove");
   return (
     <Modal
       title={t("messages.renameTitle")}
@@ -1601,14 +1638,14 @@ function NameConversation({ cid, name, onClose }: { cid: string; name?: string; 
             type="button"
             className="primary"
             onClick={() => void save(value)}
-            disabled={busy !== undefined || !value.trim()}
+            disabled={press.busy || !value.trim()}
             data-testid="messages-name-save"
           >
-            <PressLabel waits={waiting && busy === "save"}>{t("messages.save")}</PressLabel>
+            <PressLabel waits={press.waits("save")}>{t("messages.save")}</PressLabel>
           </button>
           {name && (
-            <button type="button" className="secondary" onClick={() => void save("")} disabled={busy !== undefined}>
-              <PressLabel waits={waiting && busy === "remove"}>{t("messages.removeName")}</PressLabel>
+            <button type="button" className="secondary" onClick={() => void save("")} disabled={press.busy}>
+              <PressLabel waits={press.waits("remove")}>{t("messages.removeName")}</PressLabel>
             </button>
           )}
         </>
@@ -1622,7 +1659,7 @@ function NameConversation({ cid, name, onClose }: { cid: string; name?: string; 
           maxLength={NAME_CHARS}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && value.trim() && busy === undefined) {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && value.trim() && !press.busy) {
               e.preventDefault();
               void save(value);
             }
@@ -1634,9 +1671,9 @@ function NameConversation({ cid, name, onClose }: { cid: string; name?: string; 
         />
         <p className="note">{t("messages.privacy.rename")}</p>
       </div>
-      {error && (
+      {press.error && (
         <p className="error" role="alert">
-          {error}
+          {press.error}
         </p>
       )}
     </Modal>
@@ -1727,7 +1764,9 @@ function MessageList({
                 {m.reveal?.status === "shown" && m.reveal.name ? (
                   <p className="bubble__text bubble__text--reveal" data-testid="bubble-reveal">
                     <ShieldIcon size={14} />
-                    {t("messages.privacy.revealShown", { name: ownShown(m.reveal.name) })}
+                    <span>
+                      <IdText text={t("messages.privacy.revealShown", { name: ownShown(m.reveal.name) })} />
+                    </span>
                   </p>
                 ) : (
                   <p className={m.text === undefined ? "bubble__text bubble__text--unreadable" : "bubble__text"}>
@@ -1804,7 +1843,7 @@ function RevealNotice({
       </span>
       <span className="thread__notice-body">
         <span className="thread__notice-text" data-testid="bubble-reveal">
-          {words}
+          <IdText text={words} />
         </span>
         {status === "unchecked" && on && onCheck && (
           <button type="button" className="secondary thread__notice-check" onClick={onCheck} disabled={busy} data-testid="reveal-check">
@@ -1908,6 +1947,7 @@ function RequestPane({
   request,
   on,
   titleOf,
+  own,
   onBack,
   onAccepted,
   onGone,
@@ -1916,6 +1956,8 @@ function RequestPane({
   request: MessagingOverview["requests"][number] | undefined;
   on: boolean;
   titleOf: (cid: string) => string | undefined;
+  /** The wallet's own Seedelfs' names (`ownNamed`). */
+  own: readonly string[] | undefined;
   onBack?: () => void;
   /** With the reply's text and why, when it was accepted but its message wasn't sent. */
   onAccepted: (draft?: Draft) => void;
@@ -1986,7 +2028,12 @@ function RequestPane({
   }
 
   const detail = request
-    ? conversationDetail({ role: "responder", ...(request.to ? { to: request.to } : {}), ...(request.continues ? { continues: request.continues } : {}) }, undefined, titleOf)
+    ? conversationDetail(
+        { role: "responder", ...(request.to ? { to: request.to } : {}), ...(request.continues ? { continues: request.continues } : {}) },
+        undefined,
+        titleOf,
+        { own },
+      )
     : [];
   return (
     <div className="thread" data-testid="request">
@@ -2288,25 +2335,12 @@ function DeleteConversation({
   onDeleted: () => void;
 }) {
   const t = useT();
-  const [busy, setBusy] = useState(false);
-  const removing = useRef(false);
-  const waiting = useWaiting(busy);
-  const [error, setError] = useState<string>();
-  async function remove() {
-    if (removing.current) return;
-    removing.current = true;
-    setBusy(true);
-    setError(undefined);
-    try {
+  const press = usePress();
+  const remove = () =>
+    press.run(async () => {
       await call("messaging-delete", { cid });
       onDeleted();
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    } finally {
-      removing.current = false;
-    }
-  }
+    });
   return (
     <Modal
       title={t(request ? "messages.deleteRequest" : "messages.deleteConversation")}
@@ -2314,19 +2348,19 @@ function DeleteConversation({
       onClose={onClose}
       foot={
         <>
-          <button type="button" className="danger" onClick={() => void remove()} disabled={busy} data-testid="messages-delete-confirm">
-            <PressLabel waits={waiting}>{t("messages.delete")}</PressLabel>
+          <button type="button" className="danger" onClick={() => void remove()} disabled={press.busy} data-testid="messages-delete-confirm">
+            <PressLabel waits={press.waiting}>{t("messages.delete")}</PressLabel>
           </button>
-          <button type="button" className="secondary" onClick={onClose} disabled={busy}>
+          <button type="button" className="secondary" onClick={onClose} disabled={press.busy}>
             {t("common.cancel")}
           </button>
         </>
       }
     >
       <p>{t("messages.privacy.delete")}</p>
-      {error && (
+      {press.error && (
         <p className="error" role="alert">
-          {error}
+          {press.error}
         </p>
       )}
     </Modal>
@@ -2347,24 +2381,8 @@ function ClearMessages({
   onCleared: (overview: MessagingOverview) => void;
 }) {
   const t = useT();
-  const [busy, setBusy] = useState(false);
-  const clearing = useRef(false);
-  const waiting = useWaiting(busy);
-  const [error, setError] = useState<string>();
-  async function clear() {
-    if (clearing.current) return;
-    clearing.current = true;
-    setBusy(true);
-    setError(undefined);
-    try {
-      onCleared(await call("messaging-clear", {}));
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    } finally {
-      clearing.current = false;
-    }
-  }
+  const press = usePress();
+  const clear = () => press.run(async () => onCleared(await call("messaging-clear", {})));
   return (
     <Modal
       title={t("messages.clearTitle", { network: NETWORKS[network].label })}
@@ -2372,10 +2390,10 @@ function ClearMessages({
       onClose={onClose}
       foot={
         <>
-          <button type="button" className="danger" onClick={() => void clear()} disabled={busy} data-testid="messages-clear-confirm">
-            <PressLabel waits={waiting}>{t("messages.clear")}</PressLabel>
+          <button type="button" className="danger" onClick={() => void clear()} disabled={press.busy} data-testid="messages-clear-confirm">
+            <PressLabel waits={press.waiting}>{t("messages.clear")}</PressLabel>
           </button>
-          <button type="button" className="secondary" onClick={onClose} disabled={busy}>
+          <button type="button" className="secondary" onClick={onClose} disabled={press.busy}>
             {t("common.cancel")}
           </button>
         </>
@@ -2383,9 +2401,9 @@ function ClearMessages({
     >
       {/* What it takes down too (the 55h gate's W7): every Seedelf turned on here goes off, and its listing with it. */}
       <p>{joinSentences([t("messages.warn.clearNote", { network: NETWORKS[network].label }), t("messages.warn.clearSeedelfs")])}</p>
-      {error && (
+      {press.error && (
         <p className="error" role="alert">
-          {error}
+          {press.error}
         </p>
       )}
     </Modal>

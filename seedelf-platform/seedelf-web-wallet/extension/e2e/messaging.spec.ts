@@ -100,7 +100,7 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("messages-none")).toContainText("Turn Messages on");
   // The switch, with no line under it about which wallet to test with (the owner, 2026-12-03).
-  await expect(page.getByRole("switch", { name: "Turn on Messages" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Use Messages" })).toBeVisible();
   await expect(page.getByTestId("messages-test-wallet")).toHaveCount(0);
   // And what turning a Seedelf on tells everyone, before the press (chunk 55's call 2, 55f): the list is public, and a
   // Seedelf goes on it at its own switch alone (the 55h gate's W8).

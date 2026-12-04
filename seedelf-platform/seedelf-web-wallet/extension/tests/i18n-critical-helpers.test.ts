@@ -68,6 +68,10 @@ const SHARED_WORDS: Record<string, string> = {
   "accounts.addIt": "a button's label, which the accounts' Koios note names the button by",
   "accounts.checkIt": "a button's label, which the accounts' Koios note names the button by",
   "accounts.lookForNext": "a button's label, which the accounts' Koios note names the button by",
+  // Messages' box of warnings builds its rows in a helper (the owner, 2026-12-03); inline, the deriver skips a button's
+  // label as a control, and these are those buttons.
+  "messages.dismissDropped": "a button's label, Dismiss, at the end of a warning's row in Messages' box of warnings",
+  "messages.turnOff": "a button's label, Turn off, at the end of a warning's row in Messages' box of warnings",
   "histories.tag.change": "where a UTxO's money came from, as the UTxOs list tags its row",
   "histories.tag.lovejoin": "where a UTxO's money came from, as the UTxOs list tags its row",
   "histories.tag.madePrivate": "where a UTxO's money came from, as the UTxOs list tags its row",

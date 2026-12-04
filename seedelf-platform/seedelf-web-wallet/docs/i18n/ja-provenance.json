@@ -3207,6 +3207,7 @@
   "messages.checkOnChain": "machine",
   "messages.privacy.verifiedSeedelf": "machine",
   "messages.privacy.verifiedContact": "machine",
+  "messages.privacy.verifiedOnChain": "machine",
   "messages.privacy.yourContact": "machine",
   "messages.warn.sharedName": "machine",
   "messages.preview.revealIn": "machine",
