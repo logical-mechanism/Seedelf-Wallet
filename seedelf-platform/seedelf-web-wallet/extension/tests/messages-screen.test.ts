@@ -854,7 +854,6 @@ describe("the Seedelfs' page (the owner, 2026-12-03)", () => {
       "messages-seedelfs-open",
       "messages-new",
       "messages-switch",
-      "messages-test-wallet",
       "messages-full",
       "messages-also-on",
       "messages-requests",

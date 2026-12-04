@@ -534,13 +534,8 @@ function ListPane({
             {press.error}
           </p>
         )}
-        {/* While Messages are a test (the owner, 2026-11-24): the Seedelf key is the same on every network, so the test
-            is for a wallet that holds nothing on mainnet (seedelf-messaging/docs/security.md). */}
-        {!closed && (
-          <Callout tone="warn" testId="messages-test-wallet">
-            {t("messages.warn.testWallet")}
-          </Callout>
-        )}
+        {/* No line about which wallet to test with: shown under the switch from 2026-11-24, taken off by the owner
+            (2026-12-03) while the screens are worked on. The advice stays in privacy.md and the privacy policy. */}
 
         {/* The overview the worker couldn't read: its words, Try again, and, for an inbox that won't open, starting this
             network's Messages again behind a question (screens#7, cross-feature#8). */}

@@ -3124,7 +3124,6 @@
   "messages.warn.clockBehind": "この端末の時計はサーバーより約 {{hours}} 時間遅れています。あなた宛ての最初のメッセージを受け取れない可能性があります。日付と時刻を確認してください。",
   "messages.warn.alsoOn": "{{network}} でもメッセージがオンになっています。",
   "messages.warn.openOn": "現在、メッセージは {{network}} でのみ利用できます。",
-  "messages.warn.testWallet": "メッセージは現在テスト中です。mainnet で使っていないウォレットを使ってください。",
   "messages.turnOff": "オフにする",
   "messages.answerAt": "この Seedelf でメッセージを受け取る",
   "messages.privacy.answerAtMade": "オンにするのは自分で作成した Seedelf だけにしてください。他人が作成した Seedelf は、あなたの Seedelf 同士を結び付けるおそれがあります。",

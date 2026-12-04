@@ -3216,7 +3216,6 @@
   "worker.messaging.waitForReply": "machine",
   "worker.messaging.full": "machine",
   "messages.warn.openOn": "machine",
-  "messages.warn.testWallet": "machine",
   "worker.messaging.notOpenHere": "machine",
   "worker.messaging.noCertificate": "machine",
   "worker.messaging.warn.otherKey": "machine",

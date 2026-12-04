@@ -99,10 +99,9 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   const toggle = page.getByTestId("messages-switch");
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("messages-none")).toContainText("Turn Messages on");
-  // The switch, and under it the one line about which wallet to test with (the owner, 2026-11-24): the Seedelf key is
-  // the same on every network.
+  // The switch, with no line under it about which wallet to test with (the owner, 2026-12-03).
   await expect(page.getByRole("switch", { name: "Turn on Messages" })).toBeVisible();
-  await expect(page.getByTestId("messages-test-wallet")).toHaveText("Messages are a test for now: use a wallet that isn't your mainnet wallet.");
+  await expect(page.getByTestId("messages-test-wallet")).toHaveCount(0);
   // And what turning a Seedelf on tells everyone, before the press (chunk 55's call 2, 55f): the list is public, and a
   // Seedelf goes on it at its own switch alone (the 55h gate's W8).
   await expect(page.getByTestId("messages-lists")).toHaveText("Once Messages is on, each Seedelf you turn on is listed publicly as taking messages.");
@@ -196,11 +195,10 @@ test("1.10.0's Messages is on preprod only: mainnet's page says so with no switc
   await page.getByRole("button", { name: "Switch to Mainnet" }).click();
   await expect(page.getByTestId("network")).toHaveText("MAINNET");
 
-  // One line where the switch was, no switch, no line about the test, and nothing to write from.
+  // One line where the switch was, no switch, and nothing to write from.
   await page.getByTestId("topbar-messages").click();
   await expect(page.getByTestId("messages-closed")).toHaveText("For now, Messages are on Preprod only.");
   await expect(page.getByTestId("messages-switch")).toHaveCount(0);
-  await expect(page.getByTestId("messages-test-wallet")).toHaveCount(0);
   await expect(page.getByTestId("messages-new")).toBeDisabled();
   await expect(page.getByTestId("messages-none")).toHaveCount(0);
   // The worker refuses it too, in words, whoever asks.

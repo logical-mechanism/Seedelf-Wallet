@@ -3308,7 +3308,6 @@
   "messages.warn.clockBehind": "This device's clock is about {{hours}} h behind the server's: you may not get first messages written to you. Check its date and time.",
   "messages.warn.alsoOn": "Messages are also on for {{network}}.",
   "messages.warn.openOn": "For now, Messages are on {{network}} only.",
-  "messages.warn.testWallet": "Messages are a test for now: use a wallet that isn't your mainnet wallet.",
   "messages.turnOff": "Turn off",
   "messages.answerAt": "Take messages at this Seedelf",
   "messages.privacy.answerAtMade": "Turn on only a Seedelf you made: one someone else made can tie your Seedelfs to each other.",

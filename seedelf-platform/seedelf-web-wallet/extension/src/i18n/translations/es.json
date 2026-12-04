@@ -3492,7 +3492,6 @@
   "messages.warn.clockBehind": "El reloj de este dispositivo va aproximadamente {{hours}} h atrasado respecto al del servidor: puede que no recibas los primeros mensajes que te escriban. Revisa la fecha y la hora de tu dispositivo.",
   "messages.warn.alsoOn": "Los Mensajes también están activados en {{network}}.",
   "messages.warn.openOn": "Por ahora, los Mensajes solo están en {{network}}.",
-  "messages.warn.testWallet": "Los Mensajes están en fase de prueba por ahora: usa una billetera que no sea la que usas en mainnet.",
   "messages.turnOff": "Desactivar",
   "messages.answerAt": "Recibir mensajes en este Seedelf",
   "messages.privacy.answerAtMade": "Activa solo un Seedelf que hayas creado tú: uno creado por otra persona puede vincular tus Seedelfs entre sí.",
