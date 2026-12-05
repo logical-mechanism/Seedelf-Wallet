@@ -3630,7 +3630,7 @@
   "messages.warn.withdrawing_other": "Todavía se están quitando de la lista {{count}} de tus Seedelfs.",
   "messages.warn.withdrawalsChecking": "Todavía se está comprobando que tus Seedelfs ya no estén en la lista.",
   "messages.privacy.listsSeedelf": "Al activar un Seedelf, aparece en una lista pública como Seedelf que recibe mensajes.",
-  "settings.remove.warn.listed": "Después de esto, tus Seedelfs que reciben mensajes seguirán en la lista: desactiva Mensajes primero y espera hasta que su página ya no diga que los está quitando de la lista.",
+  "settings.remove.warn.listed": "Después de esto, tus Seedelfs que reciben mensajes seguirán en la lista: desactívalos primero en Mensajes y espera hasta que esa página ya no diga que los está quitando de la lista.",
   "worker.messaging.listOffline": "No se puede contactar con el servidor para ver si ese Seedelf recibe mensajes. Inténtalo de nuevo en un momento.",
   "worker.messaging.listPaused": "Mensajes está en pausa, así que ahora no se puede escribir un primer mensaje.",
   "worker.messaging.listDayRead": "Esta conexión alcanzó su límite diario de lecturas. Inténtalo de nuevo más tarde.",

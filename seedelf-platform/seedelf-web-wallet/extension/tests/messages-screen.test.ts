@@ -1346,7 +1346,7 @@ describe("Settings and the wallet's removal (S5, S6)", () => {
     // Its Seedelfs stay on Messages' public list (protocol.md §21.7: Remove wallet doesn't withdraw): said to a wallet
     // with Messages on, with how to take them off first (the 55h gate's W2), and to no other.
     const listed =
-      "Your Seedelfs taking messages stay listed after this: turn Messages off first, and wait until its page no longer says it's taking them off the list.";
+      "Your Seedelfs taking messages stay listed after this: turn them off in Messages first, and wait until its page no longer says it's taking them off the list.";
     const removing = (messaging: { preprod: boolean; mainnet: boolean }) =>
       plain(
         renderToStaticMarkup(
@@ -1370,7 +1370,7 @@ describe("Settings and the wallet's removal (S5, S6)", () => {
     act(() => root.render(createElement(RemoveWallet, { onBack: () => undefined, onRemoved: () => undefined })));
     expect(container.textContent).not.toContain("stay listed");
     await answer("reset-check", [{ network: "preprod", sessions: [], chainSending: false, withdrawalsWaiting: 1 }]);
-    expect(container.textContent).toContain("Your Seedelfs taking messages stay listed after this: turn Messages off first");
+    expect(container.textContent).toContain("Your Seedelfs taking messages stay listed after this: turn them off in Messages first");
     expect(one(container, "remove-at-stake").textContent).toContain("Preprod: a Seedelf of yours is still being taken off Messages' list.");
     act(() => root.unmount());
   });
@@ -1380,7 +1380,7 @@ describe("Settings and the wallet's removal (S5, S6)", () => {
     const root = createRoot(container);
     act(() => root.render(createElement(RemoveWallet, { onBack: () => undefined, onRemoved: () => undefined })));
     await answer("reset-check", [{ network: "preprod", sessions: [], chainSending: false, withdrawalsChecking: true }]);
-    expect(container.textContent).toContain("Your Seedelfs taking messages stay listed after this: turn Messages off first");
+    expect(container.textContent).toContain("Your Seedelfs taking messages stay listed after this: turn them off in Messages first");
     expect(one(container, "remove-at-stake").textContent).toContain(
       "Preprod: still making sure your Seedelfs are off Messages' list. Removing the wallet now may leave some listed.",
     );

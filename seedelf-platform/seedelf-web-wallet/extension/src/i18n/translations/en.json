@@ -3440,7 +3440,7 @@
   "messages.warn.withdrawing_other": "Still taking {{count}} of your Seedelfs off the list.",
   "messages.warn.withdrawalsChecking": "Still making sure your Seedelfs are off the list.",
   "messages.privacy.listsSeedelf": "Turning a Seedelf on lists it publicly as taking messages.",
-  "settings.remove.warn.listed": "Your Seedelfs taking messages stay listed after this: turn Messages off first, and wait until its page no longer says it's taking them off the list.",
+  "settings.remove.warn.listed": "Your Seedelfs taking messages stay listed after this: turn them off in Messages first, and wait until its page no longer says it's taking them off the list.",
   "worker.messaging.listOffline": "Can't reach the server to see whether that Seedelf takes messages. Try again shortly.",
   "worker.messaging.listPaused": "Messages are paused, so a first message can't be written now.",
   "worker.messaging.listDayRead": "This connection has reached its reading limit for the day. Try again later.",

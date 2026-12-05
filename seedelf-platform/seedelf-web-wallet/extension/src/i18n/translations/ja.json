@@ -3250,7 +3250,7 @@
   "messages.warn.withdrawing_other": "あなたの Seedelf {{count}} 件を、まだ一覧から外している最中です。",
   "messages.warn.withdrawalsChecking": "あなたの Seedelf が一覧から外れているか、まだ確かめている最中です。",
   "messages.privacy.listsSeedelf": "Seedelf をオンにすると、メッセージを受け取る Seedelf として公開の一覧に載ります。",
-  "settings.remove.warn.listed": "メッセージを受け取っているあなたの Seedelf は、この後も一覧に載ったままです。先にメッセージをオフにし、そのページに一覧から外している最中と表示されなくなるまで待ってください。",
+  "settings.remove.warn.listed": "メッセージを受け取っているあなたの Seedelf は、この後も一覧に載ったままです。先にメッセージでそれらをオフにし、そのページに一覧から外している最中と表示されなくなるまで待ってください。",
   "worker.messaging.listOffline": "サーバーに接続できないため、その Seedelf がメッセージを受け取るか確認できません。少ししてからもう一度お試しください。",
   "worker.messaging.listPaused": "メッセージは一時停止中のため、今は最初のメッセージを書けません。",
   "worker.messaging.listDayRead": "この接続は今日の読み込みの上限に達しました。後でもう一度お試しください。",
