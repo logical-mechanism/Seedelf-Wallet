@@ -1124,7 +1124,7 @@ No message says which version wrote it, and a writer writing first can't learn w
 - **The generation byte:** 0x00 in v1. Rotation (§21.5) derives the next key with the next byte, so the derivation's shape never changes.
 - **An x_m of 0** is a derivation error, as v1's x of 0 is, with probability about 2⁻²⁵⁵.
 - **Independent of x.** Another salt and another info over the same seed: as random oracles, the two outputs are independent, so neither key says anything about the other (joint-security.md §3).
-- **Per network,** so a flaw found on preprod reads no mainnet message. x is the same on every network; x_m isn't.
+- **Per network,** so a flaw found on preprod reads no mainnet message. x is the same on every network; x_m isn't. joint-security.md §7.6 says what one phrase on two networks lets cross, and what holds the rest.
 - **A sibling of v1, never a change to it.** derivation.rs's v1 and its vectors stay as they are. x_m's derivation is frozen in its turn when Messages opens on mainnet (§20).
 - **The CLI has no x_m:** its x is a random scalar in a file, with no phrase.
 - **Vectors:** seedelf-crypto's [tests/vectors/seedelf_messaging_key_v1.json](../../seedelf-crypto/tests/vectors/seedelf_messaging_key_v1.json), 22 of them: every phrase of v1's file at account 0, on both networks at generation 0, generation 1 on each network, and account 1 once, for the account's byte order. They freeze with the derivation.
@@ -1153,6 +1153,7 @@ hash_to_G1 is RFC 9380's `BLS12381G1_XMD:SHA-256_SSWU_RO_`, its DST ending in th
     certificate = version (1) ‖ network (1) ‖ generation (1) ‖ policy (28) ‖ len(N) (1) ‖ N ‖ g_S ‖ u_S ‖ m_S ‖ c (32) ‖ z_x (32) ‖ z_m (32)
 
 - **version** 0x01, **network** §21.2's byte, **generation** 0x00. v1 refuses any other generation: rotation (§21.5) comes later.
+- **The network byte is what keeps a certificate on its network.** Both networks run one Seedelf policy today, so for a Seedelf of the same name and register on both, as a copy minted across is, the byte is all that tells preprod's statement from mainnet's. h_S hashes it too (§21.3), so a certificate with the other network's byte written in fails twice over: the challenge covers the byte, and the reader computes T_m on another base (joint-security.md §7.6; tests/two_networks.rs; model/networks.spthy's control).
 - **policy** is the Seedelf policy's hash, so a later contract variant whose names needn't be unique under v1's can't share a certificate with it. Variant 1's policy keeps names unique under itself.
 - **The statement** is every byte before c: 177 to 208 bytes. The certificate is 273 to 304.
 - **c, z_x, z_m** are 32 bytes big-endian, each below q.

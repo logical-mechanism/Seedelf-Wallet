@@ -286,6 +286,7 @@ Every item chunks 54 and 55 and 55h's review left for mainnet, by area, with the
   - the backlog's line.
 
   All in **56i**.
+- **What the relay links once both pools are open** (the two-network pass, 2026-12-05; joint-security.md §7.6): with Messages on for both networks, one alarm syncs both pools from one IP address at the same ticks (messaging.ts `syncAll`), and both pools are one server's. So the relay can tie a wallet's preprod Seedelfs to its mainnet ones. Either privacy.md and the policy say so at the opening, or the two networks' syncs are set apart first: the owner's call, in **56i**.
 
 ## Steps
 
