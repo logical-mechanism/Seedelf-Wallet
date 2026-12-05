@@ -304,7 +304,10 @@ export interface MessagingRequest {
 
 /** Messages on one network. */
 export interface MessagingOverview {
-  /** The network's Messages switch: off, nothing reaches the relay. */
+  /**
+   * Whether Messages are on: off, nothing reaches the relay. No switch of their own on the screens (the owner,
+   * 2026-12-04): a Seedelf's turns them on, the first one on, and off, the last one off (`messaging-answer-at`).
+   */
   on: boolean;
   /** Newest first. */
   conversations: MessagingConversation[];
@@ -321,7 +324,8 @@ export interface MessagingOverview {
   /**
    * Every Seedelf the wallet's last contract reading found under its key, with whether it takes first messages: off for
    * each, one this browser minted too, until the user turns it on by its own switch (`messaging-answer-at`; the owner,
-   * 2026-11-29). None before a reading has been kept.
+   * 2026-11-29), and every one off while Messages are. Empty for a wallet that holds none; none before a reading has
+   * been kept.
    */
   seedelfs?: MessagingSeedelf[];
   /**
@@ -390,8 +394,6 @@ export interface MessagingSeedelf {
   name: string;
   /** The register the reading found it under. */
   register: { generator: string; publicValue: string };
-  /** This browser minted it, under this register. */
-  made: boolean;
   /** First messages to it are taken now. */
   on: boolean;
   /**
@@ -3226,7 +3228,8 @@ export interface Requests {
   /**
    * Turns the network's Messages switch on or off (call 9); on, its relay pool is read at once and every minute.
    * `network`: another of the build's networks' switch instead (the overview's `alsoOn`). The overview is always the
-   * wallet's network's. Refused while locked, changing nothing.
+   * wallet's network's. Refused while locked, changing nothing. The screens ask it only to turn another network's off:
+   * a Seedelf's switch turns Messages on and off (`messaging-answer-at`, the owner's 2026-12-04 call).
    */
   "messaging-switch": { payload: { on: boolean; network?: NetworkName }; result: MessagingOverview };
   /**
@@ -3267,7 +3270,9 @@ export interface Requests {
   "messaging-resend": { payload: { cid: string; id: number }; result: null };
   /**
    * Turns first messages at one of the overview's Seedelfs on or off, by its name and the register the overview gave
-   * it (`MessagingOverview.seedelfs`). On, only for one the last reading still has there. Returns the overview.
+   * it (`MessagingOverview.seedelfs`). On, only for one the last reading still has there. Messages' own switch too (the
+   * owner, 2026-12-04): the first one turned on turns Messages on, and the last one turned off turns them off. Returns
+   * the overview.
    */
   "messaging-answer-at": {
     payload: { name: string; register: { generator: string; publicValue: string }; on: boolean };

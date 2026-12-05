@@ -726,12 +726,12 @@ describe("the list's states (S4)", () => {
     act(() => root.unmount());
   });
 
-  it("lists the Seedelfs under the key with a switch each: on for one this browser made, the rest off, and says why", async () => {
+  it("lists the Seedelfs under the key with a switch each, on or off as chosen, and says nothing of who made them", async () => {
     const { container, root, setOverview } = await mount(
       overviewOf([], {
         seedelfs: [
-          { name: MINE, register: REGISTER, made: true, on: true },
-          { name: LOOKALIKE, register: REGISTER, made: false, on: false },
+          { name: MINE, register: REGISTER, on: true },
+          { name: LOOKALIKE, register: REGISTER, on: false },
         ],
       }),
     );
@@ -744,9 +744,9 @@ describe("the list's states (S4)", () => {
     expect(what).toHaveLength(2);
     expect(what.map((e) => e.getAttribute("class"))).toEqual(["sr-only", "sr-only"]);
     expect(switches.map((s) => s.getAttribute("aria-labelledby")!.split(" ")[0])).toEqual(what.map((e) => e.getAttribute("id")));
-    expect(one(container, "messages-seedelfs").textContent).toContain(
-      "Turn on only a Seedelf you made: one someone else made can tie your Seedelfs to each other.",
-    );
+    // No line says to turn on only one made here (the owner, 2026-12-04): after a restore none is, and a payment to the
+    // sum of two registers ties them as such a Seedelf's certificate would (privacy.md).
+    expect(one(container, "messages-seedelfs-page").textContent).not.toContain("you made");
     click(switches[1]!);
     expect(asked("messaging-answer-at").map((w) => w.payload)).toEqual([{ name: LOOKALIKE, register: REGISTER, on: true }]);
     const next = overviewOf([]);
@@ -759,8 +759,8 @@ describe("the list's states (S4)", () => {
     const { container, root } = await mount(
       overviewOf([], {
         seedelfs: [
-          { name: MINE, register: REGISTER, made: true, on: true, elsewhere: true },
-          { name: LOOKALIKE, register: REGISTER, made: false, on: false },
+          { name: MINE, register: REGISTER, on: true, elsewhere: true },
+          { name: LOOKALIKE, register: REGISTER, on: false },
         ],
       }),
     );
@@ -778,8 +778,8 @@ describe("the list's states (S4)", () => {
     const { container, root } = await mount(
       overviewOf([], {
         seedelfs: [
-          { name: MINE, register: REGISTER, made: true, on: true, tooOften: true },
-          { name: LOOKALIKE, register: REGISTER, made: false, on: false },
+          { name: MINE, register: REGISTER, on: true, tooOften: true },
+          { name: LOOKALIKE, register: REGISTER, on: false },
         ],
       }),
     );
@@ -790,14 +790,18 @@ describe("the list's states (S4)", () => {
       "Taken off the list too many times: the wallet tries again in about a week.",
     ]);
     expect(byTest(rows[1]!, "messages-seedelf-too-often")).toHaveLength(0);
-    // On, the network's switch says nothing more: what it lists was said before it was turned on.
+    // No line of Messages' own about the list (the owner, 2026-12-04): it's said at the switches, before a press.
     expect(byTest(container, "messages-lists")).toHaveLength(0);
     act(() => root.unmount());
   });
 
-  it("says, while Messages are off, that each Seedelf turned on once they're on is listed publicly (the owner's call 2; the 55h gate's W8)", async () => {
-    const off = await mount(overviewOf([], { on: false }));
-    expect(one(off.container, "messages-lists").textContent).toBe("Once Messages is on, each Seedelf you turn on is listed publicly as taking messages.");
+  // Messages have no switch of their own since the owner's 2026-12-04 call: a Seedelf's turns them on, so what that tells
+  // everyone is said at the Seedelfs' switches, Messages off too, before the first press.
+  it("says, while Messages are off, at the Seedelfs' switches, that turning one on lists it publicly (the owner's call 2; the 55h gate's W8)", async () => {
+    const off = await mount(overviewOf([], { on: false, seedelfs: [{ name: MINE, register: REGISTER, on: false }] }));
+    expect(byTest(off.container, "messages-lists")).toHaveLength(0);
+    click(one(off.container, "messages-seedelfs-open"));
+    expect(one(off.container, "messages-seedelfs-listed").textContent).toBe("Turning a Seedelf on lists it publicly as taking messages.");
     act(() => off.root.unmount());
   });
 
@@ -820,8 +824,8 @@ describe("the list's states (S4)", () => {
     const { container, root } = await mount(
       overviewOf([], {
         seedelfs: [
-          { name: MINE, register: REGISTER, made: true, on: false, listed: true },
-          { name: LOOKALIKE, register: REGISTER, made: false, on: false },
+          { name: MINE, register: REGISTER, on: false, listed: true },
+          { name: LOOKALIKE, register: REGISTER, on: false },
         ],
       }),
     );
@@ -832,16 +836,16 @@ describe("the list's states (S4)", () => {
     act(() => root.unmount());
   });
 
-  it("shows no Seedelfs' switches while Messages are off, and says nothing of them when all were made here", async () => {
-    const off = await mount(overviewOf([], { on: false, seedelfs: [{ name: MINE, register: REGISTER, made: true, on: true }] }));
+  it("offers the Seedelfs' switches while Messages are off too", async () => {
+    const off = await mount(overviewOf([], { on: false, seedelfs: [{ name: MINE, register: REGISTER, on: false }] }));
     expect(byTest(off.container, "messages-seedelfs")).toHaveLength(0);
-    expect(byTest(off.container, "messages-seedelfs-open")).toHaveLength(0);
+    click(one(off.container, "messages-seedelfs-open"));
+    expect(byTest(off.container, "messages-seedelf-switch").map((s) => s.getAttribute("aria-checked"))).toEqual(["false"]);
     act(() => off.root.unmount());
-    const made = await mount(overviewOf([], { seedelfs: [{ name: MINE, register: REGISTER, made: true, on: true }] }));
-    click(one(made.container, "messages-seedelfs-open"));
-    expect(one(made.container, "messages-seedelfs").textContent).toContain("Take messages at this Seedelf");
-    expect(one(made.container, "messages-seedelfs").textContent).not.toContain("Turn on only");
-    act(() => made.root.unmount());
+    const on = await mount(overviewOf([], { seedelfs: [{ name: MINE, register: REGISTER, on: true }] }));
+    click(one(on.container, "messages-seedelfs-open"));
+    expect(one(on.container, "messages-seedelfs").textContent).toContain("Take messages at this Seedelf");
+    act(() => on.root.unmount());
   });
 });
 
@@ -849,10 +853,9 @@ describe("the list's states (S4)", () => {
 // conversations' scroll, too much in one place for a wallet with many of both. They're a page of their own, opened from
 // the list's head as New message is; the list says, while none takes messages, that no one can write first.
 describe("the Seedelfs' page (the owner, 2026-12-03)", () => {
-  const seedelf = (tag: string, on: boolean, made = on) => ({
+  const seedelf = (tag: string, on: boolean) => ({
     name: nameOf(tag, "1111222233334444"),
     register: { generator: "a".repeat(96), publicValue: Buffer.from(tag).toString("hex").padEnd(96, "b") },
-    made,
     on,
   });
   const request = { cid: "r1", startedAt: now, to: MINE, messages: 1, lastAt: now, unread: 1 };
@@ -872,7 +875,6 @@ describe("the Seedelfs' page (the owner, 2026-12-03)", () => {
     const order = [
       "messages-seedelfs-open",
       "messages-new",
-      "messages-switch",
       "messages-full",
       "messages-also-on",
       "messages-requests",
@@ -917,35 +919,46 @@ describe("the Seedelfs' page (the owner, 2026-12-03)", () => {
     }
   });
 
-  it("closes, beside the list, when Messages are turned off or the wallet's last Seedelf goes", async () => {
+  it("stays open, beside the list, when Messages go off with its last switch, and closes when the wallet's last Seedelf goes", async () => {
     media.wide = true;
     try {
       const { container, root, rerender } = await mount(overviewOf([talk], { seedelfs: [seedelf("one", true)] }));
       click(opener(container));
       expect(byTest(container, "messages-seedelfs-page")).toHaveLength(1);
-      rerender(overviewOf([talk], { on: false, seedelfs: [seedelf("one", true)] }));
-      expect(byTest(container, "messages-seedelfs-page")).toHaveLength(0);
-      expect(byTest(container, "messages-seedelfs-open")).toHaveLength(0);
-      expect(byTest(container, "messages-pick")).toHaveLength(1);
-      rerender(overviewOf([talk], { seedelfs: [seedelf("one", true)] }));
-      click(opener(container));
+      // Its last Seedelf turned off there turns Messages off (the owner, 2026-12-04): the page stays, the switch off.
+      rerender(overviewOf([talk], { on: false, seedelfs: [seedelf("one", false)] }));
+      expect(byTest(container, "messages-seedelfs-page")).toHaveLength(1);
+      expect(byTest(container, "messages-seedelf-switch").map((s) => s.getAttribute("aria-checked"))).toEqual(["false"]);
+      expect(byTest(container, "messages-seedelfs-open")).toHaveLength(1);
       rerender(overviewOf([talk], { seedelfs: [] }));
       expect(byTest(container, "messages-seedelfs-page")).toHaveLength(0);
+      expect(byTest(container, "messages-pick")).toHaveLength(1);
       act(() => root.unmount());
     } finally {
       media.wide = false;
     }
   });
 
-  it("says on its page how many of the wallet's Seedelfs take messages, and follows a switch turned", async () => {
+  // The owner, 2026-12-04: no count under the page's title, and its three notes over the switches were a lot of the
+  // page. They're behind one line now, closed until it's pressed.
+  it("has no count on its page, and what turning one on does behind one closed line over the switches, a switch turned leaving both", async () => {
     const three = [seedelf("one", true), seedelf("two", false), seedelf("three", false)];
     const { container, root, rerender } = await mount(overviewOf([talk], { seedelfs: three }));
     click(opener(container));
-    expect(one(container, "messages-seedelfs-count").textContent).toBe("taking messages: 1 of 3");
-    rerender(overviewOf([talk], { seedelfs: three.map((s) => ({ ...s, on: true })) }));
-    expect(one(container, "messages-seedelfs-count").textContent).toBe("taking messages: 3 of 3");
+    expect(byTest(container, "messages-seedelfs-count")).toHaveLength(0);
+    expect(one(container, "messages-seedelfs-page").textContent).not.toContain("taking messages:");
+    const about = one(container, "messages-seedelfs-about");
+    expect(about.localName).toBe("details");
+    expect(about.hasAttribute("open")).toBe(false);
+    expect(elements(about).filter((e) => e.localName === "summary").map((e) => e.textContent)).toEqual(["What turning one on does"]);
+    // Inside it, and nowhere else: the list is public.
+    expect(byTest(about, "messages-seedelfs-listed")).toHaveLength(1);
+    expect(one(container, "messages-seedelfs").textContent!.split("Turning a Seedelf on lists it publicly")).toHaveLength(2);
+    expect(placesOf(container, ["messages-seedelfs-about", "messages-seedelf-switch"])).toSatisfy(ascending);
+    // None on: that Messages are off, inside it too.
     rerender(overviewOf([talk], { seedelfs: three.map((s) => ({ ...s, on: false })) }));
-    expect(one(container, "messages-seedelfs-count").textContent).toBe("taking messages: 0 of 3");
+    expect(byTest(one(container, "messages-seedelfs-about"), "messages-seedelfs-none")).toHaveLength(1);
+    expect(byTest(container, "messages-seedelfs-none")).toHaveLength(1);
     // Still open: a switch turned never closes it.
     expect(byTest(container, "messages-seedelf-switch")).toHaveLength(3);
     act(() => root.unmount());
@@ -953,24 +966,24 @@ describe("the Seedelfs' page (the owner, 2026-12-03)", () => {
 
   // The fold opened by itself for a wallet none of whose Seedelfs takes messages (one restored from its phrase): nobody's
   // first message would come and nothing would say why. The list says it now, with the way to the page.
-  it("says over the list, with none taking messages, that no one can write first, with the way to the page, and only then", async () => {
-    const none = await mount(overviewOf([talk], { seedelfs: [seedelf("one", false), seedelf("two", false)] }));
-    expect(one(none.container, "messages-seedelfs-off").textContent).toBe("None of your Seedelfs takes messages, so no one can write to you first.Your Seedelfs");
-    expect(placesOf(none.container, ["messages-switch", "messages-seedelfs-off", "messages-conversations"])).toSatisfy(ascending);
-    click(button(one(none.container, "messages-seedelfs-off"), "Your Seedelfs"));
-    expect(byTest(none.container, "messages-seedelf-switch").map((s) => s.getAttribute("aria-checked"))).toEqual(["false", "false"]);
-    expect(one(none.container, "messages-seedelfs").textContent).toContain("Turn on only a Seedelf you made");
-    act(() => none.root.unmount());
+  it("says over the list, with none on, to turn one on to use Messages, with the way to the page, and only then", async () => {
+    // Messages off with none on (the owner, 2026-12-04), or on for a moment before a run turns them off: said the same.
+    for (const on of [false, true]) {
+      const none = await mount(overviewOf([talk], { on, seedelfs: [seedelf("one", false), seedelf("two", false)] }));
+      expect(one(none.container, "messages-seedelfs-off").textContent).toBe("Turn on one of your Seedelfs to use Messages.Your Seedelfs");
+      expect(placesOf(none.container, ["messages-seedelfs-off", "messages-conversations"])).toSatisfy(ascending);
+      click(button(one(none.container, "messages-seedelfs-off"), "Your Seedelfs"));
+      expect(byTest(none.container, "messages-seedelf-switch").map((s) => s.getAttribute("aria-checked"))).toEqual(["false", "false"]);
+      act(() => none.root.unmount());
+    }
     // One on: not said.
     const some = await mount(overviewOf([talk], { seedelfs: [seedelf("one", true), seedelf("two", false)] }));
     expect(byTest(some.container, "messages-seedelfs-off")).toHaveLength(0);
     act(() => some.root.unmount());
-    // Off, or with no Seedelf: the switch's own lines say what there is to say.
-    const off = await mount(overviewOf([talk], { on: false, seedelfs: [seedelf("one", false)] }));
-    expect(byTest(off.container, "messages-seedelfs-off")).toHaveLength(0);
-    act(() => off.root.unmount());
-    const empty = await mount(overviewOf([talk], { seedelfs: [] }));
-    expect(byTest(empty.container, "messages-seedelfs-off")).toHaveLength(0);
+    // No Seedelf at all: that one is needed, with no page to open.
+    const empty = await mount(overviewOf([talk], { on: false, seedelfs: [] }));
+    expect(one(empty.container, "messages-seedelfs-off").textContent).toBe("You need a Seedelf of your own to use Messages.");
+    expect(byTest(empty.container, "messages-seedelfs-go")).toHaveLength(0);
     act(() => empty.root.unmount());
   });
 
@@ -984,19 +997,20 @@ describe("the Seedelfs' page (the owner, 2026-12-03)", () => {
         const words: Record<string, string> = JSON.parse(readFileSync(new URL(`../src/i18n/translations/${code}.json`, import.meta.url), "utf8"));
         await i18n.changeLanguage(code);
         const { container, root } = await mount(overviewOf([], { seedelfs: none }));
-        expect(one(container, "messages-seedelfs-off").textContent, code).toContain(words["messages.seedelfsOff"]);
+        expect(one(container, "messages-seedelfs-off").textContent, code).toContain(words["messages.noneOff"]);
         click(opener(container));
         expect(one(container, "messages-seedelfs-none").textContent, code).toBe(words["messages.seedelfsNone"]);
         expect(words["messages.seedelfsNone"], code).toMatch(/Seedelf/);
-        expect(placesOf(container, ["messages-seedelfs-count", "messages-seedelfs-none", "messages-seedelf-switch"]), code).toSatisfy(ascending);
+        expect(placesOf(container, ["messages-seedelfs-about", "messages-seedelfs-none", "messages-seedelf-switch"]), code).toSatisfy(ascending);
         act(() => root.unmount());
       }
     } finally {
       await i18n.changeLanguage("en");
     }
-    // And that a Seedelf takes messages once turned on there (the 55h gate's W8: none does by itself).
+    // And that Messages are off until one is turned on there (the 55h gate's W8: none is by itself; the owner,
+    // 2026-12-04: a Seedelf's switch is Messages' own).
     expect(JSON.parse(readFileSync(new URL("../src/i18n/translations/en.json", import.meta.url), "utf8"))["messages.seedelfsNone"]).toBe(
-      "A Seedelf takes messages once you turn it on below: until then, no one can write to you first.",
+      "Messages are off until you turn a Seedelf on.",
     );
     // With one on, it isn't said; turned on with the page open, it goes, and so does the list's line.
     const some = await mount(overviewOf([], { seedelfs: [seedelf("one", true), seedelf("two", false)] }));
@@ -1019,17 +1033,17 @@ describe("the Seedelfs' page (the owner, 2026-12-03)", () => {
     }
   });
 
-  it("says to turn on only a Seedelf you made over the switches, never under them", async () => {
-    const many = Array.from({ length: 15 }, (_, i) => seedelf(`s${i}`, i === 0, i === 0));
+  it("says what turning one on does over the switches, never under fifteen of them", async () => {
+    const many = Array.from({ length: 15 }, (_, i) => seedelf(`s${i}`, i === 0));
     const { container, root } = await mount(overviewOf([], { seedelfs: many }));
     click(opener(container));
     const inside = elements(one(container, "messages-seedelfs"));
-    const note = inside.findIndex((e) => e.localName === "p" && e.textContent === "Turn on only a Seedelf you made: one someone else made can tie your Seedelfs to each other.");
+    const about = inside.findIndex((e) => e.getAttribute("data-testid") === "messages-seedelfs-about");
     const first = inside.findIndex((e) => e.getAttribute("data-testid") === "messages-seedelf");
-    expect(note).toBeGreaterThanOrEqual(0);
-    expect(first).toBeGreaterThan(note);
-    // Said once, with the words it had.
-    expect(one(container, "messages-seedelfs").textContent!.split("Turn on only a Seedelf you made")).toHaveLength(2);
+    expect(about).toBeGreaterThanOrEqual(0);
+    expect(first).toBeGreaterThan(about);
+    // Said once.
+    expect(byTest(container, "messages-seedelfs-about")).toHaveLength(1);
     act(() => root.unmount());
   });
 
@@ -1043,15 +1057,13 @@ describe("the Seedelfs' page (the owner, 2026-12-03)", () => {
     act(() => unread.root.unmount());
   });
 
-  it("has its words in every language, the two counts in each", () => {
+  it("has its words in every language, and no count", () => {
     for (const code of ["en", "es", "ja"]) {
       const words: Record<string, string> = JSON.parse(readFileSync(new URL(`../src/i18n/translations/${code}.json`, import.meta.url), "utf8"));
       expect(words["messages.seedelfs"], code).toMatch(/Seedelf/);
-      expect(words["messages.seedelfsOff"], code).toMatch(/Seedelf/);
-      expect(words["messages.seedelfsTaking"], code).toContain("{{on}}");
-      expect(words["messages.seedelfsTaking"], code).toContain("{{total}}");
-      // No form that depends on a count: one string, whatever the numbers.
-      expect(Object.keys(words).filter((k) => k.startsWith("messages.seedelfsTaking")), code).toEqual(["messages.seedelfsTaking"]);
+      expect(words["messages.noneOff"], code).toMatch(/Seedelf/);
+      expect(words["messages.seedelfsAbout"], code).toBeTruthy();
+      expect(Object.keys(words).filter((k) => k.startsWith("messages.seedelfsTaking")), code).toEqual([]);
     }
   });
 });
@@ -1526,22 +1538,20 @@ describe("round 5: the list's lines and their presses (fix A, fix B, round 4's #
     act(() => root.unmount());
   });
 
-  it("says a Seedelf's switch and the Messages switch wait, under the switch, and asks each once", async () => {
-    const { container, root } = await mount(overviewOf([], { seedelfs: [{ name: LOOKALIKE, register: REGISTER, made: false, on: false }] }));
+  it("says a Seedelf's switch waits, under the switch, and asks it once", async () => {
+    const { container, root } = await mount(overviewOf([], { seedelfs: [{ name: LOOKALIKE, register: REGISTER, on: false }] }));
     click(one(container, "messages-seedelfs-open"));
     twice(one(container, "messages-seedelf-switch"));
     expect(asked("messaging-answer-at")).toHaveLength(1);
     await waitPastShown();
     expect(one(container, "press-waits").textContent).toBe("Waiting…");
     expect(one(container, "messages-seedelf-switch").getAttribute("aria-busy")).toBe("true");
-    await answer("messaging-answer-at", overviewOf([], { seedelfs: [{ name: LOOKALIKE, register: REGISTER, made: false, on: true }] }));
+    await answer("messaging-answer-at", overviewOf([], { seedelfs: [{ name: LOOKALIKE, register: REGISTER, on: true }] }));
     expect(byTest(container, "press-waits")).toHaveLength(0);
-    // The Messages switch is the list's: Back to it.
+    // No switch of Messages' own to press (the owner, 2026-12-04).
     click(labelled(container, "Back")[0]!);
-    twice(one(container, "messages-switch"));
-    expect(asked("messaging-switch").map((w) => w.payload)).toEqual([{ on: false }]);
-    await waitPastShown();
-    expect(one(container, "press-waits").textContent).toBe("Waiting…");
+    expect(byTest(container, "messages-switch")).toHaveLength(0);
+    expect(asked("messaging-switch")).toHaveLength(0);
     act(() => root.unmount());
   });
 });
@@ -1773,11 +1783,11 @@ describe("the second pass on the screens (the owner, 2026-12-03)", () => {
     act(() => quiet.root.unmount());
   });
 
-  it("names the switch for what it is, whichever way it's set", async () => {
+  it("draws no switch of Messages' own, whichever way they're set (the owner, 2026-12-04)", async () => {
     for (const on of [true, false]) {
       const { container, root } = await mount(overviewOf([], { on }));
-      const label = elements(container).find((e) => e.getAttribute("id") === one(container, "messages-switch").getAttribute("aria-labelledby"));
-      expect(label?.textContent).toBe("Use Messages");
+      expect(byTest(container, "messages-switch")).toHaveLength(0);
+      expect(container.textContent).not.toContain("Use Messages");
       act(() => root.unmount());
     }
   });
@@ -1795,14 +1805,14 @@ describe("the second pass on the screens (the owner, 2026-12-03)", () => {
 
   it("says which of the user's Seedelfs a stranger wrote to by its tag alone where it's the only one so named", async () => {
     const stranger = conversation({ cid: "u", role: "responder", to: MINE });
-    const mine = { name: MINE, register: REGISTER, made: true, on: true };
+    const mine = { name: MINE, register: REGISTER, on: true };
     const { container, root } = await openThread(stranger, [], {}, { overview: { seedelfs: [mine] } });
     expect(byTest(container, "thread-detail").map((e) => e.textContent)).toEqual(["Wrote to your Seedelf web-wallet"]);
     act(() => root.unmount());
   });
 
   it("draws each of the user's Seedelfs' pictures on their page", async () => {
-    const mine = (tag: string, on: boolean) => ({ name: nameOf(tag, "1111222233334444"), register: REGISTER, made: true, on });
+    const mine = (tag: string, on: boolean) => ({ name: nameOf(tag, "1111222233334444"), register: REGISTER, on });
     const { container, root } = await mount(overviewOf([], { seedelfs: [mine("one", true), mine("two", false)] }));
     click(one(container, "messages-seedelfs-open"));
     const rows = byTest(container, "messages-seedelf");

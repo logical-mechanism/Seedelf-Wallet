@@ -387,6 +387,16 @@ describe("a lane touches only its own records (round 5, fix item 4)", { timeout:
       const lane = lanesOf(x.a, from)[0]!;
       if (press === "clear") expect(lane.entries.filter((e) => e.what === "set" && e.name === "messagingRead.preprod")).toEqual([]);
       const next = x.a.log.length;
+      if (press === "clear") {
+        // Messages off after Start again (the owner, 2026-12-04): nothing read until a Seedelf is turned on, whose own
+        // read of the pool is then from its oldest.
+        await synced(x.a);
+        expect(requestsOf(x.a, next)).toEqual([]);
+        await x.a.messaging.answerAt("preprod", ALICE2, register, true);
+        await synced(x.a);
+        expect(requestsOf(x.a, next).find((r) => r.includes("/envelopes"))).toBe("GET /messaging/v1/preprod/envelopes");
+        continue;
+      }
       await synced(x.a);
       expect(requestsOf(x.a, next)[0]).toBe("GET /messaging/v1/preprod/envelopes");
     }

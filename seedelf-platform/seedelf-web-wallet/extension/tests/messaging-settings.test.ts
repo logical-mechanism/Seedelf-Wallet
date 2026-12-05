@@ -109,7 +109,7 @@ describe("Messages' switches (W6)", { timeout: 30_000 }, () => {
     await expect(handle({ type: "messaging-switch", on: true, network: "nowhere" as never }, ctx)).rejects.toThrow(/isn't a network/);
     expect((await alice.preferences.get()).messaging).toEqual({ preprod: false, mainnet: false });
     // The two requests the screens gain go where they say.
-    await expect(handle({ type: "messaging-check-reveal", cid: "00".repeat(16) }, ctx)).rejects.toThrow(/Turn Messages on/);
+    await expect(handle({ type: "messaging-check-reveal", cid: "00".repeat(16) }, ctx)).rejects.toThrow(/Turn on one of your Seedelfs/);
     await expect(handle({ type: "messaging-resend", cid: "00".repeat(16), id: 0 }, ctx)).rejects.toThrow(/isn't in this browser/);
   });
 });

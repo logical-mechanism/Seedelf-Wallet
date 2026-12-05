@@ -431,11 +431,16 @@ describe("what runs first at a tick (W13)", { timeout: 30_000 }, () => {
     await cleared;
     await bob.messaging.whenIdle();
     bob.beforeWrite = undefined;
-    // The new inbox holds no cursor of the old read's: the next read starts at the pool's oldest.
+    // The new inbox holds no cursor of the old read's: the next read starts at the pool's oldest. Messages are off after
+    // Start again (the owner, 2026-12-04), so that read is the one Bob's Seedelf turned on again makes.
     expect((await cursorOf(bob))).toBeUndefined();
+    expect((await bob.messaging.overview("preprod")).on).toBe(false);
     relay.calls.length = 0;
     await synced(bob);
-    expect(gets(relay)[0]).toBe("GET /messaging/v1/preprod/envelopes");
+    expect(gets(relay)).toEqual([]);
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, true);
+    await synced(bob);
+    expect(gets(relay).find((g) => g.includes("/envelopes"))).toBe("GET /messaging/v1/preprod/envelopes");
   });
 });
 
@@ -501,7 +506,10 @@ describe("a record that can't be read (W9)", { timeout: 30_000 }, () => {
     // The page's way out, behind its question: that network's Messages start again, everything of it deleted.
     await bob.messaging.clear("preprod");
     expect(await bob.local.keys(PRIVATE_PREFIX + CONVERSATION_RECORDS + "preprod.")).toEqual([]);
-    expect(await bob.messaging.overview("preprod")).toMatchObject({ on: true, conversations: [], requests: [] });
+    // Messages off with it (the owner, 2026-12-04): read again once a Seedelf is turned on.
+    expect(await bob.messaging.overview("preprod")).toMatchObject({ on: false, conversations: [], requests: [] });
+    await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, true);
+    expect(await bob.messaging.overview("preprod")).toMatchObject({ on: true });
     await synced(bob);
     expect(gets(relay).length).toBeGreaterThan(0);
   });

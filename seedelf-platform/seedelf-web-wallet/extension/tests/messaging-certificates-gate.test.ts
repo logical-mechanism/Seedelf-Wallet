@@ -270,7 +270,7 @@ describe("W3: Messages off withdraws all of the wallet's own (the owner, 2026-11
     restored.own.push({ name: BOB_SEEDELF, register });
     await restored.messaging.switch("preprod", true);
     await restored.messaging.whenIdle();
-    expect((await restored.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: false, on: false, listed: true }]);
+    expect((await restored.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: false, listed: true }]);
     restored.trace.length = 0;
     await restored.messaging.switch("preprod", false);
     await restored.messaging.whenIdle();
@@ -595,12 +595,12 @@ describe("W8: a Seedelf is listed at its own switch's press alone (the owner, 20
     await bob.messaging.whenIdle();
     expect(posted(bob)).toBe(0);
     expect(relay.certificatesIn("preprod")).toEqual([]);
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: true, on: false }]);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: false }]);
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     await bob.messaging.whenIdle();
     expect(posted(bob)).toBe(1);
     expect(onList(relay, BOB_SEEDELF, register)).toHaveLength(1);
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: true, on: true }]);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: true }]);
   });
 
   it("posts each press at once, whatever the last post: two turned on a moment apart, then one turned off", async () => {
@@ -644,7 +644,7 @@ describe("W8: a Seedelf is listed at its own switch's press alone (the owner, 20
     }
     expect(posted(bob)).toBe(0);
     expect(onList(relay, SECOND, register)).toEqual([]);
-    expect((await bob.messaging.overview("preprod")).seedelfs?.find((s) => s.name === SECOND)).toMatchObject({ made: true, on: false });
+    expect((await bob.messaging.overview("preprod")).seedelfs?.find((s) => s.name === SECOND)).toMatchObject({ on: false });
   });
 
   it("turned off and on again, Messages start with every Seedelf off and list nothing", async () => {
@@ -660,7 +660,7 @@ describe("W8: a Seedelf is listed at its own switch's press alone (the owner, 20
     await synced(bob);
     expect(posted(bob)).toBe(0);
     expect(onList(relay, BOB_SEEDELF, register)).toEqual([]);
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: true, on: false }]);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: false }]);
   });
 
   it("goes on with a switch off's withdrawal waiting when Messages are turned on again: it's no turn-on of its Seedelf", async () => {

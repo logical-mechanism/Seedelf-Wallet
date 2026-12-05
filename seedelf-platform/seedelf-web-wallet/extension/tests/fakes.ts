@@ -816,6 +816,8 @@ export function testBalances(options?: { owned?: boolean; sleep?: (ms: number) =
       revealedRegisters: async () => () => undefined,
       now: () => t.clock.now,
       wait: async () => undefined,
+      // A switch on alone stays on at a run, as tests here set it (messaging-harness.ts `offWhenIdle`).
+      offWhenIdle: false,
     }),
     accounts,
     dappWindow,

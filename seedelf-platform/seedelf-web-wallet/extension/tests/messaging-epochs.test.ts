@@ -18,10 +18,18 @@ async function until(done: () => boolean, most = 5000): Promise<boolean> {
 const after = (p: Party, from: number) => p.log.slice(from).flatMap((e) => (e.what === "open" || e.what === "receive" ? [e.what] : e.what === "set" ? [`set ${e.name}`] : []));
 
 /**
- * What Start again keeps (W-E): the withdrawal it queues for Bob's Seedelf, which it turns off since a Seedelf takes
- * first messages only by its own switch (the 55h gate's W8), and that withdrawal's mark. Nothing else is left.
+ * What Start again keeps (W-E): the list record, with the withdrawal it queues for Bob's Seedelf, which it turns off
+ * since a Seedelf takes first messages only by its own switch (the 55h gate's W8). Messages are then off, as for the last
+ * Seedelf turned off (the owner, 2026-12-04), and the switch off's pass posts that withdrawal and lets its mark go.
+ * Nothing else is left.
  */
-const KEPT = ["seedelf.private.messagingList.preprod", "seedelf.private.messagingWithdraw.preprod"];
+const KEPT = ["seedelf.private.messagingList.preprod"];
+
+/**
+ * What the take wrote: neither its mark, being written as it was held, nor the list record, which Messages turned off
+ * after Start again writes as it withdraws Bob's certificate (the owner, 2026-12-04), is the take's.
+ */
+const theTakes = (did: string[]) => did.filter((d) => !d.startsWith("set messagingTakeMark") && d !== "set messagingList.preprod");
 
 /** Messages' records of `p`'s on preprod still in its area. */
 const recordsLeft = (p: Party) =>
@@ -74,10 +82,11 @@ describe("a take under an older epoch takes and writes nothing more (f1; round 4
     const x = await heldTake((name, value) => name === "messagingTakeMark.preprod" && Object.keys(value as object).length > 0);
     const { did, left } = await clearedUnder(x);
     expect(did.filter((d) => d === "open" || d === "receive")).toEqual([]);
-    expect(did.filter((d) => !d.startsWith("set messagingTakeMark"))).toEqual([]);
+    expect(theTakes(did)).toEqual([]);
     // The mark the take was writing as it was held goes too, in its own chain: no record of Messages is left but KEPT.
     expect(left.sort()).toEqual(KEPT);
-    // And the next sync reads from the pool's oldest into the new Messages.
+    // Messages off now: nothing read until a Seedelf is turned on again.
+    expect((await x.bob.messaging.overview("preprod")).on).toBe(false);
     await synced(x.bob);
     expect((await x.bob.messaging.overview("preprod")).conversations).toEqual([]);
   });
@@ -85,7 +94,7 @@ describe("a take under an older epoch takes and writes nothing more (f1; round 4
   it("held at the read's end, its mark cleared: Messages started again, the take record isn't written again", async () => {
     const x = await heldTake((name, value) => name === "messagingTakeMark.preprod" && Object.keys(value as object).length === 0);
     const { did, left } = await clearedUnder(x);
-    expect(did.filter((d) => !d.startsWith("set messagingTakeMark"))).toEqual([]);
+    expect(theTakes(did)).toEqual([]);
     expect(left.sort()).toEqual(KEPT);
   });
 
@@ -101,7 +110,7 @@ describe("a take under an older epoch takes and writes nothing more (f1; round 4
     });
     expect(refused).toBe(true);
     const { did, left } = await clearedUnder(x);
-    expect(did.filter((d) => !d.startsWith("set messagingTakeMark"))).toEqual([]);
+    expect(theTakes(did)).toEqual([]);
     expect(left.sort()).toEqual(KEPT);
     expect((await x.bob.messaging.overview("preprod")).dropped).toBeUndefined();
   });

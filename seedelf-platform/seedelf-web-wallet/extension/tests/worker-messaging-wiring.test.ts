@@ -216,14 +216,18 @@ describe("Messages as the worker wires it (round 5)", () => {
     for (const l of held.alarms) l({ name: "seedelf.messaging" });
     await vi.waitFor(() => expect(held.runs.length).toBe(before + 1), { timeout: 30_000 });
     await vi.waitFor(() => expect(held.fetched.length).toBeGreaterThan(0), { timeout: 30_000 });
+    // This wallet has no Seedelf on, so the alarm's run turns the switch off after it (the owner, 2026-12-04), as it does
+    // one 1.11.0 and before left on alone.
+    await vi.waitFor(async () => expect(((await ask({ type: "messaging" })).value as { on: boolean }).on).toBe(false), { timeout: 30_000 });
     const beforeLock = held.runs.length;
     expect((await ask({ type: "lock" })).ok).toBe(true);
     // The lock's own run (sw.ts `changed`): it lets go of what Messages' screens were shown (56e,
     // messaging-lock-forgets.test.ts).
     await vi.waitFor(() => expect(held.runs.length).toBeGreaterThan(beforeLock), { timeout: 30_000 });
-    // Nothing in this file reached a server: every request was the relay's, answered here: its pool's pages, and the
-    // certificate list read at the switch with the wallet's own certificate posted (chunk 55's 55e).
-    for (const url of held.fetched) expect(url).toMatch(/\/messaging\/v1\/preprod\/(envelopes|certificates)/);
+    // Nothing in this file reached a server: every request was answered here. The relay's: its pool's pages, and the
+    // certificate list read at the switch (chunk 55's 55e). And the contract's reading the switch off's pass makes with
+    // no view of it kept (`readView`, 56e), as Home's is: the one request not the relay's.
+    for (const url of held.fetched) expect(url).toMatch(/\/messaging\/v1\/preprod\/(envelopes|certificates)|\/api\/v1\/credential_utxos\?/);
     // Unlocked with a Messages switch on, through an alarm and a lock: the trivial call was never made.
     expect(held.pings).toBe(0);
   });

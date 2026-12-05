@@ -106,6 +106,9 @@ const WIDE = "(min-width: 760px)";
 /** A relay's gap is said for as long as a message sent then could still have been on it, and a margin. */
 const GAP_SHOWN_MS = 48 * 3600_000;
 
+/** How often the page reads the overview again while the wallet's Seedelfs aren't known yet (a first reading running). */
+export const SEEDELFS_READ_EVERY_MS = 3_000;
+
 /**
  * How long a press runs before it says it's waiting. A press, and a screen's read, waits while Messages read or post
  * (the 1.10.0 gate's O8), and in the TAKE_MARGIN_MS (3 s) before each read the wallet makes by itself, until that read
@@ -118,10 +121,10 @@ export const PRESS_WAIT_SHOWN_MS = 700;
 /** What the pane shows: a conversation, a request, New message, or the Seedelfs' switches (`SeedelfsPane`). */
 type Open = { kind: "thread"; cid: string; draft?: Draft } | { kind: "request"; cid: string } | { kind: "new" } | { kind: "seedelfs" };
 
-/** A text the box opens with, and why it wasn't sent: a request's reply, accepted, whose message was refused. */
+/** A text the box opens with: a request's box, carried by its accept, and why, where its reply was refused. */
 interface Draft {
   text: string;
-  error: string;
+  error?: string;
 }
 
 export function Messages({
@@ -141,11 +144,12 @@ export function Messages({
 }) {
   const t = useT();
   const wide = useWide();
+  const network = useNetwork();
   const [open, setOpen] = useState<Open>();
   const [contacts, setContacts] = useContacts();
   const on = overview?.on === true;
-  // A request's reply refused after its accept, while the user had moved on: kept for when its conversation is next
-  // opened, never dropped unsaid (screens#6).
+  // A request's box, accepted while the user had moved on (and why, where its reply was refused): kept for when its
+  // conversation is next opened, never dropped unsaid (screens#6).
   const drafts = useRef(new Map<string, Draft>());
 
   // Read when Messages opens, not only when the worker says something changed: one that failed before is asked again
@@ -154,7 +158,18 @@ export function Messages({
     reload?.();
   }, [reload]);
 
-  // A conversation opened with the draft a refused reply left it, once.
+  // No view of the wallet's Seedelfs yet (a restore's first reading still running): read again every few seconds until
+  // there is one, so the way to turn one on shows once the reading lands. With Messages off, nothing else read the page
+  // again, and it said to turn a Seedelf on with none to turn on until it was opened again. The read is the wallet's own
+  // records, never the network.
+  const noView = overview !== undefined && overview.seedelfs === undefined && messagingOpen(network);
+  useEffect(() => {
+    if (!noView || !reload) return;
+    const timer = setInterval(() => reload(), SEEDELFS_READ_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [noView, reload]);
+
+  // A conversation opened with the draft its request's accept left it, once.
   const openPane = useCallback((next: Open | undefined) => {
     if (next?.kind === "thread" && !next.draft) {
       const draft = drafts.current.get(next.cid);
@@ -176,10 +191,10 @@ export function Messages({
       return still;
     };
 
-  // The Seedelfs' page, while Messages are on and the wallet holds one, as its button in the list's head: turned off
-  // beside it (wide), it closes.
+  // The Seedelfs' page, wherever the wallet holds one, as its button in the list's head: their switches are Messages'
+  // own (the owner, 2026-12-04). On a network Messages isn't open on, none.
   const seedelfs = overview?.seedelfs ?? [];
-  const seedelfsShown = on && seedelfs.length > 0;
+  const seedelfsShown = seedelfs.length > 0 && messagingOpen(network);
   // The wallet's own Seedelfs' names: which of them a stranger wrote to is said by its tag alone where no other of
   // them reads the same (messaging.ts `ownNamed`). None before the worker has read them.
   const own = overview?.seedelfs?.map((s) => s.name);
@@ -248,7 +263,7 @@ export function Messages({
         own={own}
         onBack={wide ? undefined : () => setOpen(undefined)}
         onAccepted={(draft) => {
-          // Moved on meanwhile: the text and why are kept for the conversation, said when it's next opened.
+          // Moved on meanwhile: the box (and why, if refused) is kept for the conversation, said when it's next opened.
           if (!from(open)({ kind: "thread", cid: open.cid, ...(draft ? { draft } : {}) }) && draft) drafts.current.set(open.cid, draft);
         }}
         onGone={() => from(open)(undefined)}
@@ -408,24 +423,14 @@ function ListPane({
   // A line that holds until a time says nothing once it's gone: the day's reading, a paused network's next ask.
   useRedrawAt(overview?.dayReadUntil, overview?.pausedAskAt);
   const now = Date.now();
-  // The switch as the overview says it, or as the settings do where the overview can't be read: it's still the
-  // user's to turn (cross-feature#8).
+  // Whether Messages are on, as the overview says it, or as the settings do where the overview can't be read
+  // (cross-feature#8). No switch of their own (the owner, 2026-12-04): a Seedelf's switch turns them on, the first one
+  // on, and off, the last one off.
   const on = overview ? overview.on : loaded && prefs.messaging[network];
   // Messages isn't open on every network yet (networks.ts `MESSAGING_NETWORKS`, the owner's call 2026-11-24): where
-  // it isn't, the page says where it is and offers no switch, and nothing is written from here, nor from a pane of
-  // what a development build left there (`closed`, below: its box, Accept, Start again and Show my Seedelf).
+  // it isn't, the page says where it is and offers no Seedelf's switch, and nothing is written from here, nor from a
+  // pane of what a development build left there (`closed`, below: its box, Accept, Start again and Show my Seedelf).
   const closed = !messagingOpen(network);
-
-  const flip = () =>
-    press.run(async () => {
-      try {
-        onSwitched(await call("messaging-switch", { on: !on }));
-      } catch (e) {
-        // Turned, maybe, and the overview after it refused: read again, whatever it says.
-        void reload?.();
-        throw e;
-      }
-    }, "switch");
 
   const gap = overview?.gapAt !== undefined && now - overview.gapAt < GAP_SHOWN_MS ? overview.gapAt : undefined;
   // The relay's hold on this connection's reading for the day (W16): said while it holds, by this device's clock.
@@ -437,6 +442,10 @@ function ListPane({
   const droppedUnread = overview?.droppedUnread ?? 0;
   const empty = overview && !overview.conversations.length && !overview.requests.length;
   const seedelfs = overview?.seedelfs ?? [];
+  // None of the wallet's Seedelfs on: Messages are off (or about to go off, a run's), and turning one on is the way in.
+  // Its Seedelfs are none before the wallet's reading of the contract is kept (after an unlock, say): then Messages'
+  // own state says it, so a page with one on doesn't tell its user to turn one on. Empty for a wallet that holds none.
+  const noneOn = !closed && !!overview && (overview.seedelfs ? !seedelfs.some((s) => s.on) : !on);
 
   // A warning's row with its way out at its end, the words taking the room: its press asks the worker and shows what
   // it answers.
@@ -544,10 +553,11 @@ function ListPane({
         </button>
         <h1 className="messages__title">{t("messages.title")}</h1>
         <span className="messages__head-actions">
-          {/* The Seedelfs' switches, a page of their own while Messages are on (the owner, 2026-12-03): folded at the
-              foot of the list, they opened in the conversations' scroll, too much in one place for a wallet with many
-              of both. The pen stays the outer button, so it doesn't move when this one comes. */}
-          {on && seedelfs.length > 0 && (
+          {/* The Seedelfs' switches, a page of their own (the owner, 2026-12-03), and Messages' own switches since
+              2026-12-04: folded at the foot of the list, they opened in the conversations' scroll, too much in one
+              place for a wallet with many of both. The pen stays the outer button, so it doesn't move when this one
+              comes. */}
+          {!closed && seedelfs.length > 0 && (
             <button
               type="button"
               className="icon-button"
@@ -567,7 +577,7 @@ function ListPane({
             aria-label={t("messages.new")}
             title={t("messages.new")}
             aria-pressed={open?.kind === "new"}
-            disabled={!overview || closed}
+            disabled={!overview || closed || !on}
             data-testid="messages-new"
           >
             <PenIcon size={17} />
@@ -576,44 +586,29 @@ function ListPane({
       </header>
 
       <div className="messages__scroll">
-        {/* Just the switch (the owner, 2026-11-22): what it tells the server is the privacy policy's. On a network
-            Messages isn't open on, one line in its place. */}
-        {closed ? (
+        {/* No switch of Messages' own (the owner, 2026-12-04). On a network Messages isn't open on, one line. */}
+        {closed && (
           <p className="note messages__closed" data-testid="messages-closed">
             {openOn(t)}
           </p>
-        ) : (
-          <div className="setting-row messages__switch">
-            <span id="messages-switch-label">{t("messages.switch")}</span>
-            <button
-              type="button"
-              role="switch"
-              className="switch"
-              aria-checked={on}
-              aria-labelledby="messages-switch-label"
-              onClick={() => void flip()}
-              disabled={(!overview && !loaded) || press.busy}
-              aria-busy={press.waits("switch") || undefined}
-              data-testid="messages-switch"
-            />
-          </div>
         )}
-        {/* What turning it on tells everyone (chunk 55, protocol.md §21.7; the owner's call 2): the list of who takes
-            messages is public. Said while it's off, before the press. */}
-        {!closed && (overview || loaded) && !on && (
-          <p className="note" data-testid="messages-lists">
-            {t("messages.privacy.listsSeedelfs")}
-          </p>
-        )}
-        {/* None of the wallet's Seedelfs takes messages (one restored from its phrase has every switch off): said over the
-            list with the way to their page, since nobody's first message would come and nothing else would say why. */}
-        {on && seedelfs.length > 0 && !seedelfs.some((s) => s.on) && (
-          <StateLine testId="messages-seedelfs-off" text={t("messages.seedelfsOff")}>
-            <button type="button" className="secondary" onClick={() => onOpen({ kind: "seedelfs" })}>
-              {t("messages.seedelfs")}
-            </button>
-          </StateLine>
-        )}
+        {/* None of the wallet's Seedelfs on, so Messages are off: said over the list, with the way to their switches,
+            whose page says what turning one on tells everyone (chunk 55, protocol.md §21.7). A wallet that holds none
+            is told it needs one. */}
+        {noneOn &&
+          (overview.seedelfs?.length === 0 ? (
+            <p className="note" data-testid="messages-seedelfs-off">
+              {t("messages.needsSeedelf")}
+            </p>
+          ) : (
+            <StateLine testId="messages-seedelfs-off" text={t("messages.noneOff")}>
+              {seedelfs.length > 0 && (
+                <button type="button" className="secondary" onClick={() => onOpen({ kind: "seedelfs" })} data-testid="messages-seedelfs-go">
+                  {t("messages.seedelfs")}
+                </button>
+              )}
+            </StateLine>
+          ))}
         {/* Withdrawals of the wallet's own still on their way, the switch on or off (the 55h gate's W2): while they wait,
             removing the wallet would leave those Seedelfs listed, as Remove wallet's warning says. Nothing once gone. */}
         {!!overview?.withdrawalsWaiting && (
@@ -625,11 +620,6 @@ function ListPane({
         {!overview?.withdrawalsWaiting && overview?.withdrawalsChecking && (
           <p className="note" data-testid="messages-withdrawing">
             {t("messages.warn.withdrawalsChecking")}
-          </p>
-        )}
-        {press.waits("switch") && (
-          <p className="note messages__waiting" role="status" data-testid="press-waits">
-            {t("messages.pressWaiting")}
           </p>
         )}
         {press.error && (
@@ -750,9 +740,9 @@ function ListPane({
           </div>
         )}
 
-        {empty && !closed && (
+        {empty && !closed && !noneOn && (
           <p className="messages__none" data-testid="messages-none">
-            {on ? t("messages.none") : t("messages.noneOff")}
+            {t("messages.none")}
           </p>
         )}
         {/* What the page always says: when messages come and how long the server keeps them, and that the phrase
@@ -801,7 +791,7 @@ function SeedelfsPane({
   onBack?: () => void;
 }) {
   const t = useT();
-  const taking = seedelfs.filter((s) => s.on).length;
+  // No count of those taking messages under the title (the owner, 2026-12-04): each switch says it.
   return (
     <div className="thread" data-testid="messages-seedelfs-page">
       <header className="thread__head">
@@ -822,9 +812,6 @@ function SeedelfsPane({
           )}
           <h2 className="thread__name thread__name--alone">{t("messages.seedelfs")}</h2>
         </div>
-        <span className="thread__detail" data-testid="messages-seedelfs-count">
-          {t("messages.seedelfsTaking", { on: taking, total: seedelfs.length })}
-        </span>
       </header>
       <div className="thread__scroll">
         <SeedelfSwitches seedelfs={seedelfs} onSwitched={onSwitched} />
@@ -835,9 +822,8 @@ function SeedelfsPane({
 
 /**
  * The Seedelfs under the wallet's key and whether each takes first messages (W8): off for each, one this browser made
- * too, until the user turns it on by its own switch (the owner, 2026-11-29), which lists it at the press; one someone
- * else made under the key can tie the user's Seedelfs to each other once it's answered at. One off here whose own
- * certificate is listed all the same (another browser's, or from before) says so (the 55h gate's W3).
+ * too, until the user turns it on by its own switch (the owner, 2026-11-29), which lists it at the press. One off here
+ * whose own certificate is listed all the same (another browser's, or from before) says so (the 55h gate's W3).
  */
 function SeedelfSwitches({
   seedelfs,
@@ -854,19 +840,25 @@ function SeedelfSwitches({
     press.run(async () => onSwitched(await call("messaging-answer-at", { name: s.name, register: s.register, on: !s.on })), keyOf(s));
   return (
     <div className="messages__seedelfs" data-testid="messages-seedelfs">
-      {/* Over the switches, where they're read before one is pressed: under fifteen of them, the second line was off
-          the screen (the 1.10.0 gate's blind reading). With none on, what that means, which the count alone didn't
-          say. */}
-      {!seedelfs.some((s) => s.on) && (
-        <p className="note" data-testid="messages-seedelfs-none">
-          {t("messages.seedelfsNone")}
-        </p>
-      )}
-      {/* One line at the switches (the owner's call 2): turning one on puts it on the relay's public list. */}
-      <p className="note" data-testid="messages-seedelfs-listed">
-        {t("messages.privacy.listsSeedelf")}
-      </p>
-      {seedelfs.some((s) => !s.made) && <p className="note">{t("messages.privacy.answerAtMade")}</p>}
+      {/* What turning one on does, behind one line (the owner, 2026-12-04: three notes over the switches were a lot of
+          the page). Over the switches, where it's met before one is pressed: under fifteen of them, it was off the screen
+          (the 1.10.0 gate's blind reading). Inside: with none on, that Messages are off; that a switch lists its Seedelf
+          publicly (the owner's call 2). No line says to turn on only one made here (the owner, 2026-12-04: "bad UX trying
+          to pass as safety"): after a restore none is, and a payment to the sum of two registers ties them as such a
+          Seedelf's certificate would, with no line there (privacy.md, "Two registers of one key add up"). */}
+      <details className="disclosure" data-testid="messages-seedelfs-about">
+        <summary>{t("messages.seedelfsAbout")}</summary>
+        <div className="stack-tight">
+          {!seedelfs.some((s) => s.on) && (
+            <p className="note" data-testid="messages-seedelfs-none">
+              {t("messages.seedelfsNone")}
+            </p>
+          )}
+          <p className="note" data-testid="messages-seedelfs-listed">
+            {t("messages.privacy.listsSeedelf")}
+          </p>
+        </div>
+      </details>
       {seedelfs.map((s, i) => (
         <div className="setting-row messages__seedelf" key={keyOf(s)} data-testid="messages-seedelf">
           <SeedelfMark name={s.name} size={32} />
@@ -1976,8 +1968,16 @@ function RequestPane({
   const acceptWaits = useWaiting(busy === "accept");
   const [deleting, setDeleting] = useState(false);
   const [text, setText] = useState("");
+  // The box as it is when an accept comes back, what was typed while it ran too: its conversation's box starts with it.
+  const typed = useRef(text);
+  typed.current = text;
 
+  // Not read while this pane accepts it, by Accept or by a reply: the accept's own notice that the messages changed
+  // asked for a read the worker refuses, the request being a conversation by then, and its refusal flashed red over the
+  // box while the reply was sent (the owner's hand test, 2026-12-04). A read asked before the press runs before the
+  // accept (the worker's reads and presses are in turn). What the accept or the reply meets, they say.
   const load = useCallback(() => {
+    if (acting.current) return;
     call("messaging-request", { cid }).then(
       (next) => {
         setMessages(next);
@@ -1995,7 +1995,7 @@ function RequestPane({
     setError(undefined);
     try {
       await call("messaging-accept", { cid });
-      onAccepted();
+      onAccepted(typed.current ? { text: typed.current } : undefined);
     } catch (e) {
       setError((e as Error).message);
       setBusy(undefined);
@@ -2005,8 +2005,8 @@ function RequestPane({
   }
 
   // A reply accepts the request first: its conversation, which the reply is sent in. Accepted, the request is gone,
-  // so a reply the worker then refuses (too long, say) opens the conversation with its text and why, to send again;
-  // or, where the user has moved on, is kept for when they next open it.
+  // so the conversation opens with the box as it is: less the reply, sent, or with why the worker refused it (too long,
+  // say), to send again; or, where the user has moved on, it's kept for when they next open it.
   async function reply(sending: string): Promise<boolean> {
     if (acting.current) return false;
     acting.current = true;
@@ -2016,10 +2016,11 @@ function RequestPane({
       try {
         await call("messaging-send", { cid, text: sending });
       } catch (e) {
-        onAccepted({ text: sending, error: (e as Error).message });
+        onAccepted({ text: typed.current || sending, error: (e as Error).message });
         return false;
       }
-      onAccepted();
+      const rest = afterSent(typed.current, sending);
+      onAccepted(rest ? { text: rest } : undefined);
       return true;
     } finally {
       acting.current = false;
@@ -2157,6 +2158,11 @@ function NewMessagePane({
   );
 }
 
+/** What a box holds once `sent` has gone: what was typed after it stays (screens#6). */
+function afterSent(now: string, sent: string): string {
+  return now === sent ? "" : now.startsWith(sent) ? now.slice(sent.length).trimStart() : now;
+}
+
 /**
  * The box at the foot: Enter sends, Shift+Enter starts a line, and Enter while an input method is composing (as
  * Japanese is typed) does neither. It grows with the text, to a few lines. The longest text the next message can carry
@@ -2237,7 +2243,7 @@ export function Composer({
     setError(undefined);
     try {
       // Sent: what it sent goes, and what was typed after it stays.
-      if (await onSend(sending)) onText((now) => (now === sending ? "" : now.startsWith(sending) ? now.slice(sending.length).trimStart() : now));
+      if (await onSend(sending)) onText((now) => afterSent(now, sending));
     } catch (e) {
       setError((e as Error).message);
     } finally {

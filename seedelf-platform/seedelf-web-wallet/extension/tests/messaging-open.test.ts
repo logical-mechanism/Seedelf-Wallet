@@ -361,7 +361,7 @@ describe("the worker, on mainnet, over what a development build left there", { t
     relay.calls.length = 0;
     chain.reads = 0;
     used.length = 0;
-    await expect(alice.messaging.start("preprod", BOB_SEEDELF, "waits for the switch")).rejects.toThrow(/Turn Messages on/);
+    await expect(alice.messaging.start("preprod", BOB_SEEDELF, "waits for the switch")).rejects.toThrow(/Turn on one of your Seedelfs/);
     await alice.messaging.whenIdle();
     // Nothing looked up, solved, sealed or posted, and nothing kept.
     expect(chain.reads).toBe(0);
