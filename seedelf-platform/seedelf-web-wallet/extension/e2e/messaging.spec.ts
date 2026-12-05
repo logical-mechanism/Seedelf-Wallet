@@ -137,6 +137,8 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   await mine.click();
   await expect(mine).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   await expect.poll(() => fake.calls.includes(`A GET ${ENVELOPES}`), { timeout: 60_000 }).toBe(true);
+  // Its certificate is posted: the list's only post here. A slow runner posts it after the switch shows on.
+  await expect.poll(() => fake.calls.includes(`A POST ${CERTIFICATES}`), { timeout: 60_000 }).toBe(true);
   await expect(page.getByTestId("messages-seedelfs-none")).toHaveCount(0);
   // Back to the list where the page took its place, and its line is gone.
   const pageBack = page.getByTestId("messages-seedelfs-page").getByRole("button", { name: "Back" });
@@ -153,7 +155,7 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
 
   // On, to a Seedelf the relay's list holds no certificate of (chunk 55's 55f): refused in its own words after the list
   // is read to its end, before any work is done, and nothing is posted.
-  const posts = fake.calls.filter((c) => c.startsWith("A POST")).length;
+  const posted = () => fake.calls.filter((c) => c.startsWith("A POST") && c !== `A POST ${CERTIFICATES}`);
   await page.getByTestId("messages-new").click();
   await expect(page.getByTestId("messages-new")).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Seedelf name").fill(transferPreprod.to);
@@ -162,7 +164,7 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   await page.getByTestId("composer").press("Enter");
   await expect(page.getByTestId("composer-error")).toHaveText("That Seedelf doesn't take messages.", { timeout: 60_000 });
   await expect(page.getByTestId("thread")).toHaveCount(0);
-  expect(fake.calls.filter((c) => c.startsWith("A POST"))).toHaveLength(posts);
+  expect(posted()).toEqual([]);
 
   // A relay that doesn't answer is said; once it answers again, it isn't. A read asked while another runs joins it
   // (the switch's first read may still be posting the waiting message on a slow runner), so the read that meets the
