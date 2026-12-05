@@ -229,7 +229,8 @@ describe("session messages for conversations this browser doesn't hold (W3)", { 
     expect(after).toEqual(before);
     expect(again.changed).toEqual([]);
     const overview = await again.messaging.overview("preprod");
-    expect(overview).toEqual({ on: true, conversations: [], requests: [] });
+    // Its Seedelfs: none, said as an empty list once its view of the contract is kept (the owner, 2026-12-04).
+    expect(overview).toEqual({ on: true, conversations: [], requests: [], seedelfs: [] });
     expect(JSON.stringify(after)).not.toContain(cid);
   });
 

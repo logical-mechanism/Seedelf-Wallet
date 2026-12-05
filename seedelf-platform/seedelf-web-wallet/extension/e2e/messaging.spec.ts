@@ -1,5 +1,7 @@
 // Seedelf Messaging's screens end to end (chunk 54f): the top bar's button
-// and Home's row, the switch (off by default, and off sends nothing), and two
+// and Home's row, Messages off by default and turned on by a Seedelf's own
+// switch, there being none of Messages' own since the owner's 2026-12-04 call
+// (off sends nothing), and two
 // wallets writing to each other through one relay in memory (relay.ts): a
 // stranger's request, accepted by a reply, in a tab wide enough for the list
 // and a conversation side by side, and in a narrow side panel's list-then-
@@ -96,33 +98,20 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
 
   await page.getByTestId("home-messages").click();
   await expect(page.getByRole("heading", { name: "Messages", exact: true })).toBeVisible();
-  const toggle = page.getByTestId("messages-switch");
-  await expect(toggle).toHaveAttribute("aria-checked", "false");
-  await expect(page.getByTestId("messages-none")).toContainText("Turn Messages on");
-  // The switch, with no line under it about which wallet to test with (the owner, 2026-12-03).
-  await expect(page.getByRole("switch", { name: "Use Messages" })).toBeVisible();
+  // No switch of Messages' own (the owner, 2026-12-04): a Seedelf's switch turns them on. Off, the list says so, with
+  // the way to the Seedelfs' switches, and with no line about which wallet to test with (the owner, 2026-12-03).
+  await expect(page.getByTestId("messages-switch")).toHaveCount(0);
+  const offLine = page.getByTestId("messages-seedelfs-off");
+  await expect(offLine).toContainText("Turn on one of your Seedelfs to use Messages.", HOME_READ);
   await expect(page.getByTestId("messages-test-wallet")).toHaveCount(0);
-  // And what turning a Seedelf on tells everyone, before the press (chunk 55's call 2, 55f): the list is public, and a
-  // Seedelf goes on it at its own switch alone (the 55h gate's W8).
-  await expect(page.getByTestId("messages-lists")).toHaveText("Once Messages is on, each Seedelf you turn on is listed publicly as taking messages.");
   await expect(page.getByTestId("messages-closed")).toHaveCount(0);
-
-  // Never to one's own Seedelf.
-  await page.getByTestId("messages-new").click();
-  await expect(page.getByTestId("messages-new")).toHaveAttribute("aria-pressed", "true");
-  await page.getByLabel("Seedelf name").fill(SEEDELF);
-  await expect(page.getByText("That's your own Seedelf.")).toBeVisible();
-  await expect(page.getByTestId("composer")).toBeVisible();
-  // Written while off to a Seedelf whose certificate this wallet has never read (chunk 55): a first message is written
-  // only on the one the relay's list holds, and off, the list isn't read. Refused in words, nothing kept; the worker,
-  // asked to read now, asks the relay nothing.
-  await page.getByLabel("Seedelf name").fill(transferPreprod.to);
-  await expect(page.getByText("Found:")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("composer-off")).toBeVisible();
-  await page.getByTestId("composer").fill("waits for the switch");
-  await page.getByTestId("composer").press("Enter");
-  await expect(page.getByTestId("composer-error")).toHaveText("Turn Messages on to write to a Seedelf and read what's written to yours.");
-  await expect(page.getByTestId("thread")).toHaveCount(0);
+  await expect(page.getByTestId("messages-none")).toHaveCount(0);
+  // Off, no first message: the pen can't be pressed, and the worker refuses one in words before any read (chunk 55: a
+  // first message is written only on the list's certificate, and off, the list isn't read). Asked to read now, it asks
+  // the relay nothing.
+  await expect(page.getByTestId("messages-new")).toBeDisabled();
+  const refused = await askWorker(page, { type: "messaging-start", to: transferPreprod.to, text: "waits for the switch" });
+  expect(JSON.stringify(refused.reply)).toContain("Turn on one of your Seedelfs to use Messages.");
   await askWorker(page, { type: "messaging-sync" });
   expect(fake.calls).toEqual([]);
 
@@ -130,18 +119,43 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   await page.getByTestId("topbar-messages").click();
   await expect(page.getByTestId("home-messages")).toBeVisible(HOME_READ);
   await page.getByTestId("topbar-messages").click();
-  await expect(page.getByTestId("messages-switch")).toBeVisible();
+  await expect(offLine).toBeVisible();
 
-  // On: the worker reads the pool at once, and the certificate list. The press waits its turn in the worker meanwhile
-  // (the switch is busy until it answers), so it gets a slow runner's time, not the default 5 s (1.10.0's second
-  // review: 2 of 4 runs under a 2-CPU load were still waiting at 5 s).
-  await page.getByTestId("messages-switch").click();
-  await expect(page.getByTestId("messages-switch")).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
+  // On, by its Seedelf's switch, where what that tells everyone is said before the press (chunk 55's call 2, 55f): the
+  // list is public, and a Seedelf goes on it at its own switch alone (the 55h gate's W8). The worker reads the pool at
+  // once, and the certificate list. The press waits its turn in the worker meanwhile, so it gets a slow runner's time,
+  // not the default 5 s (1.10.0's second review: 2 of 4 runs under a 2-CPU load were still waiting at 5 s).
+  await offLine.getByRole("button", { name: "Your Seedelfs" }).click();
+  // Behind one line over the switches, closed until pressed (the owner, 2026-12-04).
+  await expect(page.getByTestId("messages-seedelfs-listed")).toBeHidden();
+  await page.getByTestId("messages-seedelfs-about").getByText("What turning one on does").click();
+  await expect(page.getByTestId("messages-seedelfs-listed")).toHaveText("Turning a Seedelf on lists it publicly as taking messages.");
+  await expect(page.getByTestId("messages-seedelfs-listed")).toBeVisible();
+  await expect(page.getByTestId("messages-seedelfs-none")).toHaveText("Messages are off until you turn a Seedelf on.");
+  const mine = page.getByTestId("messages-seedelf-switch");
+  await expect(mine).toHaveAttribute("aria-checked", "false");
+  await mine.click();
+  await expect(mine).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   await expect.poll(() => fake.calls.includes(`A GET ${ENVELOPES}`), { timeout: 60_000 }).toBe(true);
-  await expect(page.getByTestId("messages-lists")).toHaveCount(0);
+  // Its certificate is posted: the list's only post here. A slow runner posts it after the switch shows on.
+  await expect.poll(() => fake.calls.includes(`A POST ${CERTIFICATES}`), { timeout: 60_000 }).toBe(true);
+  await expect(page.getByTestId("messages-seedelfs-none")).toHaveCount(0);
+  // Back to the list where the page took its place, and its line is gone.
+  const pageBack = page.getByTestId("messages-seedelfs-page").getByRole("button", { name: "Back" });
+  if (await pageBack.count()) await pageBack.click();
+  await expect(offLine).toHaveCount(0);
+  await expect(page.getByTestId("messages-new")).toBeEnabled();
+
+  // Never to one's own Seedelf.
+  await page.getByTestId("messages-new").click();
+  await expect(page.getByTestId("messages-new")).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Seedelf name").fill(SEEDELF);
+  await expect(page.getByText("That's your own Seedelf.")).toBeVisible();
+  await expect(page.getByTestId("composer")).toBeVisible();
 
   // On, to a Seedelf the relay's list holds no certificate of (chunk 55's 55f): refused in its own words after the list
   // is read to its end, before any work is done, and nothing is posted.
+  const posted = () => fake.calls.filter((c) => c.startsWith("A POST") && c !== `A POST ${CERTIFICATES}`);
   await page.getByTestId("messages-new").click();
   await expect(page.getByTestId("messages-new")).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Seedelf name").fill(transferPreprod.to);
@@ -150,7 +164,7 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   await page.getByTestId("composer").press("Enter");
   await expect(page.getByTestId("composer-error")).toHaveText("That Seedelf doesn't take messages.", { timeout: 60_000 });
   await expect(page.getByTestId("thread")).toHaveCount(0);
-  expect(fake.calls.filter((c) => c.startsWith("A POST"))).toEqual([]);
+  expect(posted()).toEqual([]);
 
   // A relay that doesn't answer is said; once it answers again, it isn't. A read asked while another runs joins it
   // (the switch's first read may still be posting the waiting message on a slow runner), so the read that meets the
@@ -162,11 +176,15 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   await askWorker(page, { type: "messaging-sync" });
   await expect(page.getByTestId("messages-offline")).toBeHidden({ timeout: 25_000 });
 
-  // Off again: the switch off's one read of the whole list, every wallet's (review 4's #5), then nothing more.
+  // Off again, by its last Seedelf's switch (the owner, 2026-12-04): its certificate withdrawn, and the switch off's one
+  // read of the whole list, every wallet's (review 4's #5), then nothing more.
   const before = listReads(fake.calls);
-  await page.getByTestId("messages-switch").click();
-  await expect(page.getByTestId("messages-switch")).toHaveAttribute("aria-checked", "false");
+  await page.getByTestId("messages-seedelfs-open").click();
+  await mine.click();
+  await expect(mine).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("messages-seedelfs-none")).toHaveCount(1);
   await expect.poll(() => listReads(fake.calls), { timeout: 30_000 }).toBe(before + 1);
+  await expect.poll(() => fake.calls.filter((c) => c.startsWith("A POST") && c.includes("/withdrawals")).length, { timeout: 30_000 }).toBe(1);
   const asked = fake.calls.length;
   await askWorker(page, { type: "messaging-sync" });
   expect(fake.calls).toHaveLength(asked);
@@ -182,10 +200,12 @@ test("1.10.0's Messages is on preprod only: mainnet's page says so with no switc
   const page = await openApp(context);
   await restore(page, vector(12).phrase);
 
-  // Preprod's Messages on: its pool is read.
+  // Preprod's Messages on, by its Seedelf's switch: its pool is read.
   await page.getByTestId("topbar-messages").click();
-  await page.getByTestId("messages-switch").click();
-  await expect(page.getByTestId("messages-switch")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("messages-seedelfs-open").click(HOME_READ);
+  const mine = page.getByTestId("messages-seedelf-switch");
+  await mine.click();
+  await expect(mine).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   await expect.poll(() => fake.calls.includes(`A GET ${ENVELOPES}`), { timeout: 60_000 }).toBe(true);
 
   // To mainnet, as Settings switches.
@@ -195,10 +215,11 @@ test("1.10.0's Messages is on preprod only: mainnet's page says so with no switc
   await page.getByRole("button", { name: "Switch to Mainnet" }).click();
   await expect(page.getByTestId("network")).toHaveText("MAINNET");
 
-  // One line where the switch was, no switch, and nothing to write from.
+  // One line, no Seedelf's switch, and nothing to write from.
   await page.getByTestId("topbar-messages").click();
   await expect(page.getByTestId("messages-closed")).toHaveText("For now, Messages are on Preprod only.");
   await expect(page.getByTestId("messages-switch")).toHaveCount(0);
+  await expect(page.getByTestId("messages-seedelfs-open")).toHaveCount(0);
   await expect(page.getByTestId("messages-new")).toBeDisabled();
   await expect(page.getByTestId("messages-none")).toHaveCount(0);
   // The worker refuses it too, in words, whoever asks.
@@ -242,29 +263,27 @@ test("54f: two wallets write to each other: a stranger's request, accepted by a 
   // Home's row comes with its first reading, the contract's among it: the reading Messages lists the Seedelfs from.
   await expect(a.getByTestId("home-messages-state")).toHaveText("Off", HOME_READ);
   await a.getByTestId("home-messages").click();
-  await a.getByTestId("messages-switch").click();
   await expect(a.getByTestId("messages-pick")).toBeVisible();
   // A's Seedelf is the recorded contract's, not one this browser minted: off for first messages until A turns it on
-  // (W8), with the line that says to turn on only one you made. The Seedelfs' switches are a page of their own (the
-  // owner, 2026-12-03); the list says none of A's takes messages yet, with the way to it.
+  // (W8). The Seedelfs' switches are a page of their own (the
+  // owner, 2026-12-03), and Messages' own (2026-12-04): the list says to turn one on, with the way to it.
   const aOff = a.getByTestId("messages-seedelfs-off");
-  await expect(aOff).toContainText("None of your Seedelfs takes messages", { timeout: 30_000 });
+  await expect(aOff).toContainText("Turn on one of your Seedelfs to use Messages.", { timeout: 30_000 });
   await aOff.getByRole("button", { name: "Your Seedelfs" }).click();
   // Wide: the page is in the pane, the list beside it.
   await expect(a.getByTestId("messages-seedelfs-page")).toBeVisible();
-  await expect(a.getByTestId("messages-switch")).toBeVisible();
+  await expect(a.getByTestId("messages-notes")).toBeVisible();
   await expect(a.getByTestId("messages-seedelfs-open")).toHaveAttribute("aria-pressed", "true");
-  await expect(a.getByTestId("messages-seedelfs-count")).toHaveText("taking messages: 0 of 1");
+  await expect(a.getByTestId("messages-seedelfs-count")).toHaveCount(0);
   const aSeedelf = a.getByTestId("messages-seedelf-switch");
   await expect(aSeedelf).toHaveCount(1, { timeout: 30_000 });
   await expect(aSeedelf).toHaveAttribute("aria-checked", "false");
-  await expect(a.getByTestId("messages-seedelfs")).toContainText("Turn on only a Seedelf you made");
   // At the switches, what turning one on tells everyone (chunk 55's call 2, 55f).
   await expect(a.getByTestId("messages-seedelfs-listed")).toHaveText("Turning a Seedelf on lists it publicly as taking messages.");
   await aSeedelf.click();
   await expect(aSeedelf).toHaveAttribute("aria-checked", "true");
-  // Turned on, the page counts it and stays open, and the list's line goes.
-  await expect(a.getByTestId("messages-seedelfs-count")).toHaveText("taking messages: 1 of 1");
+  // Turned on, the page stays open, and the list's line goes.
+  await expect(a.getByTestId("messages-seedelfs-page")).toBeVisible();
   await expect(aOff).toHaveCount(0);
 
   // B, another browser on the same chain and relay, writes first to A's Seedelf from a narrow side panel.
@@ -280,25 +299,23 @@ test("54f: two wallets write to each other: a stranger's request, accepted by a 
     await b.setViewportSize({ width: 400, height: 640 });
     await expect(b.getByTestId("home-messages-state")).toHaveText("Off", HOME_READ);
     await b.getByTestId("topbar-messages").click();
-    await b.getByTestId("messages-switch").click();
-    await expect(b.getByTestId("messages-switch")).toHaveAttribute("aria-checked", "true");
-    // B's b-wallet came into the contract by another way than a mint here, so B turns it on too: only then can B's
-    // thread show it to A (W8). Its page from the head's button; narrow, it takes the list's place.
+    // B's b-wallet came into the contract by another way than a mint here, so B turns it on: Messages on with it, and
+    // only then can B's thread show it to A (W8). Its page from the head's button; narrow, it takes the list's place.
     await expect(b.getByTestId("messages-seedelfs-off")).toBeVisible({ timeout: 30_000 });
     await b.getByTestId("messages-seedelfs-open").click();
     const bPage = b.getByTestId("messages-seedelfs-page");
     await expect(bPage).toBeVisible();
-    await expect(b.getByTestId("messages-switch")).toBeHidden();
+    await expect(b.getByTestId("messages-notes")).toBeHidden();
     const bSeedelf = b.getByTestId("messages-seedelf-switch");
     await expect(bSeedelf).toHaveCount(1, { timeout: 30_000 });
     await bSeedelf.click();
     await expect(bSeedelf).toHaveAttribute("aria-checked", "true");
-    await expect(b.getByTestId("messages-seedelfs-count")).toHaveText("taking messages: 1 of 1");
+    await expect(bPage).toBeVisible();
     await bPage.getByRole("button", { name: "Back" }).click();
     await expect(b.getByTestId("messages-seedelfs-off")).toHaveCount(0);
     await b.getByTestId("messages-new").click();
     // Narrow: the new message takes the list's place.
-    await expect(b.getByTestId("messages-switch")).toBeHidden();
+    await expect(b.getByTestId("messages-notes")).toBeHidden();
     await b.getByLabel("Seedelf name").fill(SEEDELF);
     await expect(b.getByText("Found:")).toBeVisible({ timeout: 15_000 });
     await b.getByTestId("composer").fill("hello from B");

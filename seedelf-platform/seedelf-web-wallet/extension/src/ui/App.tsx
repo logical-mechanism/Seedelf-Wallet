@@ -124,8 +124,8 @@ export function App() {
   const unread = unreadOf(messaging.overview);
   // Read every few seconds while a page of the wallet's is seen, whichever screen it shows (the owner, 2026-11-21: a
   // message came while the wallet showed Home, and nothing said so until Messages was opened). The alarm's minute is
-  // for when no page is.
-  useSyncWhileSeen(messaging.overview?.on === true);
+  // for when no page is. As the last read that answered said: a refused read doesn't stop it (`useMessagingOverview`).
+  useSyncWhileSeen(messaging.on);
 
   let screen;
   if (error) {

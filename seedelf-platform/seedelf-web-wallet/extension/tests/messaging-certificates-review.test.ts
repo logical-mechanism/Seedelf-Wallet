@@ -223,7 +223,9 @@ describe("H1: a Seedelf turned on just after its mint (protocol.md §21.8)", { t
 });
 
 describe("M1: a pass asked before a switch off (protocol.md §21.7)", { timeout: 120_000 }, () => {
-  it("drops no withdrawal and makes no certificate: a Seedelf's turn-on pending as the switch goes off", async () => {
+  // Presses take turns since the owner's 2026-12-04 call (`onePress`): the switch off asked during a turn-on waits for
+  // it, and then withdraws what it listed too. Before, it went off under the turn-on, which then made nothing.
+  it("drops no withdrawal: a switch off asked during a Seedelf's turn-on waits for it, then withdraws its certificate too", async () => {
     const relay = checkedRelay();
     const directory: Directory = new Map();
     const bob = await party(24, relay, directory, BOB_SEEDELF, { certificateSpacing: () => 5 * 60_000 });
@@ -239,19 +241,21 @@ describe("M1: a pass asked before a switch off (protocol.md §21.7)", { timeout:
     await turns();
     const off = bob.messaging.switch("preprod", false);
     await turns();
-    expect((await bob.preferences.get()).messaging.preprod).toBe(false);
+    // Still on: the switch waits for the press under way.
+    expect((await bob.preferences.get()).messaging.preprod).toBe(true);
     release();
     await Promise.all([on, off]);
     await bob.messaging.whenIdle();
+    expect((await bob.preferences.get()).messaging.preprod).toBe(false);
     for (let i = 0; i < 4; i++) {
       await busyFor(10 * 60_000, bob);
       await alarm(bob);
     }
-    expect(withdrawn(bob)).toBe(1);
+    // The second Seedelf's certificate, posted at its press, then both withdrawn by the switch off.
+    expect(posted(bob)).toBe(1);
+    expect(withdrawn(bob)).toBe(2);
     expect(relay.certificatesIn("preprod")).toEqual([]);
-    // Nothing made for the Seedelf turned on with the switch off, nor posted.
     expect((await listOf(bob)).queue).toEqual([]);
-    expect(posted(bob)).toBe(0);
     expect(marked(bob)).toBe(false);
   });
 
@@ -485,7 +489,7 @@ describe("check 3″: a Seedelf withdrawn too often", { timeout: 60_000 }, () =>
     await alarm(bob);
     expect(posted(bob)).toBe(2);
     expect(onList(relay, BOB_SEEDELF)).toHaveLength(1);
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register: bob.own[0]!.register, made: true, on: true }]);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register: bob.own[0]!.register, on: true }]);
   });
 
   it("is held the same where the relay's bound is the name's (R1): no unlock posts it within 8 days, the next pass past them does", async () => {
@@ -777,10 +781,21 @@ describe("X-L6, X-L7: a withdrawal waits until it's done", { timeout: 120_000 },
 describe("the review's second round", { timeout: 180_000 }, () => {
   it("1: a Seedelf turned off, then on again while the list can't be read, keeps its certificate listed", async () => {
     const relay = checkedRelay();
-    const bob = await party(24, relay, new Map(), BOB_SEEDELF, { certificateSpacing: () => 5 * 60_000 });
+    const directory: Directory = new Map();
+    const bob = await party(24, relay, directory, BOB_SEEDELF, { certificateSpacing: () => 5 * 60_000 });
     await turnOn(bob);
     const [listedNow] = relay.certificatesIn("preprod");
     const register = bob.own[0]!.register;
+    // A second Seedelf on, which stays on: Messages stay on through the first one's turn-off (the owner, 2026-12-04: the
+    // last one off turns them off).
+    const SECOND = BOB_SEEDELF + "02";
+    const second = await another(bob);
+    bob.own.push({ name: SECOND, register: second });
+    directory.set(SECOND, second);
+    await bob.messaging.answerAt("preprod", SECOND, second, true);
+    await bob.messaging.whenIdle();
+    const listedSecond = relay.certificatesIn("preprod").find((c) => c !== listedNow)!;
+    expect(listedSecond).toBeDefined();
     // The relay out of reach from the turn-off on, so its withdrawal, the press's own, at once (the 55h gate's W8), waits.
     relay.up = false;
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, false);
@@ -807,7 +822,7 @@ describe("the review's second round", { timeout: 180_000 }, () => {
       await alarm(bob);
     }
     expect(withdrawn(bob)).toBe(0);
-    expect(relay.certificatesIn("preprod")).toEqual([listedNow]);
+    expect(relay.certificatesIn("preprod").sort()).toEqual([listedNow, listedSecond].sort());
     expect(marked(bob)).toBe(false);
   });
 
@@ -996,7 +1011,7 @@ describe("the review's second round", { timeout: 180_000 }, () => {
     await alice.messaging.switch("preprod", false);
     await alice.messaging.whenIdle();
     relay.calls.length = 0;
-    await expect(alice.messaging.start("preprod", BOB_SEEDELF, "off")).rejects.toThrow(/Turn Messages on/);
+    await expect(alice.messaging.start("preprod", BOB_SEEDELF, "off")).rejects.toThrow(/Turn on one of your Seedelfs/);
     expect(relay.calls).toEqual([]);
     expect((await alice.messaging.overview("preprod")).conversations).toEqual([]);
   });

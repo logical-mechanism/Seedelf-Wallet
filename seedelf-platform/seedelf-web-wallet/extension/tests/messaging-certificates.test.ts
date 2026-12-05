@@ -354,7 +354,7 @@ describe("the wallet's own certificates (protocol.md §21.8)", { timeout: 120_00
     await again.messaging.whenIdle();
     expect(posted(again)).toBe(0);
     expect(onList(relay, BOB_SEEDELF, register)).toHaveLength(1);
-    expect((await again.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: false, on: true }]);
+    expect((await again.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: true }]);
   });
 
   it("post none for a Seedelf whose good certificate names another key, and the overview says so", async () => {
@@ -369,7 +369,7 @@ describe("the wallet's own certificates (protocol.md §21.8)", { timeout: 120_00
     expect(onList(relay, BOB_SEEDELF, register)).toHaveLength(1);
     expect(onList(relay, BOB_SEEDELF, register)[0]!.messaging).not.toBe(await valueOf(bob, BOB_SEEDELF, register));
     expect(relay.calls.filter((c) => c === `POST ${CERTIFICATES}`)).toHaveLength(1);
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: true, on: true, elsewhere: true }]);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: true, elsewhere: true }]);
     expect((await listOf(bob)).elsewhere).toHaveLength(1);
   });
 
@@ -539,7 +539,7 @@ describe("a first message (protocol.md §21.5, §21.8)", { timeout: 60_000 }, ()
     await alice.messaging.whenIdle();
     relay.calls.length = 0;
     // Carol's certificate came after Alice's last read: off, she can't write first to Carol.
-    await expect(alice.messaging.start("preprod", CAROL_SEEDELF, "hello")).rejects.toThrow(/Turn Messages on/);
+    await expect(alice.messaging.start("preprod", CAROL_SEEDELF, "hello")).rejects.toThrow(/Turn on one of your Seedelfs/);
     expect(relay.calls).toEqual([]);
   });
 });
@@ -793,8 +793,16 @@ describe("withdrawing the wallet's own certificates (protocol.md §21.7; chunk 5
 
   for (const between of ["lock", "stop"] as const) {
     it(`a ${between === "lock" ? "lock" : "worker stop"} between a turn-on's two writes, its withdrawal waiting: the press undone whole, the listing as the choice stored (chunk 55's *Left for 1.10.x*; 56e)`, async () => {
-      const { relay, bob } = await pair();
+      const { relay, directory, bob } = await pair();
       const register = bob.own[0]!.register;
+      // A second Seedelf on, which stays on: Messages stay on through the presses below (the owner, 2026-12-04: the last
+      // one off turns them off). The first Seedelf's own, cut the same way, is messaging-one-switch.test.ts's.
+      const SECOND = BOB_SEEDELF + "02";
+      const second = await another(bob);
+      bob.own.push({ name: SECOND, register: second });
+      directory.set(SECOND, second);
+      await bob.messaging.answerAt("preprod", SECOND, second, true);
+      await bob.messaging.whenIdle();
       const real = relay.fetch;
       relay.fetch = async (url, init) => (url.endsWith("/withdrawals") ? Promise.reject(new TypeError("Failed to fetch")) : real(url, init));
       // Turned off by its own switch: its withdrawal waits.

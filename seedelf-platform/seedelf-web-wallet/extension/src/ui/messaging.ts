@@ -5,7 +5,7 @@
 // an unknown sender, and what a conversation continues. No message's text
 // ever changes them, and a reveal that didn't verify never names anything.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { dateLocale, type I18nKey, t } from "../i18n";
 import type { NetworkName } from "../networks";
@@ -47,35 +47,52 @@ export function onMessagingChanged(network: NetworkName, listener: () => void): 
  * the worker refuses (an inbox whose record won't open, say) is kept as `error`, in the worker's words, for Messages to
  * say with Try again (screens#7, cross-feature#8): never an empty page with nothing said. `reload` resolves once its read
  * is answered, whichever way, so a Try again can say it's waiting while the read waits for a sync (O8).
+ *
+ * `on`: whether Messages are on, as the last answer that said either had it. A refused read leaves it as it was, so a
+ * page's poll (`useSyncWhileSeen`) goes on through one: before, the poll stopped until Messages was opened again, and
+ * nothing came meanwhile but the alarm's minute (the owner's hand test, 2026-12-04, as a candidate). Off at a lock or
+ * another network. And each read is numbered: an answer older than a read asked since, or than an overview a press
+ * brought back, is dropped, never drawn over a newer one.
  */
 export function useMessagingOverview(network: NetworkName, unlocked: boolean) {
   const [overview, setOverview] = useState<MessagingOverview>();
   const [error, setError] = useState<string>();
+  const [on, setOn] = useState(false);
+  const asked = useRef(0);
   const reload = useCallback((): Promise<void> => {
+    const n = ++asked.current;
     return call("messaging", {}).then(
       (next) => {
+        if (n !== asked.current) return;
         setOverview(next);
+        setOn(next.on);
         setError(undefined);
       },
       (e: Error) => {
+        if (n !== asked.current) return;
         setOverview(undefined);
         setError(e.message);
       },
     );
   }, []);
-  // An overview a press brought back (the switch, a Seedelf's switch, Start Messages again): the read it is.
+  // An overview a press brought back (a Seedelf's switch, another network's Turn off, Start Messages again): the read it
+  // is, and newer than any read still on its way.
   const set = useCallback((next: MessagingOverview) => {
+    asked.current++;
     setOverview(next);
+    setOn(next.on);
     setError(undefined);
   }, []);
   useEffect(() => {
+    asked.current++;
     setOverview(undefined);
     setError(undefined);
+    setOn(false);
     if (!unlocked) return;
     reload();
     return onMessagingChanged(network, reload);
   }, [network, unlocked, reload]);
-  return { overview, error, reload, setOverview: set };
+  return { overview, error, reload, setOverview: set, on };
 }
 
 /**

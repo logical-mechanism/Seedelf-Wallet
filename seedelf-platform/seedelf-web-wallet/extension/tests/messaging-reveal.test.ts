@@ -189,7 +189,7 @@ describe("the verified reveal in the worker (protocol.md §19)", { timeout: 30_0
     await alice.messaging.whenIdle();
     await synced(bob);
     await bob.messaging.switch("preprod", false);
-    await expect(bob.messaging.checkReveals("preprod", cid)).rejects.toThrow(/Turn Messages on/);
+    await expect(bob.messaging.checkReveals("preprod", cid)).rejects.toThrow(/Turn on one of your Seedelfs/);
     expect(bob.revealReads).toBe(0);
     expect((await last(bob, cid)).reveal).toEqual({ status: "unchecked" });
 
@@ -200,7 +200,7 @@ describe("the verified reveal in the worker (protocol.md §19)", { timeout: 30_0
     bob.trace.length = 0;
     const check = real.checkReveals("preprod", cid);
     await bob.preferences.set({ messaging: { preprod: false, mainnet: false } });
-    await expect(check).rejects.toThrow(/Turn Messages on/);
+    await expect(check).rejects.toThrow(/Turn on one of your Seedelfs/);
     expect(bob.revealReads).toBe(0);
     // Locked, it asks nothing either.
     await bob.messaging.switch("preprod", true);

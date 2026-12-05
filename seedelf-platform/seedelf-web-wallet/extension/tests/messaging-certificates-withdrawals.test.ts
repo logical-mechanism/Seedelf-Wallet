@@ -173,12 +173,25 @@ describe("W-A: a withdrawals' pass on part of the list (protocol.md §21.7)", { 
    * compaction), and Bob's next unlock's read gets the gap's page and no more: his copy is part of the list, and says
    * so, his own certificate not on it.
    */
-  async function partial() {
+  /**
+   * `second`: a second Seedelf of Bob's on too, which stays on, so Messages stay on when his first is turned off (the
+   * owner, 2026-12-04: the last one off turns them off).
+   */
+  async function partial({ second = false } = {}) {
     const relay = checkedRelay();
-    const bob = await party(24, relay, new Map(), BOB_SEEDELF);
+    const directory: Directory = new Map();
+    const bob = await party(24, relay, directory, BOB_SEEDELF);
     relay.listPageCount = 1;
     for (let i = 0; i < 3; i++) relay.putCertificate("preprod", strangers(strange("7a00", i)).certificates[0]!);
     await turnOn(bob);
+    if (second) {
+      const SECOND = BOB_SEEDELF + "02";
+      const register = await another(bob);
+      bob.own.push({ name: SECOND, register });
+      directory.set(SECOND, register);
+      await bob.messaging.answerAt("preprod", SECOND, register, true);
+      await bob.messaging.whenIdle();
+    }
     const [own] = onList(relay, BOB_SEEDELF);
     relay.renumberList("preprod");
     await bob.wallet.lock();
@@ -241,7 +254,7 @@ describe("W-A: a withdrawals' pass on part of the list (protocol.md §21.7)", { 
   });
 
   it("a Seedelf's turn-off there, the switch on: its mark stays, the next sync reads on, and its withdrawal goes", async () => {
-    const { relay, bob, own } = await partial();
+    const { relay, bob, own } = await partial({ second: true });
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, bob.own[0]!.register, false);
     await bob.messaging.whenIdle();
     expect(marked(bob)).toBe(true);
@@ -384,10 +397,12 @@ describe("W-B: the copy's room and the wallet's own Seedelfs (protocol.md §21.7
   it("after Start Messages again, which turns its Seedelf off with its choice (the 55h gate's W8), its own is withdrawn from a copy past its room, and nothing is made for it", async () => {
     const { relay, bob, own } = await crowded();
     bob.restart(undefined, { listRoomBytes: 2400 });
+    bob.trace.length = 0;
     await bob.messaging.clear("preprod");
     await bob.messaging.whenIdle();
-    bob.trace.length = 0;
-    for (let i = 0; i < 3; i++) await synced(bob);
+    // Messages off with it (the owner, 2026-12-04): the alarm's runs work the withdrawal, as for any switch off.
+    expect((await bob.messaging.overview("preprod")).on).toBe(false);
+    for (let i = 0; i < 3; i++) await alarm(bob);
     expect((await listOf(bob)).trimmed).toBe(true);
     expect(withdrawn(bob)).toBe(1);
     expect(relay.certificatesIn("preprod")).not.toContain(own);
@@ -1388,12 +1403,14 @@ describe("a withdrawal its own maker refused once", { timeout: 120_000 }, () => 
     expect(waiting).toHaveLength(1);
     expect(waiting[0]).toMatchObject({ tries: 1, after: clock.now + MOVED_BACKOFF_MS[0]! });
     expect(bob.local.data.has("seedelf.private.messagingWithdraw.preprod")).toBe(true);
+    // His only Seedelf, so Messages are off with it (the owner, 2026-12-04): the alarm's runs work the withdrawals.
+    expect((await bob.preferences.get()).messaging.preprod).toBe(false);
     // Not before then: a run meanwhile posts nothing, and holds nothing behind it up.
-    await synced(bob);
+    await alarm(bob);
     expect(bob.trace.filter((s) => s === `POST ${WITHDRAWALS}`)).toEqual([]);
-    // Then a run, as a page's poll or the alarm makes one.
+    // Then a run of the alarm's.
     await busyFor(MOVED_BACKOFF_MS[0]! + 1000, bob);
-    await synced(bob);
+    await alarm(bob);
     expect(relay.certificatesIn("preprod")).toEqual([]);
     expect(bob.trace.filter((s) => s === `POST ${WITHDRAWALS}`)).toHaveLength(1);
   });

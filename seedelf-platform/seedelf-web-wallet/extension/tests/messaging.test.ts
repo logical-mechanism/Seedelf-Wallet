@@ -220,7 +220,7 @@ describe("Seedelf Messaging in the worker", { timeout: 30_000 }, () => {
     // Written while off: kept, sealed, never posted. A first message isn't written at all (the review's second round,
     // finding 6): nothing is read for it, the list included.
     await alice.messaging.send("preprod", cid, "not yet");
-    await expect(alice.messaging.start("preprod", BOB_SEEDELF, "a first message")).rejects.toThrow(/Turn Messages on/);
+    await expect(alice.messaging.start("preprod", BOB_SEEDELF, "a first message")).rejects.toThrow(/Turn on one of your Seedelfs/);
     await alice.messaging.whenIdle();
     expect(relay.calls).toEqual([]);
     expect((await alice.messaging.overview("preprod")).conversations.find((c) => c.cid === cid)!.outbox).toBe(1);
@@ -502,7 +502,8 @@ describe("Seedelf Messaging in the worker", { timeout: 30_000 }, () => {
     await bob.messaging.whenIdle();
     await synced(again);
     // Bob's two messages, both to the conversation it no longer has: dropped, as any envelope it can't place is.
-    expect(await again.messaging.overview("preprod")).toEqual({ on: true, conversations: [], requests: [] });
+    // Its Seedelfs: none, said as an empty list once its view of the contract is kept (the owner, 2026-12-04).
+    expect(await again.messaging.overview("preprod")).toEqual({ on: true, conversations: [], requests: [], seedelfs: [] });
 
     relay.gapOnce = true;
     await synced(bob);

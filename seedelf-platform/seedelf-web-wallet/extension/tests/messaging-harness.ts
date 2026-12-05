@@ -278,6 +278,11 @@ export interface ServiceOptions {
    * first messages at once; undefined, the worker's own random wait (messaging-certificates.test.ts).
    */
   certificateSpacing?: (() => number) | undefined;
+  /**
+   * Whether a run turns off a switch on with no Seedelf on (`offWhenIdle`, the owner's 2026-12-04 call): off here, so a
+   * test may start from a switch on alone, as 1.11.0 and before could; messaging-one-switch.test.ts turns it on.
+   */
+  offWhenIdle?: boolean;
 }
 
 function service(p: Omit<Party, "messaging" | "restart">, relay: FakeRelay, directory: Directory, options: ServiceOptions, given?: Wasm): MessagingService {
@@ -394,6 +399,8 @@ function service(p: Omit<Party, "messaging" | "restart">, relay: FakeRelay, dire
     firstContactBits: 6,
     // The wallet's own certificates posted with no wait between them, unless a test asks for the worker's own.
     certificateSpacing: () => 0,
+    // A switch on alone stays on at a run, unless a test asks for the worker's own (`offWhenIdle`).
+    offWhenIdle: false,
     ...rest,
   });
 }

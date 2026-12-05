@@ -773,6 +773,11 @@ export interface MessagingDeps {
   revealedRegisters: (network: NetworkName) => Promise<(name: string) => RegisterHex | undefined>;
   /** The build's networks (networks.ts `enabledNetworks`): which others the overview says Messages are on for. */
   networks?: readonly NetworkName[];
+  /**
+   * For tests only: false keeps a switch on with no Seedelf on as it is at each run (`offWhenIdle`), the state of 1.11.0
+   * and before that the lanes' and the timing's tests start from. The worker never sets it: a run turns one off.
+   */
+  offWhenIdle?: boolean;
   now: () => number;
   /** A turn of the event loop between slices of work. */
   wait?: (ms: number) => Promise<void>;
@@ -2130,6 +2135,10 @@ export class MessagingService {
    * pass's own.
    */
   private pressedOn = new Set<string>();
+  /** Each network's last press, settled or not (`onePress`): the next begins once it ends. */
+  private presses = new Map<NetworkName, Promise<void>>();
+  /** How many presses each network has under way or waiting (`onePress`): none, and it's not in the map. */
+  private pressing = new Map<NetworkName, number>();
   /**
    * The certificates made again for a pair because the relay answered its bytes withdrawn before (§21.7's check 3′),
    * by network and `pairKey`, with the unlock they were counted in (the 55h gate's W4): UNKNOWN_ANSWERS in one unlock,
@@ -2182,8 +2191,74 @@ export class MessagingService {
    * its own switch's press (`answerAt`). Off, nothing more reaches the relay but the list's read and the withdrawals of
    * every certificate of the wallet's own on it, and what the wallet holds stays. Refused while locked, changing nothing
    * (cross-feature#11): the switch is the user's, asked from an unlocked wallet's page.
+   *
+   * The screens show no switch of its own since the owner's 2026-12-04 call: a Seedelf's own switch turns it on, the
+   * first one turned on, and off, the last one turned off (`answerAt`), and one on with no Seedelf on goes off by itself
+   * (`offWhenIdle`). What turns it here is another network's Turn off (the overview's `alsoOn`). One press at a time on
+   * a network, with the Seedelfs' (`onePress`).
    */
   async switch(network: NetworkName, on: boolean): Promise<void> {
+    return this.onePress(network, () => this.switchNow(network, on));
+  }
+
+  /**
+   * Messages' presses on `network` one at a time, each whole before the next begins: its switch, a Seedelf's switch,
+   * Start Messages again, and the switch turned off for want of a Seedelf on (`offWhenIdle`), which only ever turns it
+   * where none of these is under way. So a press never finds the switch turned under it halfway.
+   */
+  private onePress<T>(network: NetworkName, task: () => Promise<T>): Promise<T> {
+    this.pressing.set(network, (this.pressing.get(network) ?? 0) + 1);
+    const run = (this.presses.get(network) ?? Promise.resolve()).then(task, task);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.presses.set(network, settled);
+    void settled.then(() => {
+      const left = (this.pressing.get(network) ?? 1) - 1;
+      if (left > 0) this.pressing.set(network, left);
+      else this.pressing.delete(network);
+    });
+    return run;
+  }
+
+  /**
+   * Whether any Seedelf of `network` takes first messages now, by the choices the inbox keeps and the kept view (W8):
+   * the switch on with none (one of 1.10.0 and 1.11.0, turned on before a Seedelf was; the last one gone from the wallet
+   * or removed) reads the relay for nothing the user turned on. A step in the service's queue, with no request. True
+   * where it can't tell: an inbox that won't open keeps the switch as it is, for Start Messages again.
+   */
+  private takingAny(network: NetworkName): Promise<boolean> {
+    return this.serial(async () => {
+      if ((await this.deps.local.get<unknown>(`${PRIVATE_PREFIX}messaging.${network}`).catch(() => undefined)) === undefined) return false;
+      const inbox = await this.inbox(network);
+      const { handles } = await this.handlesNow(network, inbox);
+      return Object.values(handles).some((registers) => registers.length > 0);
+    }).catch((e: unknown) => {
+      if (isTrap(e)) throw e;
+      return true;
+    });
+  }
+
+  /**
+   * Turns `network`'s Messages off where its switch is on and no Seedelf takes first messages (`takingAny`), as the last
+   * Seedelf's turn-off does: the relay is read only while a Seedelf is on (the owner, 2026-12-04). At an unlock's run
+   * and the alarm's, never while a press is under way or waits (`onePress`), whose own end decides. Whether it turned it
+   * off.
+   */
+  private async offWhenIdle(network: NetworkName): Promise<boolean> {
+    if (this.pressing.has(network) || !(await this.isOn(network))) return false;
+    if ((await this.deps.wallet.state()) !== "unlocked") return false;
+    return this.onePress(network, async () => {
+      if (!(await this.isOn(network)) || (await this.takingAny(network))) return false;
+      if ((await this.deps.wallet.state()) !== "unlocked") return false;
+      await this.switchNow(network, false);
+      return true;
+    });
+  }
+
+  /** The switch turned (`switch`). `keep`: on, the choices kept, the first Seedelf's turn-on having just written its own. */
+  private async switchNow(network: NetworkName, on: boolean, keep = false): Promise<void> {
     if ((await this.deps.wallet.state()) !== "unlocked") throw new WalletLocked(t("worker.wallet.locked"));
     // A network Messages isn't open on (networks.ts `MESSAGING_NETWORKS`): refused in words, changing nothing. The
     // settings would write it off all the same (preferences.ts). Turning one off is always the user's.
@@ -2194,7 +2269,7 @@ export class MessagingService {
     // On, from off (the owner, 2026-11-29): every Seedelf starts off, so the switch lists nothing by itself. The turn-ons
     // from before go first, before the switch is written, so no pass with the switch on reads one. A records' failure
     // never keeps the switch from turning on (finding 7): a pass then reads no choice either, as it reads no inbox.
-    if (on && open && !(await this.isOn(network))) await this.allOff(network).catch(quietly);
+    if (on && open && !keep && !(await this.isOn(network))) await this.allOff(network).catch(quietly);
     // Off: the intent to withdraw written before the switch is (the review of 55e, M2), with no key and nothing
     // sealed, so a lock or a worker stop at any point after leaves it for the next unlock's run (`syncAll`), which
     // sets the queue right from the switch as it then stands (`reconcile`).
@@ -2281,7 +2356,7 @@ export class MessagingService {
         }),
       )
       .sort((a, b) => b.lastAt - a.lastAt);
-    const seedelfs = await this.seedelfsOf(network, inbox, at);
+    const seedelfs = await this.seedelfsOf(network, inbox, at, on);
     // The wallet's own withdrawals still waiting here, the switch on or off (the 55h gate's W2): the page says so, as
     // Remove wallet's review lists them, since removing the wallet would leave those Seedelfs listed.
     const withdrawing = await this.withdrawalsAtStake(network);
@@ -2318,7 +2393,7 @@ export class MessagingService {
       // This address read its day's share of the pool (W16): no new messages are read until then; sending goes on.
       ...(on && paused === undefined && resting !== undefined ? { dayReadUntil: resting } : {}),
       ...(alsoOn.length ? { alsoOn } : {}),
-      ...(seedelfs.length ? { seedelfs } : {}),
+      ...(seedelfs ? { seedelfs } : {}),
       ...(withdrawing.waiting > 0 ? { withdrawalsWaiting: withdrawing.waiting } : withdrawing.checking ? { withdrawalsChecking: true as const } : {}),
       ...(this.full.has(network) ? { full: true as const } : {}),
       ...(stopped ? { stopped: true as const } : {}),
@@ -2996,8 +3071,31 @@ export class MessagingService {
    * it (protocol.md §21.8): this Seedelf's made and posted at once, at the press (W8), where none is good; none where a
    * good one names another key, which the overview then says. A list that can't be read now is read at the next sync.
    * Turned off, its certificates' withdrawals go at once too.
+   *
+   * It turns Messages too (the owner, 2026-12-04: the screens' own switch for Messages is gone). The first Seedelf turned
+   * on turns them on: every other Seedelf off, as their switch did (`allOff`), its own choice written, and only then the
+   * switch, so the switch's own pass finds it taking and drops a withdrawal of its still waiting (`switchNow`); then its
+   * list read and its certificate, as above. The last one turned off turns them off, as their switch did: every
+   * certificate of the wallet's own on the list withdrawn, and the relay no longer read. One press at a time
+   * (`onePress`).
    */
   async answerAt(network: NetworkName, name: string, register: RegisterHex, on: boolean): Promise<MessagingOverview> {
+    return this.onePress(network, async () => {
+      const first = on && isRegister(register) && !(await this.isOn(network));
+      if (first) {
+        // Refused where Messages can't be turned on, before anything is written: a network they're not open on.
+        if (!this.deps.preferences.messagingOpen(network)) {
+          throw new Error(t("worker.messaging.notOpenHere", { network: NETWORKS[network].label }));
+        }
+        // As the switch turned on from off (the owner, 2026-11-29): the turn-ons from before go first. A records' failure
+        // never keeps Messages from turning on (finding 7).
+        await this.allOff(network).catch(quietly);
+      }
+      return this.answerAtNow(network, name, register, on, first);
+    });
+  }
+
+  private async answerAtNow(network: NetworkName, name: string, register: RegisterHex, on: boolean, first = false): Promise<MessagingOverview> {
     if (!isRegister(register)) throw new Error(t("worker.messaging.notYourSeedelf"));
     const pair = { generator: register.generator, publicValue: register.publicValue };
     const open = this.deps.preferences.messagingOpen(network);
@@ -3005,8 +3103,8 @@ export class MessagingService {
     // this press's, which is refused as a lock refuses it.
     const began = this.opened();
     // Turned on, the list read first: the press's own request, at once, whole and whoever is turned on, never behind a
-    // step of the take's in the service's queue (protocol.md §21.8).
-    const read = on && open && (await this.isOn(network)) ? await this.deps.relay(network).ready(LIST_PAGE_UNITS).then(() => this.readList(network)) : undefined;
+    // step of the take's in the service's queue (protocol.md §21.8). The first one's after the switch, below.
+    let read = on && open && !first && (await this.isOn(network)) ? await this.deps.relay(network).ready(LIST_PAGE_UNITS).then(() => this.readList(network)) : undefined;
     if (this.opened() !== began) throw new WalletLocked(t("worker.wallet.locked"));
     await this.serial(async () => {
       // Off: the intent to withdraw written before the choice is (M2), as the switch writes its own: a lock after it
@@ -3066,6 +3164,20 @@ export class MessagingService {
       }
       await this.writeInbox(network, inbox, { kind: "bookkeeping" });
     });
+    if (first) {
+      // The first one on (the owner, 2026-12-04): Messages turned on now, its choice written, and then the press's own
+      // list read, as for one turned on with Messages on. A read that fails or can't be made now is the next sync's, the
+      // Seedelf on all the same.
+      await this.switchNow(network, true, true);
+      read = await this.deps.relay(network)
+        .ready(LIST_PAGE_UNITS)
+        .then(() => this.readList(network))
+        .catch((e: unknown) => {
+          if (isTrap(e)) throw e;
+          return undefined;
+        });
+      if (this.opened() !== began) throw new WalletLocked(t("worker.wallet.locked"));
+    }
     if (on) {
       // A mark standing (its turn-off undone above, say): a pass looks at it again, and clears it where it's done.
       if (open && (await this.markOf(network))) await this.reconcile(network).catch(quietly);
@@ -3080,6 +3192,8 @@ export class MessagingService {
       if (await this.reconcile(network, pairKey(name, pair)).catch(quietly)) this.behind(this.postAtPress(network));
       await this.alarmAsNeeded();
     }
+    // The last one off: Messages off, as their switch turned them off (the owner, 2026-12-04).
+    if (!on && (await this.isOn(network)) && !(await this.takingAny(network))) await this.switchNow(network, false);
     this.notify(network);
     return this.overview(network);
   }
@@ -3129,8 +3243,20 @@ export class MessagingService {
    * Starts `network`'s Messages again (W9): its inbox and every record deleted, with no key needed: for an inbox that
    * won't open, whose page asks first. What was being read or taken there is dropped, and a take running stops before
    * its next write (W13). Returns the overview. Throws if locked.
+   *
+   * Every Seedelf's choice goes with the inbox, so Messages are then off, as their switch turns them off (the owner,
+   * 2026-12-04): the relay is read again once a Seedelf is turned on.
    */
   async clear(network: NetworkName): Promise<MessagingOverview> {
+    return this.onePress(network, async () => {
+      await this.clearNow(network);
+      if (await this.isOn(network)) await this.switchNow(network, false).catch(quietly);
+      this.notify(network);
+      return this.overview(network);
+    });
+  }
+
+  private async clearNow(network: NetworkName): Promise<void> {
     if ((await this.deps.wallet.state()) !== "unlocked") throw new WalletLocked(t("worker.wallet.locked"));
     // The epoch moves at once, outside the queue: a take under way stops before its next write (W13).
     this.forget(network);
@@ -3246,8 +3372,6 @@ export class MessagingService {
     if (keep) await this.alarmAsNeeded();
     // The list read again from its start at the next sync, and the wallet's own certificates set right against it.
     await this.askList(network);
-    this.notify(network);
-    return this.overview(network);
   }
 
   /**
@@ -3410,6 +3534,10 @@ export class MessagingService {
         ]);
       }
       if (unlocked) for (const n of networks) if (!switches[n]) this.dueRest(n, { sweep: true, expire: true });
+      // A switch on with no Seedelf on goes off (the owner, 2026-12-04): one turned on before a Seedelf was (1.10.0 and
+      // 1.11.0), or whose last Seedelf left the wallet or was removed. After the run, in the service's queue, which this
+      // run's mark holds shut until its end: never a step of the run's own, so no lane waits on it.
+      if (unlocked && this.deps.offWhenIdle !== false) for (const n of on) this.behind(this.offWhenIdle(n).catch(quietly));
     } finally {
       // The run's end wakes the runner, as a lane's end does: its lanes' own ends didn't, the run still marked.
       this.runEnd();
@@ -7472,11 +7600,16 @@ export class MessagingService {
   /**
    * Every Seedelf the kept view has under the key, and whether it takes first messages (W8): none without a view, and
    * none that the user hasn't turned on here (the 55h gate's W8). For the overview, which reads these at once: the
-   * wallet's own records, the same size whatever any envelope held.
+   * wallet's own records, the same size whatever any envelope held. Undefined without a view: none known yet.
+   *
+   * `switchOn`: none is on while Messages are off, whatever its choice (the owner, 2026-12-04: a Seedelf's switch is
+   * Messages' own now). Their switch turned off keeps the choices, which the next turn-on clears (`allOff`), and lists
+   * none: so none shows as listed either, the switch off's withdrawals being said apart (`withdrawalsWaiting`).
    */
-  private async seedelfsOf(network: NetworkName, inbox: Inbox, at: number): Promise<MessagingSeedelf[]> {
+  private async seedelfsOf(network: NetworkName, inbox: Inbox, at: number, switchOn: boolean): Promise<MessagingSeedelf[] | undefined> {
     const view = await this.deps.ownSeedelfs(network, false);
-    if (!view?.length) return [];
+    if (!view) return undefined;
+    if (!view.length) return [];
     const made = await mintedAt(this.deps.store, network);
     const gone = new Set(inbox.gone ?? []);
     // Its good certificate on the list names another key's m_S (protocol.md §21.8): another key takes its messages. Or
@@ -7484,19 +7617,17 @@ export class MessagingService {
     // listed all the same (W3).
     const { elsewhere, tooOften, listed } = await this.listShown(network, at);
     return view.map(({ name, register }) => {
-      const mine = made[name]?.some((r) => sameRegister(r, register)) ?? false;
       // Removed here, or dropped by a view (f6): off, whatever was chosen before; its switch turns it on again.
-      const off = removedHere(made, name) || gone.has(pairKey(name, register));
+      const off = !switchOn || removedHere(made, name) || gone.has(pairKey(name, register));
       const on = !off && choiceOf(inbox, name, register)?.on === true;
       const key = pairKey(name, register);
       return {
         name,
         register,
-        made: mine,
         on,
         ...(on && elsewhere.has(key) ? { elsewhere: true as const } : {}),
         ...(on && tooOften.has(key) ? { tooOften: true as const } : {}),
-        ...(!on && listed.has(key) ? { listed: true as const } : {}),
+        ...(switchOn && !on && listed.has(key) ? { listed: true as const } : {}),
       };
     });
   }

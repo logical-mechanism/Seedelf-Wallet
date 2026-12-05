@@ -381,7 +381,7 @@ describe("finding 6: adoption takes only what predates 1.10.0 (W12)", { timeout:
     await synced(reader);
     // Adopted at the register the kept view shows, the one its mint put it under: made here, which it was. Off all the
     // same, its row saying its certificate is listed (the 55h gate's W3, W8), and no first message taken at it.
-    expect((await reader.messaging.overview("preprod")).seedelfs).toEqual([{ name: summary.tokenName, register, made: true, on: false, listed: true }]);
+    expect((await reader.messaging.overview("preprod")).seedelfs).toEqual([{ name: summary.tokenName, register, on: false, listed: true }]);
     expect((await mintedAt(reader.store, "preprod"))[summary.tokenName]).toEqual([register]);
     expect((await requestsOf(reader)).includes(first), "a first message taken at a Seedelf whose switch is off").toBe(false);
   });

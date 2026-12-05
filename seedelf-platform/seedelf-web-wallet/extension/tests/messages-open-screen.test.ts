@@ -1,7 +1,7 @@
 // The Messages page where Messages isn't open (networks.ts `MESSAGING_NETWORKS`; the owner's call, 2026-11-24): on
-// mainnet one line says where it is, in the switch's place, with no switch and nothing to write from; on preprod the
-// switch, and under it the line that the test is for a wallet that isn't a mainnet wallet (the Seedelf key is the same
-// on every network). The worker's side is messaging-open.test.ts.
+// mainnet one line says where it is, with no Seedelf's switch and nothing to write from; on preprod the Seedelfs' page
+// from the list's head, whose switches are Messages' own since the owner's 2026-12-04 call (no switch of Messages' own).
+// The worker's side is messaging-open.test.ts.
 //
 // Nothing to write from, over what a development build left there too (1.10.0's second review, the worker's finding
 // 8): a conversation's box, Start again, Show my Seedelf, and a request's Accept and reply box are not offered on a
@@ -34,7 +34,7 @@ vi.stubGlobal("chrome", {
 (FakeElement.prototype as unknown as { showModal(): void; close(): void }).showModal = () => {};
 (FakeElement.prototype as unknown as { showModal(): void; close(): void }).close = () => {};
 
-const { Messages } = await import("../src/ui/screens/Messages");
+const { Messages, SEEDELFS_READ_EVERY_MS } = await import("../src/ui/screens/Messages");
 const { NetworkContext } = await import("../src/ui/network");
 
 const off: MessagingOverview = { on: false, conversations: [], requests: [] };
@@ -50,15 +50,20 @@ const has = (html: string, testId: string) => html.includes(`data-testid="${test
 const tagOf = (html: string, testId: string) => html.match(new RegExp(`<[^>]*data-testid="${testId}"[^>]*>`))?.[0] ?? "";
 
 describe("the Messages page, where Messages isn't open", () => {
-  it("says on mainnet where Messages is, with no switch and nothing to write from", () => {
-    const html = page("mainnet");
-    expect(has(html, "messages-closed")).toBe(true);
-    expect(html).toContain("For now, Messages are on Preprod only.");
-    expect(has(html, "messages-switch")).toBe(false);
-    // The pen is there and can't be pressed; the line about turning Messages on isn't said.
-    expect(tagOf(html, "messages-new")).toContain("disabled");
-    expect(has(html, "messages-none")).toBe(false);
-    expect(html).not.toContain("Turn Messages on");
+  it("says on mainnet where Messages is, with no Seedelf's switch and nothing to write from", () => {
+    const seedelfs = [{ name: MINE, register: { generator: "a".repeat(96), publicValue: "b".repeat(96) }, on: false }];
+    for (const overview of [off, { ...off, seedelfs }]) {
+      const html = page("mainnet", overview);
+      expect(has(html, "messages-closed")).toBe(true);
+      expect(html).toContain("For now, Messages are on Preprod only.");
+      expect(has(html, "messages-switch")).toBe(false);
+      expect(has(html, "messages-seedelfs-open")).toBe(false);
+      // The pen is there and can't be pressed; the line about turning a Seedelf on isn't said.
+      expect(tagOf(html, "messages-new")).toContain("disabled");
+      expect(has(html, "messages-none")).toBe(false);
+      expect(has(html, "messages-seedelfs-off")).toBe(false);
+      expect(html).not.toContain("Turn on one of your Seedelfs");
+    }
   });
 
   it("says the same before the overview is read, and whatever it says", () => {
@@ -69,36 +74,59 @@ describe("the Messages page, where Messages isn't open", () => {
   });
 
   // The line about which wallet to test with is off the page (the owner, 2026-12-03): the advice is privacy.md's.
-  it("draws the switch on preprod, on or off, with no line about which wallet to test with", () => {
-    for (const overview of [off, { ...off, on: true }]) {
-      const html = page("preprod", overview);
-      expect(has(html, "messages-switch")).toBe(true);
+  it("draws no switch of Messages' own on preprod: off, the pen can't be pressed and a line says to turn a Seedelf on; on, it can", () => {
+    const register = { generator: "a".repeat(96), publicValue: "b".repeat(96) };
+    const offPage = page("preprod", { ...off, seedelfs: [{ name: MINE, register, on: false }] });
+    const onPage = page("preprod", { ...off, on: true, seedelfs: [{ name: MINE, register, on: true }] });
+    for (const html of [offPage, onPage]) {
+      expect(has(html, "messages-switch")).toBe(false);
       expect(has(html, "messages-closed")).toBe(false);
-      expect(tagOf(html, "messages-new")).not.toContain("disabled");
       expect(has(html, "messages-test-wallet")).toBe(false);
       expect(html).not.toContain("mainnet wallet");
     }
-    expect(page("preprod", off)).toContain("Turn Messages on to write to a Seedelf");
+    expect(tagOf(offPage, "messages-new")).toContain("disabled");
+    expect(offPage).toContain("Turn on one of your Seedelfs to use Messages.");
+    expect(tagOf(onPage, "messages-new")).not.toContain("disabled");
+    expect(onPage).not.toContain("Turn on one of your Seedelfs");
   });
 
   // The owner's call of 2026-12-03: the Seedelfs' switches are a page of their own, from a button in the list's head, as
   // the page is first drawn too (no effect has run in this markup).
-  it("offers the Seedelfs' page from the list's head only while Messages are on, with no switch in the list, and says over the list when none takes messages", () => {
-    const seedelfs = [{ name: MINE, register: { generator: "a".repeat(96), publicValue: "b".repeat(96) }, made: true, on: true }];
+  it("offers the Seedelfs' page from the list's head, Messages on or off, with no switch in the list, and says over the list when none is on", () => {
+    const seedelfs = [{ name: MINE, register: { generator: "a".repeat(96), publicValue: "b".repeat(96) }, on: true }];
     const at = (html: string, testId: string) => html.indexOf(`data-testid="${testId}"`);
-    expect(has(page("preprod", { ...off, seedelfs }), "messages-seedelfs-open")).toBe(false);
     const some = page("preprod", { ...off, on: true, seedelfs });
     expect(has(some, "messages-seedelfs-open")).toBe(true);
     expect(at(some, "messages-new")).toBeGreaterThan(at(some, "messages-seedelfs-open"));
     expect(has(some, "messages-seedelf-switch")).toBe(false);
     expect(has(some, "messages-seedelfs-off")).toBe(false);
-    expect(at(some, "messages-none")).toBeGreaterThan(at(some, "messages-switch"));
     expect(at(some, "messages-notes")).toBeGreaterThan(at(some, "messages-none"));
-    const none = page("preprod", { ...off, on: true, seedelfs: seedelfs.map((s) => ({ ...s, on: false })) });
-    expect(has(none, "messages-seedelf-switch")).toBe(false);
-    expect(none).toContain("None of your Seedelfs takes messages, so no one can write to you first.");
-    expect(at(none, "messages-seedelfs-off")).toBeGreaterThan(at(none, "messages-switch"));
-    expect(at(none, "messages-none")).toBeGreaterThan(at(none, "messages-seedelfs-off"));
+    // None on: Messages are off, the page's way in said over the list, with the button to the Seedelfs' switches. No
+    // "No conversations yet" under it: the line says what to do.
+    for (const none of [
+      page("preprod", { ...off, seedelfs: seedelfs.map((s) => ({ ...s, on: false })) }),
+      page("preprod", { ...off, on: true, seedelfs: seedelfs.map((s) => ({ ...s, on: false })) }),
+    ]) {
+      expect(has(none, "messages-seedelfs-open")).toBe(true);
+      expect(has(none, "messages-seedelf-switch")).toBe(false);
+      expect(none).toContain("Turn on one of your Seedelfs to use Messages.");
+      expect(has(none, "messages-seedelfs-go")).toBe(true);
+      expect(has(none, "messages-none")).toBe(false);
+      expect(at(none, "messages-notes")).toBeGreaterThan(at(none, "messages-seedelfs-off"));
+    }
+    // A wallet that holds no Seedelf is told it needs one, with no page to open.
+    const empty = page("preprod", { ...off, seedelfs: [] });
+    expect(empty).toContain("You need a Seedelf of your own to use Messages.");
+    expect(has(empty, "messages-seedelfs-open")).toBe(false);
+    expect(has(empty, "messages-seedelfs-go")).toBe(false);
+    // Before the contract's reading is kept (after an unlock, say): Messages' own state says it. Off, the line, with no
+    // button yet; on, none, since a Seedelf of the wallet's is on.
+    const unread = page("preprod", off);
+    expect(unread).toContain("Turn on one of your Seedelfs to use Messages.");
+    expect(has(unread, "messages-seedelfs-go")).toBe(false);
+    const unreadOn = page("preprod", { ...off, on: true });
+    expect(has(unreadOn, "messages-seedelfs-off")).toBe(false);
+    expect(has(unreadOn, "messages-none")).toBe(true);
   });
 });
 
@@ -131,7 +159,7 @@ const now = Date.now();
 const SEEDELF = "5eed0e1f" + Buffer.from("alice").toString("hex") + "00" + "c".repeat(30) + "0123456789abcdef";
 const MINE = "5eed0e1f" + Buffer.from("mine").toString("hex") + "00" + "c".repeat(32) + "1111222233334444";
 const CLOSED = "For now, Messages are on Preprod only.";
-const OFF = "Messages are off: what you write waits until you turn them on.";
+const OFF = "Messages are off: what you write waits until you turn on a Seedelf.";
 
 const conversation = (over: Partial<MessagingConversation> & Pick<MessagingConversation, "cid" | "role">): MessagingConversation => ({
   startedAt: now - 3600_000,
@@ -249,5 +277,72 @@ describe("what a development build left on a closed network (1.10.0's second rev
     click(one(asking.container, "request-accept"));
     expect(asked("messaging-accept").map((w) => w.payload)).toEqual([{ cid: "r1" }]);
     act(() => asking.root.unmount());
+  });
+});
+
+// The owner's hand test, 2026-12-04 (an e2e run): Messages opened right after a restore, before the wallet's first
+// reading had kept a view of its Seedelfs, said to turn one on with none to turn on, and with Messages off nothing read
+// the page again until it was opened again. It reads the overview again, the wallet's own records, until the view is
+// there.
+describe("a page opened before the wallet's Seedelfs are known", () => {
+  function mountWith(network: NetworkName, overview: MessagingOverview | undefined, reload: () => void) {
+    const container = fakeDocument.body.appendChild(fakeDocument.createElement("div"));
+    const root = createRoot(container);
+    const render = (next: MessagingOverview | undefined) =>
+      act(() =>
+        root.render(
+          createElement(
+            NetworkContext.Provider,
+            { value: network },
+            createElement(Messages, { overview: next, error: undefined, reload, setOverview: () => undefined, onBack: () => undefined }),
+          ),
+        ),
+      );
+    render(overview);
+    return { root, rerender: render };
+  }
+
+  it("reads the overview again every few seconds until the wallet's Seedelfs are known, then stops", () => {
+    vi.useFakeTimers();
+    try {
+      const reload = vi.fn();
+      const { root, rerender } = mountWith("preprod", off, reload);
+      // The open's own read, then one every few seconds.
+      expect(reload).toHaveBeenCalledTimes(1);
+      act(() => vi.advanceTimersByTime(SEEDELFS_READ_EVERY_MS));
+      expect(reload).toHaveBeenCalledTimes(2);
+      act(() => vi.advanceTimersByTime(SEEDELFS_READ_EVERY_MS));
+      expect(reload).toHaveBeenCalledTimes(3);
+      // Known, as none too: no more.
+      rerender({ ...off, seedelfs: [] });
+      act(() => vi.advanceTimersByTime(SEEDELFS_READ_EVERY_MS * 5));
+      expect(reload).toHaveBeenCalledTimes(3);
+      act(() => root.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't where Messages isn't open, nor before an overview is read, nor once the page is left", () => {
+    vi.useFakeTimers();
+    try {
+      for (const [network, overview] of [
+        ["mainnet", off],
+        ["preprod", undefined],
+      ] as const) {
+        const reload = vi.fn();
+        const { root } = mountWith(network, overview, reload);
+        act(() => vi.advanceTimersByTime(SEEDELFS_READ_EVERY_MS * 5));
+        expect(reload, network).toHaveBeenCalledTimes(1);
+        act(() => root.unmount());
+      }
+      const reload = vi.fn();
+      const { root } = mountWith("preprod", off, reload);
+      act(() => root.unmount());
+      act(() => vi.advanceTimersByTime(SEEDELFS_READ_EVERY_MS * 5));
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

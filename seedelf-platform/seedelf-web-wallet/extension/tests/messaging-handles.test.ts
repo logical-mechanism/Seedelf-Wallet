@@ -70,8 +70,8 @@ describe("which Seedelfs take first messages (W8)", { timeout: 30_000 }, () => {
     expect(bob.trace.filter((s) => /^(POST|chain)/.test(s))).toEqual([]);
     // The page lists both, each with its switch: the one this browser made on, the other off.
     expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([
-      { name: BOB_SEEDELF, register: bob.own[0]!.register, made: true, on: true },
-      { name: PLANTED, register: planted, made: false, on: false },
+      { name: BOB_SEEDELF, register: bob.own[0]!.register, on: true },
+      { name: PLANTED, register: planted, on: false },
     ]);
   });
 
@@ -99,8 +99,8 @@ describe("which Seedelfs take first messages (W8)", { timeout: 30_000 }, () => {
     await synced(bob);
     expect(await requestsOf(bob)).toEqual([toPlanted, before].sort());
     expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([
-      { name: BOB_SEEDELF, register: bob.own[0]!.register, made: true, on: false },
-      { name: PLANTED, register: planted, made: false, on: true },
+      { name: BOB_SEEDELF, register: bob.own[0]!.register, on: false },
+      { name: PLANTED, register: planted, on: true },
     ]);
     // Only a Seedelf the kept view has, at the register it has it: a stale page's press changes nothing.
     await expect(bob.messaging.answerAt("preprod", PLANTED, await another(bob), true)).rejects.toThrow(/isn't this wallet's/);
@@ -124,7 +124,7 @@ describe("which Seedelfs take first messages (W8)", { timeout: 30_000 }, () => {
     await synced(bob);
     expect(await requestsOf(bob)).toEqual([]);
     // Off here, its own certificate listed all the same: its row says so (the 55h gate's W3).
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: false, on: false, listed: true }]);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: false, listed: true }]);
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     const second = await alice.messaging.start("preprod", BOB_SEEDELF, "and now?");
     await alice.messaging.whenIdle();
@@ -261,10 +261,10 @@ describe("which Seedelfs take first messages, over time (W12)", { timeout: 30_00
     await bob.messaging.switch("preprod", true);
     await bob.messaging.whenIdle();
     // Made here, its own to show; off, as every Seedelf is until its own switch is turned on (the 55h gate's W8).
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: true, on: false }]);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: false }]);
     await bob.messaging.answerAt("preprod", BOB_SEEDELF, register, true);
     await bob.messaging.whenIdle();
-    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, made: true, on: true }]);
+    expect((await bob.messaging.overview("preprod")).seedelfs).toEqual([{ name: BOB_SEEDELF, register, on: true }]);
     const cid = await alice.messaging.start("preprod", BOB_SEEDELF, "an old friend");
     await alice.messaging.whenIdle();
     await synced(bob);
@@ -275,7 +275,7 @@ describe("which Seedelfs take first messages, over time (W12)", { timeout: 30_00
     bob.own.push({ name: LATER, register: later });
     await rememberMint(bob.store, "preprod", LATER, "account", 0);
     await synced(bob);
-    expect((await bob.messaging.overview("preprod")).seedelfs).toContainEqual({ name: LATER, register: later, made: false, on: false });
+    expect((await bob.messaging.overview("preprod")).seedelfs).toContainEqual({ name: LATER, register: later, on: false });
   });
 
   it("reads the pool again from its oldest when the user turns a Seedelf on: the first messages to it still there are taken (two-browsers#2)", async () => {
@@ -312,13 +312,20 @@ describe("which Seedelfs take first messages, over time (W12)", { timeout: 30_00
   // first messages that waited at the Seedelf are taken.
   it("A, another press holds the queue, the press waits behind it, the take's last step behind the press: the read from the oldest holds (f1)", async () => {
     let planted!: RegisterHex;
+    let third!: RegisterHex;
+    const THIRD = BOB_SEEDELF + "03";
     const { relay, alice, bob, register } = await restored(async (bob, directory) => {
       planted = await another(bob);
       bob.own.push({ name: PLANTED, register: planted });
       directory.set(PLANTED, planted);
+      third = await another(bob);
+      bob.own.push({ name: THIRD, register: third });
+      directory.set(THIRD, third);
     });
-    // Before: Bob takes first messages at the other Seedelf, the one he turned on.
+    // Before: Bob takes first messages at the other Seedelf, the one he turned on. And at a third, which stays on, so
+    // Messages stay on through the presses below (the owner, 2026-12-04: the last one off turns them off).
     await bob.messaging.answerAt("preprod", PLANTED, planted, true);
+    await bob.messaging.answerAt("preprod", THIRD, third, true);
     await bob.messaging.whenIdle();
     await synced(bob);
     const waiting = await waitingAt(alice, bob);
