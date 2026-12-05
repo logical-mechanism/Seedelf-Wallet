@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Proves the messaging models with Tamarin 1.12.0, in the pinned container Dockerfile
-# builds. Three models, each with configurations chosen by flag (the README lists them):
+# builds. Four models, each with configurations chosen by flag (the README lists them):
 #   session.spthy        the session layer: first contact, the ratchet, continuations, the
 #                        reveal and skipped keys, with no outer envelope
 #   envelope.spthy       the outer envelope: Phase 1's v1 alone, then first contact, the
@@ -8,6 +8,8 @@
 #                        every point its key touches, each with a control that drops it
 #   unlinkability.spthy  the bare envelope's unlinkability, and a reader's answers, by
 #                        observational equivalence
+#   networks.spthy       one wallet on two networks: one Seedelf key for both, a messaging
+#                        key for each, and certificates carried from one to the other
 # Every lemma runs in its own container, with its block's flag, PAR at a time. A [reuse]
 # lemma is assumed by the lemmas after it and proved in its own run, so the whole is sound
 # once every run reads "verified". unlinkability.spthy's pairs of systems are named on its
@@ -42,7 +44,7 @@
 # heavy: run it when the machine is otherwise idle (README).
 cd "$(dirname "$0")" || exit 1
 IMAGE=seedelf-messaging-tamarin:1.12.0
-MODELS=${MODELS:-session.spthy envelope.spthy unlinkability.spthy}
+MODELS=${MODELS:-session.spthy envelope.spthy unlinkability.spthy networks.spthy}
 PAR=${PAR:-4}
 CAP=${CAP:-8g}
 CPUS=${CPUS:-1}

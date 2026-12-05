@@ -1,0 +1,293 @@
+/*
+ * One wallet on two networks: protocol.md §21.2 to §21.5, in Tamarin. Run it
+ * with ./check.sh; the README's "One wallet on two networks" says what is
+ * modelled, what isn't, and why.
+ *
+ * A wallet's recovery phrase gives one Seedelf key x, the same on every
+ * network, and one messaging key x_m for each network (§21.2). The
+ * certificate is the one place in Messages where the two meet (§21.4), so it
+ * is the one place where what a wallet does on preprod could reach what it
+ * holds on mainnet. session.spthy has one network. Here there are any
+ * number, each a public name: !Spend(P, x) has no network in it, and
+ * !Ltk(P, net, x_m) is P's messaging key on the network net.
+ *
+ * Both networks run the same Seedelf policy (seedelf-core's constants.rs),
+ * so the policy tells no certificate of one from the other's: the network
+ * byte does, in the statement and in h_S's hash (§21.3, §21.4). The attacker
+ * mints on any network, any name, with any register, so a Seedelf of one
+ * network copied to the other, name and register, is here.
+ *
+ * Two configurations:
+ *   (none)               the certificate as built, the network byte in its
+ *                        statement and in h_S;
+ *   -D=NO_NETWORK_BYTE   the same without that byte, to find what it stops.
+ *
+ * Notation is session.spthy's: p0 the conversation's base, w0 = [x_m]p0, G
+ * standing for h_S as a conversation's base (README, assumption 3). A point
+ * [k]P is P^k.
+ */
+
+theory SeedelfMessagingNetworks
+begin
+
+builtins: diffie-hellman
+
+/* AES-256-GCM and §16.2's HKDF steps, as session.spthy has them. hbase is
+   h_S, the hash to G1 of a Seedelf: its network's byte, its name and its
+   register (the policy is one constant, left out). cert is a certificate's
+   proof, a constructor with no destructor: made with x and x_m over what its
+   challenge binds, the network's byte first. */
+functions: aenc/3, adec/2, kdf_sk/3, kdf_chain/2, ck_mk/1, hbase/4, cert/7
+equations: adec(aenc(m, k, ad), k) = m
+
+restriction neq: "All x y #i. Neq(x, y)@i ==> not (x = y)"
+restriction eq: "All x y #i. Eq(x, y)@i ==> x = y"
+restriction one_spend: "All P #i #j. OneSpend(P)@i & OneSpend(P)@j ==> #i = #j"
+restriction one_messaging_key: "All P net #i #j. OneLtk(P, net)@i & OneLtk(P, net)@j ==> #i = #j"
+restriction one_name: "All net N #i #j. OneName(net, N)@i & OneName(net, N)@j ==> #i = #j"
+
+/* ---- The network's byte ---- */
+
+/* What a certificate's statement and h_S's hash hold for a network: its own
+   byte, 0x00 or 0x01 on the wire, the network's name here. */
+#ifdef not NO_NETWORK_BYTE
+rule Network_byte:
+  [ ] --> [ !Byte($net, $net) ]
+#endif
+
+/* The control: no byte, so one value for every network. */
+#ifdef NO_NETWORK_BYTE
+rule Network_byte:
+  [ ] --> [ !Byte($net, 'none') ]
+#endif
+
+/* ---- Keys ---- */
+
+/* The Seedelf key x: one for a principal, with no network in it. v1's
+   derivation takes the account alone (seedelf-crypto's derivation.rs), so a
+   phrase's x on preprod is its x on mainnet. */
+rule Spend_key:
+  [ Fr(~x) ] --[ SpendKey($P, ~x), OneSpend($P) ]-> [ !Spend($P, ~x) ]
+
+rule Reveal_spend:
+  [ !Spend(P, x) ] --[ RevSpend(P) ]-> [ Out(x) ]
+
+/* The messaging key x_m: one for a principal and a network, each drawn
+   apart, as HKDF outputs under infos that differ in the network's byte are
+   independent (§21.2). Its value on G is public, G standing for a hashed
+   base, as session.spthy's Handle has it. */
+rule Messaging_key:
+  [ Fr(~xm) ]
+  --[ MessagingKey($P, $net, ~xm), OneLtk($P, $net) ]->
+  [ !Ltk($P, $net, ~xm), Out('g'^~xm) ]
+
+rule Reveal_ltk:
+  [ !Ltk(P, net, xm) ] --[ RevLtk(P, net) ]-> [ Out(xm) ]
+
+/* ---- Seedelfs on each network's chain ---- */
+
+/* A Seedelf on a network: a name, once on that network, with a register of
+   its owner's Seedelf key. The same name may be on another network. */
+rule Seedelf:
+  [ !Spend(P, ~x), Fr(~s) ]
+  --[ SeedelfOf(P, $net, $N, 'g'^~s, ('g'^~s)^~x), OneName($net, $N) ]->
+  [ !Chain($net, $N, 'g'^~s, ('g'^~s)^~x), Out(<'g'^~s, ('g'^~s)^~x>) ]
+
+/* The attacker mints its own, on any network, with any register: a copy of
+   another's, under the same name on the other network, and any register it
+   re-randomized from one it saw. */
+rule Seedelf_attacker:
+  [ In(<gS, uS>) ] --[ OneName($net, $N), AttackerSeedelf($net, $N) ]-> [ !Chain($net, $N, gS, uS) ]
+
+/* ---- The certificate (§21.4) ---- */
+
+/* A wallet certifies a Seedelf its Seedelf key holds, with its messaging key
+   of that Seedelf's network: one it minted, or one a stranger minted under
+   its key, a copy from the other network among them (the wallet takes any
+   Seedelf whose register is x's as its own). x is the same whatever the
+   network; x_m is that network's own, which the bindings hold the wallet to
+   (README). The certificate goes to that network's list, which is the
+   attacker here: it reads it, withholds it, and hands it to a writer on any
+   network. */
+rule Certify:
+  let mS = hbase(b, N, gS, uS)^~xm in
+  [ !Chain(net, N, gS, uS), !Byte(net, b), !Spend(P, ~x), !Ltk(P, net, ~xm) ]
+  --[ Eq(gS^~x, uS), Certified(P, net, N, gS, uS, mS) ]->
+  [ Out(<'certificate', b, N, gS, uS, mS, cert(~x, ~xm, b, N, gS, uS, mS)>) ]
+
+/* ---- The writer (§21.8) ---- */
+
+/* A writer on a network, with its own messaging key of that network: it
+   reads N's register on that network's chain, and takes a certificate from
+   the attacker. It checks it as §21.4 says, under its own network's byte:
+   the x half for that register, the x_m half for m_S on N's h_S. The checks
+   take each key from a principal's fact and use it nowhere else: P is
+   whoever's Seedelf key the register is under, and the messaging key is any
+   principal's, of any network (net2), since a check can't tell whose key a
+   proof was made with. Then the first message, as session.spthy's, to that
+   m_S's key. */
+rule I_Start_to_a_Seedelf:
+  let mS  = hbase(b, N, gS, uS)^~xm
+      p0  = 'g'^~rb
+      w0  = ('g'^~xm)^~rb
+      Ai  = p0^~xi
+      Ei  = p0^~ei
+      Si  = p0^~si
+      F   = <~cid, $t, 'none', p0, Ai, Ei>
+      SK  = kdf_sk(w0^~ei, w0^~xi, F)
+      CK  = kdf_chain(SK, w0^~si)
+      h   = <Si, '0', '0'>
+      ad  = <~cid, p0, Ai, p0, w0, h>
+  in
+  [ !Ltk($Ini, net, ~xi), !Chain(net, N, gS, uS), !Byte(net, b), !Spend(P, ~x), !Ltk(Q, net2, ~xm),
+    In(<'certificate', b, N, gS, uS, mS, cert(~x, ~xm, b, N, gS, uS, mS)>),
+    Fr(~rb), Fr(~cid), Fr(~ei), Fr(~si), Fr(~m1) ]
+  --[ Eq(gS^~x, uS), Neq(~xi, ~xm),
+      IWroteTo($Ini, net, N, gS, uS, P, Q, net2, ~cid), ISent($Ini, net, ~cid, ~m1) ]->
+  [ !Base(~rb), Out(<'0x01', F, h, aenc(~m1, ck_mk(CK), ad)>) ]
+
+/* ---- The reader (§3), for the traces ---- */
+
+/* A wallet reads a first message on a network with its messaging key of
+   that network, in session.spthy's three steps, on an honest writer's base.
+   It answers nothing and no all-traces lemma names it: it is here so the
+   traces show a message through a certificate read on each network. */
+rule R_Derive_m1a:
+  let p0 = 'g'^~rb
+      F  = <cid, t, rep, p0, Ai, Ei>
+  in
+  [ !Ltk($Rsp, net, ~xr), !Base(~rb), In(<'0x01', F, <Si, '0', '0'>>) ]
+  -->
+  [ R0a($Rsp, net, ~xr, F, ~rb, Si, p0^~xr, Ai^~xr) ]
+
+rule R_Derive_m1b:
+  let p0  = 'g'^e0
+      F   = <cid, t, rep, p0, Ai, Ei>
+      SK  = kdf_sk(Ei^~xr, sdh, F)
+      CKr = kdf_chain(SK, Si^~xr)
+      h   = <Si, '0', '0'>
+      ad  = <cid, p0, Ai, p0, w0, h>
+  in
+  [ R0a(Rsp, net, ~xr, F, e0, Si, w0, sdh) ]
+  -->
+  [ R0b(Rsp, net, F, h, ad, ck_mk(CKr)) ]
+
+rule R_Read_m1:
+  [ R0b(Rsp, net, F, h, ad, mk), In(<'0x01', F, h, aenc(m, mk, ad)>) ]
+  --[ RRecv(Rsp, net, m) ]->
+  [ ]
+
+/* ---- Lemmas: the certificate as built ---- */
+
+#ifdef not NO_NETWORK_BYTE
+
+/* §21.4's binding, across networks (joint-security.md, B′ and §7.6). P is
+   whoever's Seedelf key the register is under, whichever network it was
+   first on and whoever minted the name. A writer on a network writes to it
+   only at P's own messaging key of that network, and only once P certified
+   that name and register on that network, unless P's Seedelf key was stolen
+   before it wrote. No messaging key is an excuse, P's other network's least
+   of all: a certificate P made on another network, for the same name and
+   register, isn't taken on this one. */
+lemma writes_only_where_the_owner_certified_on_that_network [reuse]:
+  "All Ini net N gS uS P Q net2 cid #i.
+     IWroteTo(Ini, net, N, gS, uS, P, Q, net2, cid)@i
+     ==> (Q = P & net2 = net & (Ex mS #c. Certified(P, net, N, gS, uS, mS)@c & #c < #i))
+       | (Ex #r. RevSpend(P)@r & #r < #i)"
+
+/* Preprod stays apart from mainnet (joint-security.md §2): a first message
+   written on a network to a Seedelf of P's key is open to P's messaging key
+   of that network, stolen at any time, or to P's Seedelf key, stolen before
+   it was written, and to nothing else. P's messaging key of every other
+   network may be stolen at any time, and every other principal's keys. */
+lemma a_first_message_is_shut_to_the_other_networks_key:
+  "All Ini net N gS uS P Q net2 cid m #i #j.
+     IWroteTo(Ini, net, N, gS, uS, P, Q, net2, cid)@i & ISent(Ini, net, cid, m)@i & K(m)@j
+     ==> (Ex #r. RevLtk(P, net)@r) | (Ex #r. RevSpend(P)@r & #r < #i)"
+
+/* The Seedelf key, one on every network, stays secret whatever Messages
+   gives away on any of them: every messaging key of every network may be
+   stolen at any time, and certificates are made on every network, its
+   copies included. As session.spthy's spend_key_secret, it says only that
+   no rule gives x away, which holds by the rules' text (README). */
+lemma spend_key_secret_on_every_network:
+  "All P x #i #j. SpendKey(P, x)@i & K(x)@j ==> Ex #r. RevSpend(P)@r & #r < #j"
+
+/* And a network's messaging key, whatever the other networks' keys and the
+   Seedelf key give away: the same narrow claim. */
+lemma a_networks_messaging_key_secret:
+  "All P net xm #i #j. MessagingKey(P, net, xm)@i & K(xm)@j ==> Ex #r. RevLtk(P, net)@r & #r < #j"
+
+/* Reachable: one wallet, one Seedelf key, a Seedelf on each of two
+   networks, certified on each with that network's key, written to on each
+   and read on each, no key stolen. So none of the lemmas above holds for
+   want of a wallet on two networks. */
+lemma one_wallet_on_two_networks: exists-trace
+  "Ex P N1 g1 u1 mS1 I1 c1 m1 N2 g2 u2 mS2 I2 c2 m2 #a1 #w1 #r1 #a2 #w2 #r2.
+     Certified(P, 'preprod', N1, g1, u1, mS1)@a1
+   & IWroteTo(I1, 'preprod', N1, g1, u1, P, P, 'preprod', c1)@w1 & ISent(I1, 'preprod', c1, m1)@w1
+   & RRecv(P, 'preprod', m1)@r1
+   & Certified(P, 'mainnet', N2, g2, u2, mS2)@a2
+   & IWroteTo(I2, 'mainnet', N2, g2, u2, P, P, 'mainnet', c2)@w2 & ISent(I2, 'mainnet', c2, m2)@w2
+   & RRecv(P, 'mainnet', m2)@r2
+   & not (Ex Q #r. RevSpend(Q)@r) & not (Ex Q net #r. RevLtk(Q, net)@r)"
+
+/* Reachable too: the copy. The attacker mints on mainnet the name and the
+   register of a Seedelf P holds on preprod, and P, whose key holds it,
+   certifies it there with its mainnet key. A mainnet writer then writes to
+   P's mainnet key, no key stolen. So the binding isn't true of a copy for
+   want of one being certified. */
+lemma a_copy_on_the_other_network_is_certified_by_its_key_alone: exists-trace
+  "Ex P N gS uS mS1 mS2 I c #o #k #a1 #a2 #w.
+     SeedelfOf(P, 'preprod', N, gS, uS)@o & AttackerSeedelf('mainnet', N)@k
+   & Certified(P, 'preprod', N, gS, uS, mS1)@a1 & Certified(P, 'mainnet', N, gS, uS, mS2)@a2
+   & IWroteTo(I, 'mainnet', N, gS, uS, P, P, 'mainnet', c)@w
+   & not (mS1 = mS2)
+   & not (Ex Q #r. RevSpend(Q)@r) & not (Ex Q net #r. RevLtk(Q, net)@r)"
+
+/* Each excuse is needed. The network's own messaging key, stolen after the
+   message was written, opens it, no Seedelf key stolen and the other
+   network's key safe. */
+lemma the_networks_own_key_opens_its_first_message: exists-trace
+  "Ex Ini N gS uS P cid m #i #r #j.
+     IWroteTo(Ini, 'mainnet', N, gS, uS, P, P, 'mainnet', cid)@i & ISent(Ini, 'mainnet', cid, m)@i
+   & RevLtk(P, 'mainnet')@r & #i < #r & K(m)@j
+   & not (Ex #q. RevLtk(P, 'preprod')@q) & not (Ex Q #s. RevSpend(Q)@s)"
+
+/* And the Seedelf key is one on every network, so its theft is no one
+   network's: stolen, it certifies a messaging key its thief holds for the
+   owner's mainnet Seedelf, here P's own preprod key, stolen too, and a
+   mainnet writer writes to it, P's mainnet key safe. The limit §21.9's x
+   row states, on the network the thief chooses. */
+lemma a_stolen_seedelf_key_redirects_on_every_network: exists-trace
+  "Ex Ini N gS uS P cid m #o #i #s #q #j.
+     SeedelfOf(P, 'mainnet', N, gS, uS)@o
+   & IWroteTo(Ini, 'mainnet', N, gS, uS, P, P, 'preprod', cid)@i & ISent(Ini, 'mainnet', cid, m)@i
+   & RevSpend(P)@s & #s < #i & RevLtk(P, 'preprod')@q & K(m)@j
+   & not (Ex #r. RevLtk(P, 'mainnet')@r)"
+
+#endif
+
+/* ---- The control: no network byte (-D=NO_NETWORK_BYTE) ---- */
+
+#ifdef NO_NETWORK_BYTE
+
+/* What the byte stops. Without it, in the statement and in h_S, the
+   certificate P made on preprod is good on mainnet for a copy of its
+   Seedelf: the attacker mints the copy there and hands a mainnet writer
+   P's preprod certificate. The writer writes to P's preprod messaging key,
+   and that key, stolen, opens a mainnet message: P never certified anything
+   on mainnet, and its mainnet key and its Seedelf key are safe. Both
+   networks run one policy, so nothing else in the statement tells them
+   apart. */
+lemma without_the_byte_a_preprod_certificate_is_taken_on_mainnet: exists-trace
+  "Ex Ini N gS uS P cid m #o #i #r #j.
+     SeedelfOf(P, 'preprod', N, gS, uS)@o
+   & IWroteTo(Ini, 'mainnet', N, gS, uS, P, P, 'preprod', cid)@i & ISent(Ini, 'mainnet', cid, m)@i
+   & RevLtk(P, 'preprod')@r & K(m)@j
+   & not (Ex M g u mS #c. Certified(P, 'mainnet', M, g, u, mS)@c)
+   & not (Ex #q. RevLtk(P, 'mainnet')@q) & not (Ex Q #q. RevSpend(Q)@q)"
+
+#endif
+
+end
