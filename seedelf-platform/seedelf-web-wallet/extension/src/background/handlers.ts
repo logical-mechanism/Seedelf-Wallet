@@ -305,6 +305,8 @@ export async function handle(message: Message, ctx: Context): Promise<Requests[M
     case "contact-remove":
       return ctx.contacts.remove(ctx.network, message.id);
     case "messaging":
+      // The Messages page with no Seedelfs to show its switches from: the contract's reading asked for (`readSeedelfs`).
+      if (message.seedelfs === true) await ctx.messaging.readSeedelfs(ctx.network);
       return ctx.messaging.overview(ctx.network);
     case "messaging-switch": {
       // Another of the build's networks, where the screens offer to turn its Messages off from this one (docs-claims#3).

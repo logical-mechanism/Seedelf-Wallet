@@ -181,7 +181,9 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   const before = listReads(fake.calls);
   await page.getByTestId("messages-seedelfs-open").click();
   await mine.click();
-  await expect(mine).toHaveAttribute("aria-checked", "false");
+  // The last one off turns Messages off in the same press, each step in the worker's queue: a slow runner's time, as
+  // the turn-on above has (1.11.1's gate).
+  await expect(mine).toHaveAttribute("aria-checked", "false", { timeout: 60_000 });
   await expect(page.getByTestId("messages-seedelfs-none")).toHaveCount(1);
   await expect.poll(() => listReads(fake.calls), { timeout: 30_000 }).toBe(before + 1);
   await expect.poll(() => fake.calls.filter((c) => c.startsWith("A POST") && c.includes("/withdrawals")).length, { timeout: 30_000 }).toBe(1);
@@ -281,7 +283,9 @@ test("54f: two wallets write to each other: a stranger's request, accepted by a 
   // At the switches, what turning one on tells everyone (chunk 55's call 2, 55f).
   await expect(a.getByTestId("messages-seedelfs-listed")).toHaveText("Turning a Seedelf on lists it publicly as taking messages.");
   await aSeedelf.click();
-  await expect(aSeedelf).toHaveAttribute("aria-checked", "true");
+  // The first one on turns Messages on in the same press, and reads the list before it answers: a slow runner's time,
+  // as the first test's turn-on has (1.11.1's gate).
+  await expect(aSeedelf).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
   // Turned on, the page stays open, and the list's line goes.
   await expect(a.getByTestId("messages-seedelfs-page")).toBeVisible();
   await expect(aOff).toHaveCount(0);
@@ -309,7 +313,7 @@ test("54f: two wallets write to each other: a stranger's request, accepted by a 
     const bSeedelf = b.getByTestId("messages-seedelf-switch");
     await expect(bSeedelf).toHaveCount(1, { timeout: 30_000 });
     await bSeedelf.click();
-    await expect(bSeedelf).toHaveAttribute("aria-checked", "true");
+    await expect(bSeedelf).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
     await expect(bPage).toBeVisible();
     await bPage.getByRole("button", { name: "Back" }).click();
     await expect(b.getByTestId("messages-seedelfs-off")).toHaveCount(0);

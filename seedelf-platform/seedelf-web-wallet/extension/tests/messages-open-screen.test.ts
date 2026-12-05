@@ -119,14 +119,24 @@ describe("the Messages page, where Messages isn't open", () => {
     expect(empty).toContain("You need a Seedelf of your own to use Messages.");
     expect(has(empty, "messages-seedelfs-open")).toBe(false);
     expect(has(empty, "messages-seedelfs-go")).toBe(false);
-    // Before the contract's reading is kept (after an unlock, say): Messages' own state says it. Off, the line, with no
-    // button yet; on, none, since a Seedelf of the wallet's is on.
+    // Before the contract's reading is kept (after an unlock, say): Messages' own state says it. Off, the line, its
+    // button there and waiting, never pressable before there's a page to open (1.11.1's gate: with no button at all,
+    // an unlock that landed here left no way to a Seedelf's switch); on, no line, since a Seedelf of the wallet's is
+    // on, and the head's button waiting the same way.
     const unread = page("preprod", off);
     expect(unread).toContain("Turn on one of your Seedelfs to use Messages.");
-    expect(has(unread, "messages-seedelfs-go")).toBe(false);
+    expect(tagOf(unread, "messages-seedelfs-go")).toContain("disabled");
+    expect(tagOf(unread, "messages-seedelfs-go")).toContain('aria-busy="true"');
+    expect(has(unread, "messages-seedelfs-open")).toBe(false);
     const unreadOn = page("preprod", { ...off, on: true });
     expect(has(unreadOn, "messages-seedelfs-off")).toBe(false);
     expect(has(unreadOn, "messages-none")).toBe(true);
+    expect(tagOf(unreadOn, "messages-seedelfs-open")).toContain("disabled");
+    expect(tagOf(unreadOn, "messages-seedelfs-open")).toContain('aria-busy="true"');
+    // Read, the same buttons can be pressed.
+    const read = page("preprod", { ...off, seedelfs: seedelfs.map((s) => ({ ...s, on: false })) });
+    expect(tagOf(read, "messages-seedelfs-go")).not.toContain("disabled");
+    expect(tagOf(read, "messages-seedelfs-open")).not.toContain("disabled");
   });
 });
 

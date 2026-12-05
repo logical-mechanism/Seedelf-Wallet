@@ -3132,7 +3132,7 @@
   "messages.clear": "メッセージを最初からやり直す",
   "messages.clearTitle": "{{network}} のメッセージを最初からやり直しますか？",
   "messages.warn.clearNote": "{{network}} のすべての会話とリクエストがこのブラウザから削除され、元に戻りません。",
-  "messages.warn.clearSeedelfs": "あなたがオンにした Seedelf はオフになり、一覧から外されます。",
+  "messages.warn.clearSeedelfs": "あなたの Seedelf はすべてオフになり、一覧から外されます。別のブラウザでオンにしたものも含みます。",
   "messages.state.warn.unreadable": "開けません",
   "messages.requests_other": "リクエスト {{count}} 件",
   "messages.conversations": "会話",

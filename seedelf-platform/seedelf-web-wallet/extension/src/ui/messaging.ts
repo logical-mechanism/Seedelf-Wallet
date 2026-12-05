@@ -52,7 +52,7 @@ export function onMessagingChanged(network: NetworkName, listener: () => void): 
  * page's poll (`useSyncWhileSeen`) goes on through one: before, the poll stopped until Messages was opened again, and
  * nothing came meanwhile but the alarm's minute (the owner's hand test, 2026-12-04, as a candidate). Off at a lock or
  * another network. And each read is numbered: an answer older than a read asked since, or than an overview a press
- * brought back, is dropped, never drawn over a newer one.
+ * brought back, is dropped, never drawn over a newer one; a press's overview is followed by a read of its own (`set`).
  */
 export function useMessagingOverview(network: NetworkName, unlocked: boolean) {
   const [overview, setOverview] = useState<MessagingOverview>();
@@ -76,13 +76,19 @@ export function useMessagingOverview(network: NetworkName, unlocked: boolean) {
     );
   }, []);
   // An overview a press brought back (a Seedelf's switch, another network's Turn off, Start Messages again): the read it
-  // is, and newer than any read still on its way.
-  const set = useCallback((next: MessagingOverview) => {
-    asked.current++;
-    setOverview(next);
-    setOn(next.on);
-    setError(undefined);
-  }, []);
+  // is, drawn at once, with one more read behind it (1.11.1's gate). A read asked while the press ran can be the newer
+  // of the two (a message taken in after the press's overview was made, its notice's read asked before that overview
+  // arrived), and which is can't be told here: so neither stands, and the read asked now, after both, does.
+  const set = useCallback(
+    (next: MessagingOverview) => {
+      asked.current++;
+      setOverview(next);
+      setOn(next.on);
+      setError(undefined);
+      void reload();
+    },
+    [reload],
+  );
   useEffect(() => {
     asked.current++;
     setOverview(undefined);

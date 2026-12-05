@@ -227,7 +227,12 @@ describe("Messages as the worker wires it (round 5)", () => {
     // Nothing in this file reached a server: every request was answered here. The relay's: its pool's pages, and the
     // certificate list read at the switch (chunk 55's 55e). And the contract's reading the switch off's pass makes with
     // no view of it kept (`readView`, 56e), as Home's is: the one request not the relay's.
-    for (const url of held.fetched) expect(url).toMatch(/\/messaging\/v1\/preprod\/(envelopes|certificates)|\/api\/v1\/credential_utxos\?/);
+    // That reading is one request, preprod Koios's `credential_utxos`: a second, or another host's, is a stray (1.11.1's
+    // gate: the pattern alone let any number of them through, an account's or Lovejoin's reads of the same route too).
+    const relays = /\/messaging\/v1\/preprod\/(envelopes|certificates)(\?|$)/;
+    const chain = held.fetched.filter((url) => !relays.test(url));
+    expect(chain.length).toBeLessThanOrEqual(1);
+    for (const url of chain) expect(url).toMatch(/^https:\/\/preprod\.koios\.rest\/api\/v1\/credential_utxos\?/);
     // Unlocked with a Messages switch on, through an alarm and a lock: the trivial call was never made.
     expect(held.pings).toBe(0);
   });

@@ -325,7 +325,8 @@ export interface MessagingOverview {
    * Every Seedelf the wallet's last contract reading found under its key, with whether it takes first messages: off for
    * each, one this browser minted too, until the user turns it on by its own switch (`messaging-answer-at`; the owner,
    * 2026-11-29), and every one off while Messages are. Empty for a wallet that holds none; none before a reading has
-   * been kept.
+   * been kept. One more than the reading has, where Messages are held on for a Seedelf the user has on that the reading
+   * stopped showing (1.11.1's gate): it's given as on, at the register it was turned on at, so its switch shows.
    */
   seedelfs?: MessagingSeedelf[];
   /**
@@ -3223,8 +3224,13 @@ export interface Requests {
   /**
    * Seedelf Messaging on the wallet's network (chunk 54, background/messaging.ts): the conversations and requests,
    * newest first. Throws if locked.
+   *
+   * `seedelfs`: the Messages page's, where the overview has had no `seedelfs` for a few reads (1.11.1's gate): the
+   * worker keeps no view of the wallet's Seedelfs and no reading is on its way (an unlock that landed on Messages
+   * starts none), so it's asked to read the contract, as Home's reading does, never the relay. The answer is the
+   * overview as it is; the notice that the messages changed follows the reading.
    */
-  messaging: { payload: None; result: MessagingOverview };
+  messaging: { payload: { seedelfs?: true }; result: MessagingOverview };
   /**
    * Turns the network's Messages switch on or off (call 9); on, its relay pool is read at once and every minute.
    * `network`: another of the build's networks' switch instead (the overview's `alsoOn`). The overview is always the
