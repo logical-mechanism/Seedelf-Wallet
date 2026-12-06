@@ -3316,7 +3316,7 @@
   "messages.clear": "Start Messages again",
   "messages.clearTitle": "Start Messages again on {{network}}?",
   "messages.warn.clearNote": "Every conversation and request on {{network}} is deleted from this browser, and doesn't come back.",
-  "messages.warn.clearSeedelfs": "The Seedelfs you turned on are turned off, and taken off the list.",
+  "messages.warn.clearSeedelfs": "Every Seedelf of yours is turned off and taken off the list, ones another browser turned on too.",
   "messages.state.warn.unreadable": "Can't be opened",
   "messages.requests_one": "{{count}} request",
   "messages.requests_other": "{{count}} requests",

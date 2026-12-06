@@ -1104,13 +1104,43 @@ describe("what can't be read (S4, screens#7, cross-feature#8)", () => {
     expect(container.textContent).toContain("Start Messages again on Preprod?");
     expect(container.textContent).toContain("Every conversation and request on Preprod is deleted from this browser, and doesn't come back.");
     // And what it takes down with them (the 55h gate's W7).
-    expect(container.textContent).toContain("The Seedelfs you turned on are turned off, and taken off the list.");
+    expect(container.textContent).toContain("Every Seedelf of yours is turned off and taken off the list, ones another browser turned on too.");
     expect(asked("messaging-clear")).toHaveLength(0);
     click(one(container, "messages-clear-confirm"));
     const fresh = overviewOf([]);
     await answer("messaging-clear", fresh);
     expect(setOverview).toHaveBeenCalledWith(fresh);
     act(() => root.unmount());
+  });
+
+  it("Start Messages again's question says it takes the Seedelfs off the list only where Messages may be on (the last look's F2)", async () => {
+    const words = "Seedelf Wallet couldn't open its record of your messages on this device, so it won't write over it.";
+    const taken = "Every Seedelf of yours is turned off and taken off the list, ones another browser turned on too.";
+    // The overview can't be read, so the settings say whether Messages are on: on, the worker turns them off, which
+    // withdraws every listing; known off, this browser lists nothing and withdraws nothing, and the question doesn't say
+    // it does.
+    for (const on of [true, false]) {
+      const container = fakeDocument.body.appendChild(fakeDocument.createElement("div"));
+      const root = createRoot(container);
+      act(() =>
+        root.render(
+          createElement(
+            PreferencesContext.Provider,
+            { value: { prefs: { ...DEFAULT_PREFERENCES, messaging: { preprod: on, mainnet: false } }, loaded: true, set: async () => undefined } },
+            createElement(
+              NetworkContext.Provider,
+              { value: "preprod" },
+              createElement(Messages, { overview: undefined, error: words, reload: () => {}, setOverview: () => {}, onBack: () => {} }),
+            ),
+          ),
+        ),
+      );
+      await answer("contacts", []);
+      click(one(container, "messages-clear"));
+      expect(container.textContent).toContain("Every conversation and request on Preprod is deleted from this browser, and doesn't come back.");
+      expect(container.textContent.includes(taken)).toBe(on);
+      act(() => root.unmount());
+    }
   });
 
   it("says a conversation whose record won't open, in its row and its pane, and deletes it from there", async () => {

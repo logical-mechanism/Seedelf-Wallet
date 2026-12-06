@@ -110,6 +110,13 @@ const GAP_SHOWN_MS = 48 * 3600_000;
 export const SEEDELFS_READ_EVERY_MS = 3_000;
 
 /**
+ * After how many of those reads with still no Seedelfs the page asks the worker to read the contract for them, and how
+ * often again while there are none: 6 s. A reading on its way (Home's, right after an unlock) usually lands sooner, so
+ * the page seldom asks for a second beside it; none on its way, the wait is short (1.11.1's gate).
+ */
+export const SEEDELFS_ASK_AFTER = 2;
+
+/**
  * How long a press runs before it says it's waiting. A press, and a screen's read, waits while Messages read or post
  * (the 1.10.0 gate's O8), and in the TAKE_MARGIN_MS (3 s) before each read the wallet makes by itself, until that read
  * is done: a few seconds at most, as long as the server's timeouts at most. Under this, its button
@@ -162,10 +169,18 @@ export function Messages({
   // there is one, so the way to turn one on shows once the reading lands. With Messages off, nothing else read the page
   // again, and it said to turn a Seedelf on with none to turn on until it was opened again. The read is the wallet's own
   // records, never the network.
+  //
+  // And where none comes, the worker is asked for the reading (1.11.1's gate): an unlock that lands on this page starts
+  // none, Home's being the one that keeps the view, so the page waited for good, with no way to a Seedelf's switch. The
+  // contract, as Home reads it, never the relay; the worker makes one at a time, and tells the page once it lands.
   const noView = overview !== undefined && overview.seedelfs === undefined && messagingOpen(network);
   useEffect(() => {
     if (!noView || !reload) return;
-    const timer = setInterval(() => reload(), SEEDELFS_READ_EVERY_MS);
+    let reads = 0;
+    const timer = setInterval(() => {
+      if (++reads % SEEDELFS_ASK_AFTER === 0) void call("messaging", { seedelfs: true }).catch(() => undefined);
+      void reload();
+    }, SEEDELFS_READ_EVERY_MS);
     return () => clearInterval(timer);
   }, [noView, reload]);
 
@@ -446,6 +461,9 @@ function ListPane({
   // Its Seedelfs are none before the wallet's reading of the contract is kept (after an unlock, say): then Messages'
   // own state says it, so a page with one on doesn't tell its user to turn one on. Empty for a wallet that holds none.
   const noneOn = !closed && !!overview && (overview.seedelfs ? !seedelfs.some((s) => s.on) : !on);
+  // The wallet's Seedelfs not known yet: the way to their switches shows all the same, waiting, so the page never says
+  // to turn one on, or has one on, with nothing that leads to its switch (1.11.1's gate).
+  const viewless = !closed && !!overview && overview.seedelfs === undefined;
 
   // A warning's row with its way out at its end, the words taking the room: its press asks the worker and shows what
   // it answers.
@@ -557,7 +575,7 @@ function ListPane({
               2026-12-04: folded at the foot of the list, they opened in the conversations' scroll, too much in one
               place for a wallet with many of both. The pen stays the outer button, so it doesn't move when this one
               comes. */}
-          {!closed && seedelfs.length > 0 && (
+          {!closed && (seedelfs.length > 0 || (viewless && on)) && (
             <button
               type="button"
               className="icon-button"
@@ -565,9 +583,17 @@ function ListPane({
               aria-label={t("messages.seedelfs")}
               title={t("messages.seedelfs")}
               aria-pressed={open?.kind === "seedelfs"}
+              disabled={viewless}
+              aria-busy={viewless || undefined}
               data-testid="messages-seedelfs-open"
             >
-              <SproutIcon size={17} />
+              {viewless ? (
+                <span className="spin">
+                  <SpinnerIcon size={17} />
+                </span>
+              ) : (
+                <SproutIcon size={17} />
+              )}
             </button>
           )}
           <button
@@ -602,8 +628,20 @@ function ListPane({
             </p>
           ) : (
             <StateLine testId="messages-seedelfs-off" text={t("messages.noneOff")}>
-              {seedelfs.length > 0 && (
-                <button type="button" className="secondary" onClick={() => onOpen({ kind: "seedelfs" })} data-testid="messages-seedelfs-go">
+              {(seedelfs.length > 0 || viewless) && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => onOpen({ kind: "seedelfs" })}
+                  disabled={viewless}
+                  aria-busy={viewless || undefined}
+                  data-testid="messages-seedelfs-go"
+                >
+                  {viewless && (
+                    <span className="spin">
+                      <SpinnerIcon size={14} />
+                    </span>
+                  )}
                   {t("messages.seedelfs")}
                 </button>
               )}
@@ -754,6 +792,7 @@ function ListPane({
       {clearing && (
         <ClearMessages
           network={network}
+          off={overview ? !overview.on : loaded && !prefs.messaging[network]}
           onClose={() => setClearing(false)}
           onCleared={(next) => {
             setClearing(false);
@@ -1976,31 +2015,65 @@ function RequestPane({
   // asked for a read the worker refuses, the request being a conversation by then, and its refusal flashed red over the
   // box while the reply was sent (the owner's hand test, 2026-12-04). A read asked before the press runs before the
   // accept (the worker's reads and presses are in turn). What the accept or the reply meets, they say.
+  //
+  // A read skipped so is made up where the worker refuses the accept (1.11.1's gate): the request is still this pane's,
+  // and what came for it meanwhile showed in the list's count and not here until another notice. The refusal stays
+  // said (`keepError`): the read that follows it never clears it.
+  const skipped = useRef(false);
+  const read = useCallback(
+    (keepError: boolean) => {
+      call("messaging-request", { cid }).then(
+        (next) => {
+          setMessages(next);
+          if (!keepError) setError(undefined);
+        },
+        (e: Error) => setError(e.message),
+      );
+    },
+    [cid],
+  );
   const load = useCallback(() => {
-    if (acting.current) return;
-    call("messaging-request", { cid }).then(
-      (next) => {
-        setMessages(next);
-        setError(undefined);
-      },
-      (e: Error) => setError(e.message),
-    );
-  }, [cid]);
+    if (acting.current) {
+      skipped.current = true;
+      return;
+    }
+    read(false);
+  }, [read]);
   useReadWhileSeen(network, load);
+  const here = useRef(true);
+  useEffect(
+    () => () => {
+      here.current = false;
+    },
+    [],
+  );
+  /**
+   * An accept ended: `refused`, a read it kept back is made now, while the pane is still there and seen. A read marks
+   * the request's messages read, so never where nobody sees them (`useReadWhileSeen`'s rule, the last look's F4): a
+   * pane the user left makes none, and a page out of view reads once it's seen again.
+   */
+  const acted = (refused: boolean) => {
+    acting.current = false;
+    const again = refused && skipped.current;
+    skipped.current = false;
+    if (again && here.current && document.visibilityState === "visible") read(true);
+  };
 
   async function accept() {
     if (acting.current) return;
     acting.current = true;
     setBusy("accept");
     setError(undefined);
+    let refused = false;
     try {
       await call("messaging-accept", { cid });
       onAccepted(typed.current ? { text: typed.current } : undefined);
     } catch (e) {
+      refused = true;
       setError((e as Error).message);
       setBusy(undefined);
     } finally {
-      acting.current = false;
+      acted(refused);
     }
   }
 
@@ -2011,8 +2084,10 @@ function RequestPane({
     if (acting.current) return false;
     acting.current = true;
     setBusy("reply");
+    let accepted = false;
     try {
       await call("messaging-accept", { cid });
+      accepted = true;
       try {
         await call("messaging-send", { cid, text: sending });
       } catch (e) {
@@ -2023,7 +2098,7 @@ function RequestPane({
       onAccepted(rest ? { text: rest } : undefined);
       return true;
     } finally {
-      acting.current = false;
+      acted(!accepted);
       setBusy(undefined);
     }
   }
@@ -2379,10 +2454,16 @@ function DeleteConversation({
  */
 function ClearMessages({
   network,
+  off,
   onClose,
   onCleared,
 }: {
   network: NetworkName;
+  /**
+   * Messages are known to be off here: no Seedelf is on, this browser lists none, and starting again withdraws
+   * nothing, so the question doesn't say it does (the last look's F2).
+   */
+  off: boolean;
   onClose: () => void;
   onCleared: (overview: MessagingOverview) => void;
 }) {
@@ -2406,7 +2487,7 @@ function ClearMessages({
       }
     >
       {/* What it takes down too (the 55h gate's W7): every Seedelf turned on here goes off, and its listing with it. */}
-      <p>{joinSentences([t("messages.warn.clearNote", { network: NETWORKS[network].label }), t("messages.warn.clearSeedelfs")])}</p>
+      <p>{joinSentences([t("messages.warn.clearNote", { network: NETWORKS[network].label }), !off && t("messages.warn.clearSeedelfs")])}</p>
       {press.error && (
         <p className="error" role="alert">
           {press.error}

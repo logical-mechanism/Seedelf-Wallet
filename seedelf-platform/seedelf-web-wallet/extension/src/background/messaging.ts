@@ -484,6 +484,17 @@ export const TOO_OFTEN_HOLD_MS = 8 * 24 * 3600_000;
  */
 export const VIEW_AGAIN_MS = 5 * 60_000;
 
+/**
+ * How long a Seedelf that's on must be missing from the wallet's readings of the contract before Messages go off for
+ * want of it (`offWhenIdle`, 1.11.1's gate). Longer than Koios's readings go between two read in full (contract-scan.ts
+ * `FULL_EVERY_MS`, 30 minutes; `messaging-one-switch.test.ts` holds it over that). Only a reading in full drops a
+ * Seedelf, so by the hold's end a second one in full has missed it too: the reading asked then, where none was made
+ * since the drop, or one made since, after which the reading asked then may be a catch-up. One reading that misses a
+ * Seedelf, as Koios's can lag after a mint, so turns nothing off: the pair is lifted once a reading holds it again
+ * (56e).
+ */
+export const GONE_HOLD_MS = 35 * 60_000;
+
 /** A certificate's network byte (protocol.md §21.2). */
 const NETWORK_BYTE: Record<NetworkName, number> = { preprod: 0x00, mainnet: 0x01 };
 
@@ -541,6 +552,13 @@ export interface Inbox {
    * that holds the pair at its register again (56e: the view that dropped it lagged).
    */
   gone?: string[];
+  /**
+   * When a run first found that no Seedelf takes first messages only because a reading dropped one the user has on
+   * (`standing`'s "dropped"), by this device's clock: Messages go off for it once that has stood GONE_HOLD_MS and a
+   * reading asked then still doesn't show it (`offWhenIdle`, 1.11.1's gate). Gone once one takes them again, at a
+   * Seedelf's own switch, and once none is on.
+   */
+  goneSince?: number;
   /** What each conversation shows, by cid, without opening its record. */
   conversations: Record<string, Meta>;
   /** Each request's messages not yet shown, by cid. */
@@ -757,8 +775,10 @@ export interface MessagingDeps {
   /**
    * The Seedelfs under the wallet's key on `network`, each with its register now. `read`: the contract read now,
    * what's new in it, which throws if it can't be; otherwise only the view the last reading kept, with no request,
-   * undefined when none is kept. No sync ever reads (W1): a press of the user's does (`reveal`), and so does a switch-off
-   * pass with no kept view, which a mark of the wallet's own starts, never an envelope (`readView`, 56e). `admit`: the kept
+   * undefined when none is kept. No sync ever reads for what an envelope held (W1): a press of the user's does
+   * (`reveal`), and so do three things the wallet's own records start, never an envelope: a switch-off pass with no kept
+   * view (`readView`, 56e), a page of Messages with no view to show the Seedelfs' switches from (`readSeedelfs`), and
+   * the end of a hold on Messages for a Seedelf a reading dropped (`offWhenIdle`), both 1.11.1's gate. `admit`: the kept
    * view's call into the wallet's queue takes it as `Wallet.withKeys`'s (round 5).
    */
   ownSeedelfs: (network: NetworkName, read: boolean, admit?: Admit) => Promise<Array<{ name: string; register: RegisterHex }> | undefined>;
@@ -2139,6 +2159,8 @@ export class MessagingService {
   private presses = new Map<NetworkName, Promise<void>>();
   /** How many presses each network has under way or waiting (`onePress`): none, and it's not in the map. */
   private pressing = new Map<NetworkName, number>();
+  /** The networks a run's look at a switch left on is under way for (`offWhenIdle`): one at a time, its reading too. */
+  private idleLooks = new Set<NetworkName>();
   /**
    * The certificates made again for a pair because the relay answered its bytes withdrawn before (§21.7's check 3′),
    * by network and `pairKey`, with the unlock they were counted in (the 55h gate's W4): UNKNOWN_ANSWERS in one unlock,
@@ -2157,7 +2179,7 @@ export class MessagingService {
   /** The networks whose last posting run had its post held back by the wallet's own rate limit (`postAtPress`). */
   private postsHeldBack = new Set<NetworkName>();
   /** The contract's reading a viewless withdrawals' pass asked for (`readView`), by network: its unlock, when, and whether it runs. */
-  private viewReads = new Map<NetworkName, { opened: number | undefined; at: number; running: boolean }>();
+  private viewReads = new Map<NetworkName, { opened: number | undefined; at: number; running: boolean; pass: boolean }>();
   /**
    * The private store as minted-by.ts reads it outside a lane: each read admitted (`admitted`), so the runner's and the
    * presses' calls into the wallet's queue keep off the lanes and the ticks (round 5). It writes nothing: a write of
@@ -2223,38 +2245,121 @@ export class MessagingService {
   }
 
   /**
-   * Whether any Seedelf of `network` takes first messages now, by the choices the inbox keeps and the kept view (W8):
-   * the switch on with none (one of 1.10.0 and 1.11.0, turned on before a Seedelf was; the last one gone from the wallet
-   * or removed) reads the relay for nothing the user turned on. A step in the service's queue, with no request. True
-   * where it can't tell: an inbox that won't open keeps the switch as it is, for Start Messages again.
+   * Which of three ways `network`'s Seedelfs stand for Messages' own switch, by the choices the inbox keeps and the
+   * kept view (W8). "taking": one or more takes first messages. "none": the wallet's own records say none is on (no
+   * choice on, as with a switch of 1.10.0 or 1.11.0 turned on before a Seedelf was; each one on removed here; or the
+   * kept view shows each one on at another register now, so it moved, and its choice names where it was). "dropped":
+   * one the user turned on, and didn't remove here, takes none only because a reading of the contract stopped showing
+   * that Seedelf at all (`gone`, its name in no row of the view, or no view kept). It may have left the wallet, or the
+   * reading missed it, and one reading can't tell which (56e: Koios's can lag after a mint). A step in the service's
+   * queue, with no request. "taking" where it can't tell: an inbox that won't open, or a record that can't be read,
+   * keeps the switch as it is.
+   *
+   * `note`: a run's look (`offWhenIdle`), which keeps when it first found "dropped" (`goneSince`), and forgets it once
+   * it finds another. `held`: "dropped" has stood GONE_HOLD_MS by then; or its note can't be kept (the area at its
+   * reserve), so there's no hold to keep, and the reading asked next decides.
    */
-  private takingAny(network: NetworkName): Promise<boolean> {
+  private standing(network: NetworkName, note = false): Promise<{ as: "taking" | "none" | "dropped"; held: boolean }> {
     return this.serial(async () => {
-      if ((await this.deps.local.get<unknown>(`${PRIVATE_PREFIX}messaging.${network}`).catch(() => undefined)) === undefined) return false;
+      // No inbox yet holds no choice. A read of the area that fails says nothing either way: the catch below's.
+      if ((await this.deps.local.get<unknown>(`${PRIVATE_PREFIX}messaging.${network}`)) === undefined) return { as: "none" as const, held: false };
       const inbox = await this.inbox(network);
       const { handles } = await this.handlesNow(network, inbox);
-      return Object.values(handles).some((registers) => registers.length > 0);
+      const taking = Object.values(handles).some((registers) => registers.length > 0);
+      const as = taking ? ("taking" as const) : (await this.heldOn(network, inbox)).length ? ("dropped" as const) : ("none" as const);
+      if (!note) return { as, held: false };
+      const now = this.deps.now();
+      if (as !== "dropped") {
+        // Forgotten, so a later drop is held from its own start. One that can't be written is written by a later look.
+        if (inbox.goneSince !== undefined) {
+          delete inbox.goneSince;
+          await this.writeInbox(network, inbox, { kind: "bookkeeping" }).catch((e: unknown) => {
+            if (isTrap(e) || e instanceof WalletLocked) throw e;
+          });
+        }
+        return { as, held: false };
+      }
+      // First found now, or noted at a time this device's clock hasn't reached (the clock set back): noted now.
+      if (inbox.goneSince === undefined || inbox.goneSince > now) {
+        inbox.goneSince = now;
+        const kept = await this.writeInbox(network, inbox, { kind: "bookkeeping" }).then(
+          () => true,
+          (e: unknown) => {
+            if (isTrap(e) || e instanceof WalletLocked) throw e;
+            return false;
+          },
+        );
+        return { as, held: !kept };
+      }
+      return { as, held: now - inbox.goneSince >= GONE_HOLD_MS };
     }).catch((e: unknown) => {
       if (isTrap(e)) throw e;
-      return true;
+      return { as: "taking" as const, held: false };
     });
   }
 
   /**
-   * Turns `network`'s Messages off where its switch is on and no Seedelf takes first messages (`takingAny`), as the last
+   * The Seedelfs a view's drop alone keeps from taking first messages (`standing`'s "dropped"): each one the user has on
+   * and didn't remove here whose name the kept view has in no row, or all of them with no view kept. Not one the view
+   * shows at another register: that reading has the Seedelf, moved, so nothing about it is in doubt. With one taking
+   * first messages, none: nothing is held for a Seedelf then. For `standing`, and for the overview, which shows them on
+   * while Messages are held on for them (`seedelfsOf`). The wallet's own records and the kept view, with no request.
+   */
+  private async heldOn(network: NetworkName, inbox: Inbox, view?: ReadonlyArray<{ name: string }>): Promise<Array<{ name: string; register: RegisterHex }>> {
+    const chosen = (inbox.answerAt ?? []).filter((c) => c.on);
+    if (!chosen.length) return [];
+    const [made, kept] = await Promise.all([mintedAt(this.gatedStore, network), view ?? this.keptView(network)]);
+    return chosen.filter((c) => !removedHere(made, c.name) && !kept?.some((s) => s.name === c.name)).map((c) => ({ name: c.name, register: c.register }));
+  }
+
+  /**
+   * Turns `network`'s Messages off where its switch is on and no Seedelf takes first messages (`standing`), as the last
    * Seedelf's turn-off does: the relay is read only while a Seedelf is on (the owner, 2026-12-04). At an unlock's run
    * and the alarm's, never while a press is under way or waits (`onePress`), whose own end decides. Whether it turned it
    * off.
+   *
+   * At once where the wallet's own records say none is on. Where the last one on was only dropped by a reading of the
+   * contract, never on that reading alone (1.11.1's gate: a reading that lagged turned Messages off for good, its
+   * Seedelf still listed): the drop is noted, Messages stay on, and once it has stood GONE_HOLD_MS the contract is read
+   * again, and Messages go off only if that reading doesn't show the Seedelf either. A reading that can't be made
+   * leaves it for the next run. The reading is made before the press's turn is taken, so no press of the user's waits
+   * on it (the last look's F5), and the press looks again for itself.
    */
   private async offWhenIdle(network: NetworkName): Promise<boolean> {
-    if (this.pressing.has(network) || !(await this.isOn(network))) return false;
+    if (this.pressing.has(network) || this.idleLooks.has(network) || !(await this.isOn(network))) return false;
     if ((await this.deps.wallet.state()) !== "unlocked") return false;
-    return this.onePress(network, async () => {
-      if (!(await this.isOn(network)) || (await this.takingAny(network))) return false;
-      if ((await this.deps.wallet.state()) !== "unlocked") return false;
-      await this.switchNow(network, false);
-      return true;
-    });
+    this.idleLooks.add(network);
+    try {
+      const first = await this.standing(network, true);
+      if (first.as === "taking" || (first.as === "dropped" && !first.held)) return false;
+      if (first.as === "dropped") {
+        // The hold's end: the contract read now, off the lanes and the ticks' margins as `readView`'s is. The whole
+        // contract, whichever Seedelfs are the wallet's.
+        const opened = this.opened();
+        const read = await this.gate()
+          .then(() => this.deps.ownSeedelfs(network, true))
+          .then(
+            (view) => view !== undefined,
+            (e: unknown) => {
+              if (isTrap(e)) throw e;
+              return false;
+            },
+          );
+        if (!read || this.opened() !== opened) return false;
+      }
+      // A press that came meanwhile decides for itself.
+      if (this.pressing.has(network)) return false;
+      return await this.onePress(network, async () => {
+        if (!(await this.isOn(network))) return false;
+        const { as, held } = await this.standing(network, true);
+        if (as === "taking" || (as === "dropped" && !held)) return false;
+        if ((await this.deps.wallet.state()) !== "unlocked") return false;
+        await this.switchNow(network, false);
+        return true;
+      });
+    } finally {
+      this.idleLooks.delete(network);
+    }
   }
 
   /** The switch turned (`switch`). `keep`: on, the choices kept, the first Seedelf's turn-on having just written its own. */
@@ -3125,6 +3230,8 @@ export class MessagingService {
         if (inbox.gone) inbox.gone = inbox.gone.filter((k) => k !== pairKey(name, pair));
       }
       const was = (inbox.handles[name] ?? []).some((r) => sameRegister(r, pair));
+      // The user's own press: whatever a run was holding for a dropped Seedelf starts again (`offWhenIdle`).
+      delete inbox.goneSince;
       inbox.answerAt = [...(inbox.answerAt ?? []).filter((c) => !(c.name === name && sameRegister(c.register, pair))), { name, register: pair, on }];
       const { handles, seen, gone } = await this.handlesNow(network, inbox);
       inbox.handles = handles;
@@ -3192,8 +3299,9 @@ export class MessagingService {
       if (await this.reconcile(network, pairKey(name, pair)).catch(quietly)) this.behind(this.postAtPress(network));
       await this.alarmAsNeeded();
     }
-    // The last one off: Messages off, as their switch turned them off (the owner, 2026-12-04).
-    if (!on && (await this.isOn(network)) && !(await this.takingAny(network))) await this.switchNow(network, false);
+    // The last one off: Messages off, as their switch turned them off (the owner, 2026-12-04). By what takes messages
+    // now, as the page shows it: one a reading dropped isn't waited for at the user's own press (`offWhenIdle`'s hold).
+    if (!on && (await this.isOn(network)) && (await this.standing(network)).as !== "taking") await this.switchNow(network, false);
     this.notify(network);
     return this.overview(network);
   }
@@ -5813,7 +5921,8 @@ export class MessagingService {
   /**
    * Sets `network`'s withdrawals right from the switch and the choices as they stand now (§21.7; chunk 55's call 9; the
    * review of 55e, M2): with the switch off, every certificate of the wallet's own the copy holds for its Seedelfs (each
-   * its view of the contract shows, and each pair its passes named) is withdrawn, whichever browser listed it (the 55h
+   * its view of the contract shows, each pair its passes named, and each the user turned on or this browser put a
+   * Seedelf under, one a view dropped among them: 1.11.1's gate) is withdrawn, whichever browser listed it (the 55h
    * gate's W3); with it on, those of the Seedelfs the user turned off, and a withdrawal still waiting for one that takes
    * first messages again goes, its certificate staying listed. Each into the queue a random wait after the one before
    * it, but a press's own (`pressed`, one Seedelf's turn-off, W8), which goes at once; one
@@ -5859,13 +5968,24 @@ export class MessagingService {
       // W8) has its listing taken down by itself.
       const kept = on ? undefined : await this.keptView(network);
       const view = (kept ?? []).filter((s) => isRegister(s.register));
+      // Off, every pair the wallet's own records name too, whatever a view says of it now (1.11.1's gate): each one the
+      // user turned on, and each this browser put a Seedelf under, one a view dropped (`gone`) among them, which `pairs`
+      // leaves out. A reading that missed the last Seedelf on turned Messages off with its certificate still listed,
+      // and nothing said so. Only ever the wallet's own records, never a pair a stranger's data named (`ownValues`).
+      const made = on ? {} : await mintedAt(this.gatedStore, network);
+      const named = on
+        ? []
+        : [
+            ...(inbox.answerAt ?? []).filter((c) => c.on).map((c) => ({ name: c.name, register: c.register })),
+            ...Object.entries(made).flatMap(([name, registers]) => registers.map((register) => ({ name, register }))),
+          ].filter((s) => isRegister(s.register));
       // Off with no kept view of the contract (after an unlock, before its reading lands; the merged review's G1): the
       // pass doesn't know every Seedelf of the wallet's own, so it isn't full. The copy counts as part of the list
       // (`behind`), so each run reads on and passes again, as for a copy a read left part way (W-A), until a pass with a
       // view; and the pass asks for the contract's reading itself (`readView`, 56e), so a page left on Messages after an
       // unlock doesn't wait for Home's.
       const off: Array<{ name: string; register: RegisterHex }> = [];
-      for (const p of on ? turnedOff : [...pairs, ...turnedOff, ...view]) {
+      for (const p of on ? turnedOff : [...pairs, ...turnedOff, ...named, ...view]) {
         const key = pairKey(p.name, p.register);
         if (on && taking.has(key)) continue;
         if (!off.some((o) => pairKey(o.name, o.register) === key)) off.push({ name: p.name, register: { generator: p.register.generator, publicValue: p.register.publicValue } });
@@ -5925,12 +6045,19 @@ export class MessagingService {
    * for each unlock it keeps a view in, and no sooner than VIEW_AGAIN_MS after one that didn't. Outside the service's
    * queue, so it never holds a press up, and once the gate opens. Once it lands in the same unlock, the switch still off, the copy is read on to
    * the list's end, whose pass then finds every Seedelf of the wallet's own (`listNow`), and the first withdrawal posted.
+   *
+   * `pass` false: a page's ask instead (`readSeedelfs`, 1.11.1's gate), the same read under the same rule, which ends
+   * with the reading: nothing of the relay's follows it. A pass that asks while a page's read runs has its own end
+   * follow that read.
    */
-  private readView(network: NetworkName): void {
+  private readView(network: NetworkName, pass = true): void {
     const opened = this.opened();
     const last = this.viewReads.get(network);
-    if (last && last.opened === opened && (last.running || this.mono() - last.at < VIEW_AGAIN_MS)) return;
-    const asked = { opened, at: this.mono(), running: true };
+    if (last && last.opened === opened && (last.running || this.mono() - last.at < VIEW_AGAIN_MS)) {
+      if (pass && last.running) last.pass = true;
+      return;
+    }
+    const asked = { opened, at: this.mono(), running: true, pass };
     this.viewReads.set(network, asked);
     this.behind(
       (async () => {
@@ -5946,12 +6073,33 @@ export class MessagingService {
           asked.running = false;
           asked.at = this.mono();
         }
-        if (this.opened() !== opened || (await this.isOn(network))) return;
-        await this.readList(network).catch(quietly);
-        await this.postCertificates(network).catch(quietly);
+        if (this.opened() !== opened) return;
+        if (asked.pass && !(await this.isOn(network))) {
+          await this.readList(network).catch(quietly);
+          await this.postCertificates(network).catch(quietly);
+        }
+        // The pages read their overview again: it has the wallet's Seedelfs now, where the read kept a view.
         this.notify(network);
       })(),
     );
+  }
+
+  /**
+   * Reads `network`'s contract for a page of Messages that has no view of the wallet's Seedelfs to show their switches
+   * from (1.11.1's gate). An unlock that lands on Messages starts no reading, Home's being the one that keeps the view:
+   * the page then told its user to turn a Seedelf on and gave no way to, and with Messages on, no way to turn one off.
+   * `readView`'s read, one at a time with it, and no sooner than VIEW_AGAIN_MS after one that kept no view: the whole
+   * contract, as Home reads it, whichever Seedelfs are the wallet's, and nothing of the relay's. The pages are told
+   * once it lands. Nothing where a view is kept, on a network Messages isn't open on, or locked.
+   */
+  async readSeedelfs(network: NetworkName): Promise<void> {
+    if (!this.deps.preferences.messagingOpen(network) || (await this.deps.wallet.state()) !== "unlocked") return;
+    const kept = await this.deps.ownSeedelfs(network, false).catch((e: unknown) => {
+      if (isTrap(e)) throw e;
+      return [];
+    });
+    if (kept !== undefined) return;
+    this.readView(network, false);
   }
 
   /**
@@ -7609,14 +7757,13 @@ export class MessagingService {
   private async seedelfsOf(network: NetworkName, inbox: Inbox, at: number, switchOn: boolean): Promise<MessagingSeedelf[] | undefined> {
     const view = await this.deps.ownSeedelfs(network, false);
     if (!view) return undefined;
-    if (!view.length) return [];
     const made = await mintedAt(this.deps.store, network);
     const gone = new Set(inbox.gone ?? []);
     // Its good certificate on the list names another key's m_S (protocol.md §21.8): another key takes its messages. Or
     // the relay wouldn't list it again (check 3″), for a while (W9). Or, off here, its own certificate is
     // listed all the same (W3).
-    const { elsewhere, tooOften, listed } = await this.listShown(network, at);
-    return view.map(({ name, register }) => {
+    const { elsewhere, tooOften, listed } = view.length ? await this.listShown(network, at) : { elsewhere: new Set<string>(), tooOften: new Set<string>(), listed: new Set<string>() };
+    const rows: MessagingSeedelf[] = view.map(({ name, register }) => {
       // Removed here, or dropped by a view (f6): off, whatever was chosen before; its switch turns it on again.
       const off = !switchOn || removedHere(made, name) || gone.has(pairKey(name, register));
       const on = !off && choiceOf(inbox, name, register)?.on === true;
@@ -7630,6 +7777,14 @@ export class MessagingService {
         ...(switchOn && !on && listed.has(key) ? { listed: true as const } : {}),
       };
     });
+    // Messages held on for a Seedelf a reading stopped showing (`offWhenIdle`'s hold, 1.11.1's gate): it shows on, as
+    // the user turned it and as the list has it, with its switch, which turns it, and Messages, off. Without it the page
+    // said Messages were off, or that the wallet held no Seedelf, for the whole hold, with Messages on and read all the
+    // while (the last look's F1). Only while nothing the view shows takes messages: with one that does, nothing is held.
+    if (switchOn && !rows.some((r) => r.on)) {
+      for (const held of await this.heldOn(network, inbox, view)) rows.push({ name: held.name, register: held.register, on: true });
+    }
+    return rows;
   }
 
   /**

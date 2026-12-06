@@ -4286,14 +4286,7 @@ button.dapp-tile:hover {
   padding-bottom: var(--s2);
 }
 
-.messages__switch {
-  padding: var(--s3) var(--s4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-}
-
-/* Where Messages isn't open yet (networks.ts MESSAGING_NETWORKS): one line in the switch's place. */
+/* Where Messages isn't open yet (networks.ts MESSAGING_NETWORKS): one line over the list. */
 .messages__closed {
   margin: 0;
   padding: var(--s3) var(--s4);
@@ -5046,11 +5039,6 @@ button.dapp-tile:hover {
 /* A press waiting while Messages read or post (O8), said under its switch. */
 .messages__waiting {
   font-size: 12px;
-}
-
-.messages__switch + .messages__waiting {
-  margin-top: calc(-1 * var(--s2));
-  padding: 0 var(--s4);
 }
 
 /* The Seedelfs' switches, on their own page (SeedelfsPane): a row each, a line apart. */

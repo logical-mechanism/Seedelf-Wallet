@@ -3500,7 +3500,7 @@
   "messages.clear": "Empezar Mensajes de nuevo",
   "messages.clearTitle": "¿Empezar Mensajes de nuevo en {{network}}?",
   "messages.warn.clearNote": "Se eliminan de este navegador todas las conversaciones y solicitudes de {{network}}, y no vuelven.",
-  "messages.warn.clearSeedelfs": "Los Seedelfs que activaste se desactivan y se quitan de la lista.",
+  "messages.warn.clearSeedelfs": "Todos tus Seedelfs se desactivan y se quitan de la lista, también los que activó otro navegador.",
   "messages.state.warn.unreadable": "No se puede abrir",
   "messages.requests_one": "{{count}} solicitud",
   "messages.requests_other": "{{count}} solicitudes",
