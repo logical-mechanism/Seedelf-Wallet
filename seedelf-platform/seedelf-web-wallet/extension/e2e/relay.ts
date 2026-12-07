@@ -59,6 +59,33 @@ function certificateChecks(pool: string, certificate: string): boolean {
   }
 }
 
+/**
+ * §21.7's check 6 for `withdrawal` of `certificate` (both hex) in `pool`: whether `messagingCheckWithdrawal` takes it,
+ * as the relay checks its proof. Without it this relay answered 200 to any withdrawal of a listed digest, so a
+ * withdrawal built wrong passed the one suite that drives the built wallet (the AI pass before mainnet).
+ */
+function withdrawalChecks(pool: string, certificate: string, withdrawal: string): boolean {
+  const pkg = new URL("../../wasm/pkg/", import.meta.url);
+  const script = `
+    import { readFileSync } from "node:fs";
+    const wasm = await import(${JSON.stringify(new URL("seedelf_wasm.js", pkg).href)});
+    wasm.initSync({ module: readFileSync(new URL(${JSON.stringify(new URL("seedelf_wasm_bg.wasm", pkg).href)})) });
+    const request = { network: process.argv[1], certificate: process.argv[2], withdrawal: process.argv[3] };
+    const answer = JSON.parse(wasm.messagingCheckWithdrawal(JSON.stringify(request)));
+    process.stdout.write("refused" in answer ? "refused" : "good");
+  `;
+  try {
+    return (
+      execFileSync(process.execPath, ["--input-type=module", "-e", script, pool, certificate, withdrawal], {
+        env: { ...process.env, NODE_OPTIONS: "" },
+        encoding: "utf8",
+      }) === "good"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** One relay, in memory, on the real clock, at the price `bits` asks of a post (the unit tests' 4 bits by default). */
 export function relayFake(bits = 4): RelayFake {
   const relay = memoryRelay({
@@ -68,6 +95,7 @@ export function relayFake(bits = 4): RelayFake {
   });
   relay.price = bits;
   relay.checkCertificate = certificateChecks;
+  relay.checkWithdrawal = withdrawalChecks;
   return { relay, calls: [], strays: [] };
 }
 

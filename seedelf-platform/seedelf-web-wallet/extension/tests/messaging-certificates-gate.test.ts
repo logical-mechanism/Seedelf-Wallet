@@ -13,7 +13,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RegisterHex } from "../src/background/chain";
-import { CERTIFICATE_SPACING_MS, SESSION_READ_AFTER, UNKNOWN_ANSWERS, VIEW_AGAIN_MS } from "../src/background/messaging";
+import { CERTIFICATE_SPACING_MS, QUIET_BACKOFF_MS, SESSION_READ_AFTER, UNKNOWN_ANSWERS, VIEW_AGAIN_MS } from "../src/background/messaging";
 import { forgetRegisters, rememberRegister } from "../src/background/minted-by";
 import { loadTestWasm } from "./fakes";
 import {
@@ -248,6 +248,8 @@ describe("W2: withdrawals still waiting", { timeout: 120_000 }, () => {
     expect(overview.withdrawalsWaiting).toBeUndefined();
     expect(overview.withdrawalsChecking).toBe(true);
     relay.up = true;
+    // Off, a relay that gave no answer is asked again only after a wait (SESSION_QUIET).
+    await busyFor(QUIET_BACKOFF_MS[0]! + 1000, restored);
     await alarm(restored);
     expect(relay.certificatesIn("preprod")).toEqual([]);
     expect(await restored.messaging.withdrawalsAtStake("preprod")).toEqual({ waiting: 0, checking: false });

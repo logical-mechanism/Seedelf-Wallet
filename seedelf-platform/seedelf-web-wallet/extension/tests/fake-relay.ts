@@ -377,7 +377,10 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
 
   function page(name: string, after: string | null): Response {
     const pool = poolOf(name);
-    const from = after === null ? -1n : BigInt(after);
+    // A cursor above every number the pool has given out isn't one of its own (a relay moved, a pool numbered again): a
+    // gap, and the page starts from the oldest envelope held, as the relay's does (pool.rs `page_while`; §17.5).
+    const above = after !== null && BigInt(after) > pool.next - 1n;
+    const from = after === null || above ? -1n : BigInt(after);
     const rest = pool.held.filter((h) => h.number > from);
     // At most `pageCount` envelopes, and 256 KiB of them (§17.5), as the client holds a page to.
     const taken: Held[] = [];
@@ -394,7 +397,7 @@ export function fakeRelay(clock: { now: number } = { now: Date.now() }): FakeRel
     const out = new Uint8Array(size);
     const view = new DataView(out.buffer);
     out[0] = 1;
-    out[1] = (more || relay.alwaysMore ? 1 : 0) | (relay.gapOnce && after !== null ? 2 : 0);
+    out[1] = (more || relay.alwaysMore ? 1 : 0) | ((relay.gapOnce && after !== null) || above ? 2 : 0);
     relay.gapOnce = false;
     view.setBigUint64(2, cursor);
     out.set(SIZES.map(priceOf), 10);
