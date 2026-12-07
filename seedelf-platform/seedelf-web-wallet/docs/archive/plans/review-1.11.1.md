@@ -107,8 +107,17 @@ On preprod against the real relay, between the test wallet A and a wallet B made
 - **Two calls are yours,** both in the backlog: whether the public-listing line shows before the press, and what the automatic turn-off does on mainnet.
 - **No deploy.** The package is built from the merge commit as always.
 
+## After the gate: a bounty report against 1.11.0
+
+Reported by email after #451 merged, before the package was built. Both issues were reproduced from the code, with tests of our own, and both are in 1.11.1 on branch `web-wallet/cross-role-keys`.
+
+- **The account's own key where a stake key goes (in scope, low).** #358 made an input the account's under any of its keys. Withdrawals, stake and DRep certificates and DRep votes still checked one key each. Rewards under a payment key, or a DRep registered elsewhere under the stake key, read as a stranger's: the window said "a reward account that isn't yours" or "A DRep's certificate.", the total showed only the fee, and the key's witness, given for a spend of one of the account's UTxOs, released the money to whoever the site paid. Where money comes back (a withdrawal, a deregistration, a DRep's retirement), each is now the account's under any of its keys, counted in what it puts in, and signed for. An old deregistration under any of them but the stake key is refused, since its deposit isn't said. The fix's own review caught a first version that matched every certificate and vote that way: a site without governance could then have the stake key register a DRep or vote as one, and a payment key delegate staking the wallet can't undo. Registrations, delegations and votes stay as they were. A session's DRep retirement under its own keys isn't refused as a registration is: it brings the deposit back. The symptom was already in the backlog, from 1.7.2's review of its fixes (r2-worker#0), as a wording gap: the money it left out wasn't seen.
+- **A script's staking money (out of scope, hardened).** The contract warning and its switch (#373) counted only contract UTxOs spent. A script's rewards withdrawn, or a script credential's or a script DRep's deposit back, released with the account's key as required signer, or by a native script's witness, showed nothing. Such transactions also read as complete, so they signed without `partialSign`. Both now count as a contract's money released. A script's old deregistration still doesn't: its deposit isn't said.
+- **No new words, no policy change, no deploy.** The window's own lines and the warning already say both.
+
 ## Lessons
 
+- **A wording gap that leaves money out of the total is a money gap.** 1.7.2 recorded "a reward account that isn't yours" for the account's own key as words that needed strings of their own. The total beside it was wrong too, and a report found it.
 - **A fix that makes a state last longer needs every screen read again in that state.** The hold turned a one-minute state into 35, and the page's words for it were written for a minute. The last look caught it; the lead's own read didn't.
 - **Anything a wallet does by itself on what a reading says needs a second reading.** One reading can lag, and a lag looked exactly like the Seedelf leaving.
 - **Playwright reports a worker's POST as `net::ERR_ABORTED`** where the worker drops the answer's body once it has the status. The relay's public list is the evidence that a certificate or a withdrawal landed.

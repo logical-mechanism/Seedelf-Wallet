@@ -841,7 +841,9 @@ pub struct Cert {
     /// A DRep certificate's profile address, as text: control and bidi
     /// characters out, so a site can't reorder what's around it (C14).
     pub anchor: Option<String>,
-    /// It's about the account's own stake key.
+    /// It's about the account's own stake key; a deregistration, whose
+    /// deposit comes back, about any of its keys, whose witness the ledger
+    /// takes all the same (a bounty report against 1.11.0).
     pub own: bool,
     /// The stake key it's about, as its hash (hex), the account's own or
     /// anyone's: a registration's, a stop's or a delegation's, alone or
@@ -861,7 +863,8 @@ pub struct Cert {
     pub deposit: Option<String>,
     pub refund: Option<String>,
     /// A DRep's own certificate (kind "drep"): "register", "update" or
-    /// "retire". `own` when the DRep is the account's (governance granted).
+    /// "retire". `own` when the DRep is the account's: its DRep key with
+    /// governance granted, or for a retirement any of its keys.
     pub drep_action: Option<String>,
 }
 
@@ -870,6 +873,8 @@ pub struct Cert {
 pub struct Withdrawal {
     pub address: String,
     pub lovelace: String,
+    /// From a reward account under one of the account's keys: its stake key, or
+    /// another of its keys, whose witness withdraws it all the same.
     pub own: bool,
 }
 
@@ -1664,6 +1669,10 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
             .ok_or_else(|| anyhow!("an ADA amount overflows"))
     };
 
+    // A script's rewards withdrawn, and a script's deposits back: a contract's money, as a contract UTxO's is, which
+    // its rules may let one of the account's keys release (a bounty report against 1.11.0). A script's withdrawal of
+    // zero, as many contracts make, adds nothing.
+    let mut contract_staking = 0u64;
     let mut paid_scripts = Vec::new();
     let mut certificates = Vec::new();
     for cert in body.certificates.iter().flat_map(|c| c.iter()) {
@@ -1802,7 +1811,14 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
             }
             C::RegDRepCert(..) | C::UnRegDRepCert(..) | C::UpdateDRepCert(..) => {
                 // A DRep's own: the account's, when governance was granted and
-                // it's the account's DRep key (`3/0`), or someone else's.
+                // it's the account's DRep key (`3/0`), or someone else's, or a
+                // script's. Its retirement brings a deposit back, which is the
+                // account's under any of its keys (a DRep registered elsewhere
+                // under the stake key, say): that key's witness, given for
+                // something else, retires it all the same (a bounty report
+                // against 1.11.0). Registering or updating one is the account's
+                // under `3/0` with governance alone: that's what a site is given
+                // governance for (CIP-95).
                 let (drep_cred, action, deposit, refund, anchor) = match cert {
                     C::RegDRepCert(cred, deposit, anchor) => {
                         (cred, "register", Some(*deposit), None, anchor_url(anchor))
@@ -1825,20 +1841,25 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
                     anchor,
                     ..cert_kind("drep")
                 };
-                match key {
-                    Some(h) if keys.drep == Some(h) => {
+                let ours = |h: Hash<28>| match refund {
+                    Some(_) => keys.of_hash(&h),
+                    None => (keys.drep == Some(h)).then_some(Signer::Drep),
+                };
+                match key.map(|h| (h, ours(h))) {
+                    Some((_, Some(signer))) => {
                         c.own = true;
-                        signers.insert(Signer::Drep);
+                        signers.insert(signer);
                         // Retiring returns the deposit to the account, as an
                         // unregistration's does.
                         if let Some(refund) = refund {
                             staking = add_staking(staking, refund)?;
                         }
                     }
-                    Some(h) => {
+                    Some((h, None)) => {
                         foreign_keys.insert(h);
                     }
-                    None => {}
+                    // A script DRep's deposit back is the contract's money.
+                    None => contract_staking = contract_staking.saturating_add(refund.unwrap_or(0)),
                 }
                 certificates.push(c);
                 continue;
@@ -1846,23 +1867,38 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
         };
         let hash = cred.and_then(stake_hash);
         c.credential = hash.map(hex::encode).or(c.credential.take());
-        match (cred, hash) {
-            (_, Some(h)) if *h == keys.stake => {
+        // A deregistration's deposit back is the account's under any of its keys, not its stake key alone: the ledger
+        // takes a key's witness for a stake credential of its hash whatever the wallet uses the key for, so one given
+        // for something else (spending one of its UTxOs) stops it too (a bounty report against 1.11.0, #358's mirror).
+        // Anything else is the account's under its stake key alone, as it always was: a key whose witness only this
+        // certificate asks for never signs to register or delegate staking the wallet can't show or undo.
+        let signer = match cert {
+            C::UnReg(..) | C::StakeDeregistration(_) => hash.and_then(|h| keys.of_hash(h)),
+            _ => hash.filter(|h| **h == keys.stake).map(|_| Signer::Stake),
+        };
+        match (cred, hash, signer) {
+            (_, Some(_), Some(signer)) => {
                 c.own = true;
                 if witnessed {
-                    signers.insert(Signer::Stake);
+                    signers.insert(signer);
                 }
             }
-            (_, Some(h)) if witnessed => {
+            (_, Some(h), None) if witnessed => {
                 foreign_keys.insert(*h);
             }
             // A key's registration that needs no signature (Shelley's certificate 0).
-            (_, Some(_)) => {}
+            (_, Some(_), None) => {}
             // A script's stake credential: its script decides, and no key signs
-            // for it, as for a script's zero withdrawal (chunk 51, w2#1).
-            (Some(StakeCredential::ScriptHash(_)), None) => {}
+            // for it, as for a script's zero withdrawal (chunk 51, w2#1). Its
+            // deposit back is the contract's money. An old deregistration
+            // doesn't say its deposit, which the wallet can't read for a script.
+            (Some(StakeCredential::ScriptHash(_)), None, _) => {
+                if let C::UnReg(_, refund) = cert {
+                    contract_staking = contract_staking.saturating_add(*refund);
+                }
+            }
             // A pool's, which its operator signs with a key this wallet doesn't hold.
-            (_, None) => others_sign += 1,
+            (_, None, _) => others_sign += 1,
         }
         if c.own {
             match cert {
@@ -1870,13 +1906,15 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
                 // which the certificate doesn't say: the extension reads it
                 // (`stake_deposit`), and it's counted as Conway's UnReg says
                 // its own. Without it, what the account puts in can't be
-                // counted. The wallet's own staking writes Conway's.
-                C::StakeDeregistration(_) => match request.stake_deposit {
-                    Some(deposit) => {
+                // counted. The wallet's own staking writes Conway's. It's the
+                // stake key's deposit alone: under another of the account's
+                // keys, the deposit is unknown, and refused the same way.
+                C::StakeDeregistration(_) => match (signer, request.stake_deposit) {
+                    (Some(Signer::Stake), Some(deposit)) => {
                         staking = add_staking(staking, deposit)?;
                         c.refund = Some(deposit.to_string());
                     }
-                    None => bail!(
+                    _ => bail!(
                         "This transaction stops your staking with an old kind of certificate that doesn't say how much deposit comes back, so the wallet can't show where it goes and won't sign it."
                     ),
                 },
@@ -1899,17 +1937,26 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
                     );
                 }
                 let own = match s.payload() {
-                    StakePayload::Stake(h) if *h == keys.stake => {
-                        signers.insert(Signer::Stake);
-                        staking = add_staking(staking, *amount)?;
-                        true
-                    }
-                    StakePayload::Stake(h) => {
-                        foreign_keys.insert(*h);
+                    // Any of the account's keys, as for a stake certificate: rewards
+                    // under its payment or DRep key are the account's too, and the
+                    // key's witness withdraws them whatever it was given for.
+                    StakePayload::Stake(h) => match keys.of_hash(h) {
+                        Some(signer) => {
+                            signers.insert(signer);
+                            staking = add_staking(staking, *amount)?;
+                            true
+                        }
+                        None => {
+                            foreign_keys.insert(*h);
+                            false
+                        }
+                    },
+                    // A script's: the "withdraw zero" many contracts use, no key
+                    // needed. Anything more is the contract's money.
+                    StakePayload::Script(_) => {
+                        contract_staking = contract_staking.saturating_add(*amount);
                         false
                     }
-                    // A script's: the "withdraw zero" many contracts use, no key needed.
-                    StakePayload::Script(_) => false,
                 };
                 (own, address.to_string())
             }
@@ -2076,14 +2123,22 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
         ..spent.clone()
     };
     let (net, net_tokens) = difference(&put_in, &returned);
-    let released = released_from_contracts(&contract_held, &put_in, &returned, body.fee);
+    // What leaves a contract is what its UTxOs hold and what its staking puts in, rewards and deposits back: none of it
+    // is in a UTxO the transaction spends, so with none spent, a script's withdrawal alone read as nothing released
+    // (a bounty report against 1.11.0). `contract_held` stays the UTxOs' alone, as the window's note counts them.
+    let contract_money = Amount {
+        lovelace: contract_held.lovelace.saturating_add(contract_staking),
+        ..contract_held.clone()
+    };
+    let released = released_from_contracts(&contract_money, &put_in, &returned, body.fee);
     // A required signer is how a Plutus script sees a signature. A datum that names the account's key covers a contract
     // that takes another proof of the owner, which needs no required signer: the owner's own input being spent, or a
-    // withdrawal, a certificate or a vote of the owner's key (1.9.0's release review, critic#1). And a contract input
-    // in a body with no script data hash can only be a native script's, which takes the witness alone: Plutus needs
-    // the hash, and the body is what's signed. The witness set isn't, so a site can leave a native script out of what
-    // it shows the wallet and add it after, and nothing here reads one. A datum kept by hash that the transaction
-    // leaves out is the same: the contract reads it, the wallet can't, so it may be what names the account's key.
+    // withdrawal, a certificate or a vote of the owner's key (1.9.0's release review, critic#1). And a contract input,
+    // or a script's withdrawal or deposit back, in a body with no script data hash can only be a native script's, which
+    // takes the witness alone: Plutus needs a redeemer to run, and so the hash, and the body is what's signed. The
+    // witness set isn't, so a site can leave a native script out of what it shows the wallet and add it after, and
+    // nothing here reads one. A datum kept by hash that the transaction leaves out is the same: the contract reads it,
+    // the wallet can't, so it may be what names the account's key.
     let key_releases = names_key
         || datum_unseen
         || body
@@ -2091,7 +2146,7 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
             .iter()
             .flat_map(|s| s.iter())
             .any(|h| keys.of_hash(h).is_some())
-        || (contract_inputs > 0 && body.script_data_hash.is_none());
+        || ((contract_inputs > 0 || contract_staking > 0) && body.script_data_hash.is_none());
     others_sign += foreign_keys.len();
     let complete = others_sign == 0 && unknown.is_empty();
     let summary = TxSummary {

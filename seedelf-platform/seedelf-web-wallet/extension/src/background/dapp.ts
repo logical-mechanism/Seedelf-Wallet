@@ -2309,8 +2309,10 @@ export class DappService {
     }
     // A session's stake key is never registered (privacy.md): its return and
     // Disconnect read UTxOs only, so a deposit or rewards under it would be
-    // left behind for good. Stopping it stays possible.
-    if (holder && summary.certificates.some((c) => c.own && c.kind !== "unregister")) {
+    // left behind for good. Stopping it stays possible, a DRep's retirement
+    // under the session's keys too, which brings its deposit back (a bounty
+    // report against 1.11.0).
+    if (holder && summary.certificates.some((c) => c.own && c.kind !== "unregister" && c.drepAction !== "retire")) {
       throw refuse(TxSignError.ProofGeneration, (lng) => t("dapp.sessionStakeKey", { lng }));
     }
     // Nor one that pays into a Lovejoin pool's `mix_logic` reward account, as a stake pool's, a proposal's deposit or a
