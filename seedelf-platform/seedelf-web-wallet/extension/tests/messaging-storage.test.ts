@@ -61,6 +61,26 @@ describe("what Messages keeps on the device (W7)", { timeout: 30_000 }, () => {
     expect(await bob.local.keys(family)).toEqual([]);
   });
 
+  it("removes nothing where the conversations' records can't be listed, and everything at the next press", async () => {
+    const { alice, bob } = await pair();
+    await talking(alice, bob);
+    const family = PRIVATE_PREFIX + CONVERSATION_RECORDS;
+    const real = bob.local.keys.bind(bob.local);
+    let refusing = true;
+    bob.local.keys = async (prefix: string) => {
+      if (refusing && prefix === family) throw new Error("the storage area can't be read");
+      return real(prefix);
+    };
+    await expect(bob.wallet.reset()).rejects.toThrow("the storage area can't be read");
+    // The listing comes before the lock: the wallet is as it was, unlocked, its records there, and the press said why.
+    expect(await bob.wallet.state()).toBe("unlocked");
+    expect(await real(family)).toHaveLength(1);
+    refusing = false;
+    await bob.wallet.reset();
+    expect(await real(family)).toEqual([]);
+    expect(await bob.wallet.state()).not.toBe("unlocked");
+  });
+
   it("holds what Messages stores to its budget before each write: one counterpart's flood past its share shortens only its own conversation (ratchet#2, worker-state#1)", async () => {
     const relay = fakeRelay(clock);
     const directory: Directory = new Map();

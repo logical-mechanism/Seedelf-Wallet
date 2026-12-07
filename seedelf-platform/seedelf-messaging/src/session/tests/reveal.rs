@@ -557,6 +557,48 @@ fn reveals_that_dont_parse_are_refused() {
     assert_eq!(read(&[]).err(), Some(Error::InvalidMessage));
 }
 
+/// Two bad points in a reveal are refused as the first read: g_S, then u_S,
+/// then m_S (docs/protocol.md §19.3). No check in the vector file has two, so
+/// its bytes can't hold the order (the AI pass before mainnet's clean room):
+/// this does.
+#[test]
+fn a_reveal_with_two_bad_points_is_refused_as_the_first_read() {
+    let p = parties("reveal two points");
+    let bytes = p.a.reveal(&p.alice, &alices_seedelf()).unwrap().to_bytes();
+    let with = |faults: &[(usize, [u8; 48])]| {
+        let mut out = bytes.clone();
+        for (at, value) in faults {
+            out[*at..*at + 48].copy_from_slice(value);
+        }
+        out
+    };
+    for (faults, expected) in [
+        (
+            [(G_AT, outside_g1()), (U_AT, identity())],
+            Error::NotInSubgroup,
+        ),
+        (
+            [(G_AT, identity()), (M_AT, off_curve())],
+            Error::IdentityPoint,
+        ),
+        (
+            [(U_AT, off_curve()), (M_AT, outside_g1())],
+            Error::InvalidEncoding,
+        ),
+        (
+            [(U_AT, identity()), (M_AT, off_curve())],
+            Error::IdentityPoint,
+        ),
+    ] {
+        assert_eq!(
+            read(&with(&faults)).err(),
+            Some(expected),
+            "{:?}",
+            faults.map(|(at, _)| at)
+        );
+    }
+}
+
 /// A reveal's bytes broken each way parsing refuses, with what it's refused
 /// as. `bytes` names a 32-byte Seedelf.
 fn malformed(bytes: &[u8]) -> Vec<((&'static str, Vec<u8>), Error)> {
@@ -747,6 +789,91 @@ fn a_faulty_reveal_never_leaves_the_maker() {
     }
 }
 
+/// A reveal made on a nonce, or on a simulated share or response, that a
+/// fault changed never leaves the maker either (the AI pass before mainnet).
+/// The reader's check takes any reveal that agrees with itself: one whose c₂
+/// or z₂ changed once the nonce had been derived over them keeps that nonce
+/// under another challenge, and beside the good one from the same draws it
+/// gives the messaging key. The maker derives the nonce again from the
+/// reveal's own c₂ and z₂ and holds its commitments to it.
+#[test]
+fn a_reveal_on_a_faulted_nonce_or_share_never_leaves_the_maker() {
+    use ff::Field;
+    let p = parties("reveal nonce faulted");
+    let shown = alices_seedelf();
+    let stuck = || Stuck {
+        scalar: Scalar::from(5u64),
+        aux: [0x5a; 32],
+    };
+    let good = p.a.reveal_with(&p.alice, &shown, &mut stuck()).unwrap();
+    let x_m = p.alice.scalar();
+
+    // What the maker would have made with z₂ one off after k₁ was derived
+    // and before T₂: its own steps, by hand.
+    let statement = Statement::of(&p.a, &shown);
+    let (k, c2, z2) = statement.hedged_nonce(&x_m, BRANCH_SEEDELF, &mut stuck());
+    let z2 = z2 + Scalar::from(1u64);
+    let p0 = G1Projective::from(statement.base);
+    let commitments = Commitments {
+        t1: (p0 * k).to_affine(),
+        t1_seedelf: (shown.register().generator() * k).to_affine(),
+        t2: (p0 * z2 - G1Projective::from(statement.responder) * c2).to_affine(),
+    };
+    let c1 = scalar_mod_q(&statement.challenge(&commitments)) - c2;
+    let faulty = Reveal {
+        seedelf: shown.clone(),
+        proof: RevealProof {
+            c1,
+            c2,
+            z1: k + c1 * x_m,
+            z2,
+        },
+    };
+    // Its reader takes it.
+    let read = Reveal::from_bytes(shown.seedelf().chain(), &faulty.to_bytes()).unwrap();
+    assert!(read == faulty && Statement::of(&p.a, &read.seedelf).verifies(&read.proof));
+    // And beside the good one it gives the messaging key.
+    assert_eq!(
+        (good.proof.z1 - faulty.proof.z1) * (good.proof.c1 - faulty.proof.c1).invert().unwrap(),
+        x_m
+    );
+
+    // The maker refuses it, and one made whole on another nonce.
+    type Drawn<'a> = dyn Fn(&str, &mut Scalar) + 'a;
+    let faults: [(&str, &Drawn); 4] = [
+        ("z2 + 1 before T2", &|which, v| {
+            if which == "z2" {
+                *v += Scalar::from(1u64)
+            }
+        }),
+        ("c2 + 1 before T2", &|which, v| {
+            if which == "c2" {
+                *v += Scalar::from(1u64)
+            }
+        }),
+        ("k1 one bit off", &|which, v| {
+            if which == "k1" {
+                *v += Scalar::from(1u64 << 7)
+            }
+        }),
+        ("all three off", &|_, v| *v += Scalar::from(1u64)),
+    ];
+    for (label, drawn) in faults {
+        assert_eq!(
+            p.a.reveal_faulted(&p.alice, &shown, &mut stuck(), drawn, &|_| {})
+                .err(),
+            Some(Error::InvalidReveal),
+            "{label}"
+        );
+    }
+    // With no fault, the one body gives exactly `reveal_with`'s.
+    assert_eq!(
+        p.a.reveal_faulted(&p.alice, &shown, &mut stuck(), &|_, _| {}, &|_| {})
+            .unwrap(),
+        good
+    );
+}
+
 /// The one maker (gate 56h): `reveal` and `reveal_with` each hand everything
 /// to the checked maker, and no other code sums a reveal's response, so the
 /// fault test above, which calls the checked maker, holds the path the
@@ -761,13 +888,17 @@ fn every_made_reveal_goes_through_the_checked_maker() {
     for body in [
         "pub fn reveal(&self, key: &SecretKey, seedelf: &Handle) -> Result<Reveal, Error> { self.reveal_with(key, seedelf, &mut OsDraw) }",
         "pub(crate) fn reveal_with( &self, key: &SecretKey, seedelf: &Handle, draw: &mut dyn Draw, ) -> Result<Reveal, Error> { self.reveal_checked(key, seedelf, draw, &|_| {}) }",
-        "Ok(read) if read == made && Statement::of(self, &read.seedelf).verifies(&read.proof) => { Ok(made) } _ => Err(Error::InvalidReveal),",
+        "fault: &dyn Fn(&mut RevealProof), ) -> Result<Reveal, Error> { self.reveal_faulted(key, seedelf, draw, &|_, _| {}, fault) }",
+        "Ok(read) if read == made && Statement::of(self, &read.seedelf).verifies(&read.proof) && Statement::of(self, &read.seedelf).on_its_nonce(&x, &read.proof, &aux) => { Ok(made) } _ => Err(Error::InvalidReveal),",
     ] {
         assert!(source.contains(body), "reveal.rs no longer reads `{body}`");
     }
-    // The real branch's response is summed in one place, and the reveal's prover called from one.
+    // The real branch's response is summed in one place, and the reveal's prover called from one: the maker's body,
+    // beside the plain prover's own hand-over to it.
     assert_eq!(source.matches("z1: k + c1 * x").count(), 1);
-    assert_eq!(source.matches(".prove_seedelf(").count(), 1);
+    assert_eq!(source.matches(".prove_seedelf(").count(), 0);
+    assert_eq!(source.matches(".prove_seedelf_drawn(").count(), 2);
+    assert_eq!(source.matches("self.reveal_faulted(").count(), 1);
 }
 
 /// The nonce's hedge (joint-security.md, rule 2). With every draw held

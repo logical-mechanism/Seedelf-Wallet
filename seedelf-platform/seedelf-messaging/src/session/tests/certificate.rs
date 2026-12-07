@@ -856,6 +856,96 @@ fn a_faulty_certificate_never_leaves_the_maker() {
     }
 }
 
+/// A certificate made on a nonce a fault changed never leaves the maker
+/// either (the AI pass before mainnet). The reader's read takes any
+/// certificate that agrees with itself, so one made whole on another k_x or
+/// k_m passes it: with the same aux, a random source that repeats, it sits
+/// beside the good one sharing k_m under another challenge, which gives x_m,
+/// and with a k_x off by the fault's own change, which gives x where the
+/// change can be guessed. The maker derives both nonces again and holds the
+/// proof's commitments to them, so neither is returned.
+#[test]
+fn a_certificate_on_a_faulted_nonce_never_leaves_the_maker() {
+    use crate::session::draw::hedge;
+    use ff::Field;
+    let (x, x_m) = (spend_key("alice"), key("alice"));
+    let aux = [0x5a; 32];
+    let stuck = || Stuck {
+        scalar: Scalar::from(5u64),
+        aux,
+    };
+    let seedelf = seedelf_of("alice", test_chain(), &name(32));
+    let mut good = Certificate::make_with(&x, &x_m, &seedelf, &mut stuck()).unwrap();
+    let good_proof = *good.proof_mut();
+    let (xs, ms) = (x.scalar(), x_m.scalar());
+    let delta = Scalar::from(1u64 << 7);
+
+    // What the maker would have made with k_x one bit off between its
+    // derivation and its use: the maker's own steps, by hand.
+    let handle = seedelf.handle(&x_m).unwrap();
+    let stated = statement(&handle);
+    let k_m = hedge(&ms, &nonce_m_message(&stated, &aux));
+    let t_m = (handle.register().generator() * k_m).to_affine();
+    let k_x = hedge(&xs, &nonce_x_message(&stated, &t_m, &aux)) + delta;
+    let t_x = (seedelf.register().generator() * k_x).to_affine();
+    let c = scalar_mod_q(&challenge(&stated, &t_x, &t_m));
+    let mut faulty = Certificate::unchecked(
+        handle,
+        CertificateProof {
+            c,
+            z_x: k_x + c * xs,
+            z_m: k_m + c * ms,
+        },
+    );
+    let faulty_proof = *faulty.proof_mut();
+    // Any reader takes it, the relay too.
+    assert_eq!(
+        Certificate::from_bytes(seedelf.chain(), &faulty.to_bytes()).as_ref(),
+        Ok(&faulty)
+    );
+    // And beside the good one it gives both keys: the fault is what's at stake.
+    let over = (good_proof.c - faulty_proof.c).invert().unwrap();
+    assert_eq!((good_proof.z_m - faulty_proof.z_m) * over, ms, "x_m");
+    assert_eq!(
+        (good_proof.z_x - faulty_proof.z_x + delta) * over,
+        xs,
+        "x, the fault's change known"
+    );
+
+    // The maker refuses it, and the same for k_m, whose change moves T_m and
+    // so k_x with it.
+    type Nonce<'a> = dyn Fn(&str, &mut Scalar) + 'a;
+    let nonces: [(&str, &Nonce); 4] = [
+        ("k_x one bit off", &|which, k| {
+            if which == "k_x" {
+                *k += delta
+            }
+        }),
+        ("k_x another nonce", &|which, k| {
+            if which == "k_x" {
+                *k = Scalar::from(7u64)
+            }
+        }),
+        ("k_m one bit off", &|which, k| {
+            if which == "k_m" {
+                *k += delta
+            }
+        }),
+        ("both off", &|_, k| *k += Scalar::from(1u64)),
+    ];
+    for (label, nonce) in nonces {
+        assert_eq!(
+            Certificate::make_faulted(&x, &x_m, &seedelf, &mut stuck(), nonce, &|_| {}).err(),
+            Some(Error::InvalidCertificate),
+            "{label}"
+        );
+    }
+    // With no fault, the one body gives exactly `make_with`'s certificate.
+    let mut again =
+        Certificate::make_faulted(&x, &x_m, &seedelf, &mut stuck(), &|_, _| {}, &|_| {}).unwrap();
+    assert_eq!(*again.proof_mut(), good_proof);
+}
+
 /// A certificate of `seedelf` as a fault in the hash to the curve would
 /// leave it: the base h′ isn't h_S, and everything after it is made on h′
 /// as the maker makes it, m′ = [x_m]h′ and a proof whose challenge is its
@@ -916,10 +1006,27 @@ fn every_made_certificate_goes_through_the_checked_maker() {
     assert_eq!(source.matches("k + c * x_m").count(), 1);
     // And each is read back, as its reader reads it, before it's returned.
     assert!(source.contains(
-        "if Self::from_bytes(seedelf.chain(), &made.to_bytes()).as_ref() != Ok(&made) { return Err(Error::InvalidCertificate); } Ok(made)"
+        "if Self::from_bytes(seedelf.chain(), &made.to_bytes()).as_ref() != Ok(&made) { return Err(Error::InvalidCertificate); }"
+    ));
+    // And held to the nonces its aux derives again, the last thing before it's returned.
+    assert!(source.contains(
+        "if !made.on_its_nonces(&x, &x_m, &aux) { return Err(Error::InvalidCertificate); } Ok(made)"
+    ));
+    // The checked maker hands everything to the one body, which nothing else calls.
+    assert!(source.contains(
+        "fault: &dyn Fn(&mut Certificate), ) -> Result<Self, Error> { Self::make_faulted(spend, messaging, seedelf, draw, &|_, _| {}, fault) }"
     ));
     assert!(source.contains(
-        "Ok(read) if read == made && read.check(certificate).is_ok() => Ok(made), _ => Err(Error::InvalidWithdrawal),"
+        "fault: &dyn Fn(&mut Withdrawal), ) -> Result<Self, Error> { Self::make_faulted(messaging, certificate, draw, &|_| {}, fault) }"
+    ));
+    assert_eq!(source.matches("Self::make_faulted(").count(), 2);
+    // A withdrawal is read back and checked as the relay checks it, then held
+    // to the nonce its aux derives again, the last thing before it's returned.
+    assert!(source.contains(
+        "Ok(read) if read == made && read.check(certificate).is_ok() => {} _ => return Err(Error::InvalidWithdrawal), }"
+    ));
+    assert!(source.contains(
+        "if !made.on_its_nonce(&x_m, &register, &aux) { return Err(Error::InvalidWithdrawal); } Ok(made)"
     ));
 }
 

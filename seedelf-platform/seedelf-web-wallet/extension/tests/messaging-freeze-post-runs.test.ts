@@ -78,7 +78,15 @@ async function expectNoConversationInSession(p: Party): Promise<void> {
   const keys = [...p.session.data.keys()].filter((k) => k.startsWith("seedelf.messaging."));
   // And the certificate list's mark that it was read in this unlock (chunk 55's 55e): a number by network.
   for (const key of keys) {
-    expect(["seedelf.messaging.paused", "seedelf.messaging.notHere", "seedelf.messaging.readAfter", "seedelf.messaging.expiredAt", "seedelf.messaging.listed", SESSION_POSTS]).toContain(key);
+    expect([
+      "seedelf.messaging.paused",
+      "seedelf.messaging.notHere",
+      "seedelf.messaging.readAfter",
+      "seedelf.messaging.quiet",
+      "seedelf.messaging.expiredAt",
+      "seedelf.messaging.listed",
+      SESSION_POSTS,
+    ]).toContain(key);
   }
   const posts = p.session.data.get(SESSION_POSTS);
   if (posts !== undefined) {

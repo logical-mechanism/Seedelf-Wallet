@@ -1,0 +1,39 @@
+# The relay side's fuzz targets. fuzz/run.sh copies this folder to a build
+# folder outside the repository, fills in the two paths, and starts its
+# Cargo.lock from seedelf-data's, so every crate the relay runs is the version
+# it ships. seedelf-messaging is beside it to hold the relay's own copies of
+# the checks to the crate's, on the same bytes.
+[package]
+name = "seedelf-fuzz-relay"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+seedelf-data-api = { path = "@DATA@/api" }
+seedelf-messaging = { path = "@PLATFORM@/seedelf-messaging" }
+
+[profile.release]
+opt-level = 2
+debug = 1
+debug-assertions = true
+overflow-checks = true
+panic = "abort"
+
+[[bin]]
+name = "relay_envelope"
+path = "fuzz_targets/relay_envelope.rs"
+
+[[bin]]
+name = "relay_certificate"
+path = "fuzz_targets/relay_certificate.rs"
+
+[[bin]]
+name = "relay_withdrawal"
+path = "fuzz_targets/relay_withdrawal.rs"
+
+[[bin]]
+name = "relay_files"
+path = "fuzz_targets/relay_files.rs"

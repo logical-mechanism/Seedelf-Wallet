@@ -23,6 +23,7 @@ import {
   NoCertificate,
   NotListedYet,
   PAUSED_ASK_MS,
+  QUIET_BACKOFF_MS,
   SESSION_READ_AFTER,
   TOO_OFTEN_HOLD_MS,
 } from "../src/background/messaging";
@@ -323,11 +324,12 @@ describe("M2: the intent to withdraw outlives a lock or a worker stop", { timeou
     await bob.messaging.whenIdle();
     expect((await listOf(bob)).queue).toEqual([]);
     expect(marked(bob)).toBe(true);
-    // A new worker, the relay back.
+    // A new worker, the relay back. Off, a relay that gave no answer is asked again only after a wait (SESSION_QUIET).
     stopped = false;
     relay.up = true;
     bob.restart();
     bob.trace.length = 0;
+    await busyFor(QUIET_BACKOFF_MS[0]! + 1000, bob);
     await bob.messaging.syncAll(["preprod", "mainnet"]);
     await bob.messaging.whenIdle();
     expect(withdrawn(bob)).toBe(1);
@@ -715,6 +717,10 @@ describe("L5: the alarm and the list page's bound", { timeout: 60_000 }, () => {
     await bob.messaging.whenIdle();
     expect(bob.alarm.on).toBe(true);
     relay.up = true;
+    // Off, a relay that gave no answer is asked again only after a wait (SESSION_QUIET): the alarm runs on meanwhile.
+    await alarm(bob);
+    expect(bob.alarm.on).toBe(true);
+    await busyFor(QUIET_BACKOFF_MS[0]! + 1000, bob);
     await alarm(bob);
     expect(relay.certificatesIn("preprod")).toEqual([]);
     expect(bob.alarm.on).toBe(false);

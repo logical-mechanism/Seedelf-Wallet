@@ -306,6 +306,60 @@ fn a_faulty_withdrawal_never_leaves_the_maker() {
     }
 }
 
+/// A withdrawal made on a nonce that a fault changed never leaves the maker
+/// either (the AI pass before mainnet). The relay's check takes any
+/// withdrawal that agrees with itself, and one made whole on k + δ does:
+/// beside the good one from the same aux, z′ − z = δ + (c′ − c)·x_m, so
+/// whoever can guess δ, one flipped bit say, has x_m. The maker derives the
+/// nonce again from its aux and holds the commitment to it.
+#[test]
+fn a_withdrawal_on_a_faulted_nonce_never_leaves_the_maker() {
+    use ff::Field;
+    let alice = key("alice");
+    let x_m = alice.scalar();
+    let stuck = || Stuck {
+        scalar: Scalar::from(5u64),
+        aux: [0x5a; 32],
+    };
+    let (_, certificate, _) = alices(test_chain(), &name(32), "a posting");
+    let good = Withdrawal::make_with(&alice, &certificate, &mut stuck()).unwrap();
+    // With no fault, the maker gives exactly `make_with`'s.
+    let unfaulted =
+        Withdrawal::make_faulted(&alice, &certificate, &mut stuck(), &|_| {}, &|_| {}).unwrap();
+    assert_eq!(good, unfaulted);
+    // What the fault would have let out: the withdrawal made whole on k + δ.
+    // It's a good withdrawal to the relay, and with the good one it gives the key.
+    let register = certificate.handle().register();
+    let statement = spelled_statement(&certificate);
+    let k = scalar_mod_q(&hmac_sha512(
+        &x_m.to_bytes_be(),
+        &withdrawal_nonce_message(&statement, register, &[0x5a; 32]),
+    ));
+    assert_eq!(built(&certificate, &x_m, k), good.to_bytes());
+    for delta in [Scalar::ONE, Scalar::from(1u64 << 40), -Scalar::ONE] {
+        let leaked = built(&certificate, &x_m, k + delta);
+        let read = Withdrawal::from_bytes(&test_chain(), &leaked).unwrap();
+        assert_eq!(read.check(&certificate), Ok(()), "the relay takes it");
+        let (_, c_good, z_good) = commitment(&good.to_bytes(), &certificate);
+        let (_, c_bad, z_bad) = commitment(&leaked, &certificate);
+        assert_ne!(c_good, c_bad);
+        let recovered = (z_bad - z_good - delta) * (c_bad - c_good).invert().unwrap();
+        assert_eq!(recovered, x_m, "the pair gives the messaging key");
+        // The maker refuses it: nothing of it is returned.
+        assert_eq!(
+            Withdrawal::make_faulted(
+                &alice,
+                &certificate,
+                &mut stuck(),
+                &|k| *k += delta,
+                &|_| {}
+            )
+            .err(),
+            Some(Error::InvalidWithdrawal)
+        );
+    }
+}
+
 /// The refusals of `Withdrawal::from_bytes`, in its order, from `good`, a
 /// good withdrawal read under preprod and checked against `against`: its
 /// length (98), its version, its network, then c and z below q. Where two
@@ -565,6 +619,49 @@ fn check_refuses_another_certificate_a_changed_proof_and_another_key() {
     for case in check_refusals(&good, &posted, "alice", &other) {
         assert_eq!(verdict(&case), case.4, "{}", case.0);
     }
+}
+
+/// A withdrawal's network byte is checked for itself (docs/protocol.md
+/// §21.7): one proved with the certificate's own messaging key over a
+/// statement naming the other network, a proof that verifies, is refused
+/// where it's read under the certificate's network, and against the
+/// certificate where it's read under the network it names. The file's cases
+/// with another network byte are good withdrawals with the byte changed,
+/// whose proofs fail anyway (the AI pass before mainnet's clean room): this
+/// holds the byte's own check, at the reader and at the check.
+#[test]
+fn a_withdrawal_proved_over_the_other_networks_byte_is_refused_for_the_byte() {
+    let (_, posted, _) = fixtures();
+    let x_m = key("alice").scalar();
+    let register = posted.handle().register();
+    let k = test_scalar("a withdrawal over the other network's byte");
+    let mut statement = spelled_statement(&posted);
+    assert_eq!(statement[1], test_chain().network());
+    statement[1] = mainnet().network();
+    assert_ne!(statement[1], test_chain().network());
+    let t = (register.generator() * k).to_affine();
+    let c = scalar_mod_q(&withdrawal_challenge(&statement, register, &t));
+    let bytes = [
+        &statement[..],
+        &c.to_bytes_be(),
+        &(k + c * x_m).to_bytes_be(),
+    ]
+    .concat();
+    assert_eq!(bytes.len(), WITHDRAWAL_LEN);
+    // Its proof verifies on the certificate's register, over its own statement.
+    let (commitment, c_read, _) = commitment(&bytes, &posted);
+    assert_eq!(commitment.to_affine(), t);
+    assert_eq!(c_read, c);
+    // Read under the certificate's network: the byte isn't that network's.
+    assert_eq!(
+        Withdrawal::from_bytes(&test_chain(), &bytes).err(),
+        Some(Error::InvalidWithdrawal)
+    );
+    // Read under the network it names it parses, and the check refuses it
+    // against the certificate, whose digest it names.
+    let read = Withdrawal::from_bytes(&mainnet(), &bytes).unwrap();
+    assert_eq!(read.digest(), &posted.listing_digest());
+    assert_eq!(read.check(&posted), Err(Error::InvalidWithdrawal));
 }
 
 /// Never a spending proof: a withdrawal's (T, c, z) is a Schnorr transcript

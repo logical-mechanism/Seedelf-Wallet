@@ -118,9 +118,11 @@ A conversation's own registers are the session layer's matter: protocol.md §2.
 
 [tests/vectors/messaging_v1.json](../tests/vectors/messaging_v1.json) has four cases: empty, ASCII, every byte value under a re-randomized root generator, and UTF-8. Each gives every intermediate value: y, the root register, b, r, (p, w), the tag, c, z, the key, the nonce, the header and the envelope. The file names w; the envelope doesn't hold it.
 
+- **The fields,** each byte string lowercase hex: `name`; `secret_key` (y); `root_register` (g, v), as `generator` and `public_value`; `b` and `r`; `rerandomized_register` (p, w), as `generator` and `public_value`; `tag`; `ephemeral` (c); `shared_point` (z); `aes_key`; `nonce`; `header`; `plaintext`; and `envelope`. The file also has `version` (1), `description`, and §4.1's three strings: `tag_label`, `kdf_salt` and `kdf_info`. The third case's root generator is an input: the file gives it, and nothing derives it.
+
 - `test_vectors_match_the_file` holds the code to the file. `RECORD_MESSAGING_VECTORS=1` rewrites it, for a deliberate change of format only.
 - tests/vectors.rs reads the file through the public API alone, and checks w is in none of the envelope's bytes.
-- An independent implementation reproduced every value of an earlier file, which held w in place of the tag: noble-curves 2.0.1 for G1, with Node's WebCrypto for HKDF-SHA256 and AES-256-GCM, the same primitives a browser has. The file as it is, with the tag, was reproduced again with the other vector files as they were then (2026-11-23, 2026-11-24); this file is unchanged since. That was another model's harness, written from this document, protocol.md and the files alone, without the Rust, with no mismatch (protocol.md §16.6 says what of the other files it didn't reproduce).
+- An independent implementation reproduced every value of an earlier file, which held w in place of the tag: noble-curves 2.0.1 for G1, with Node's WebCrypto for HKDF-SHA256 and AES-256-GCM, the same primitives a browser has. The file as it is, with the tag, was reproduced again with the other vector files as they were then (2026-11-23, 2026-11-24); this file is unchanged since. That was another model's harness, written from this document, protocol.md and the files alone, without the Rust, with no mismatch (protocol.md §16.6 says what of the other files it didn't reproduce). A clean-room implementation reproduced it again on 2026-12-07, with the other five files (protocol.md §16.6).
 
 ### 4.6 Cost
 

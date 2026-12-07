@@ -1,7 +1,8 @@
-//! A Seedelf's own register as the recipient, read with the wallet's own
-//! scalar: the reuse the owner chose for later (docs/security.md, "One key
-//! for spending and reading"). Phase 1 makes no wallet change; this shows the
-//! formats and the algebra already line up.
+//! A Seedelf's own register as the recipient, read with the scalar that
+//! spends it: the reuse an earlier design chose, one key for spending and
+//! reading. The wallet reads with Messages' own key now (docs/security.md,
+//! "Two keys: spending and reading"); this still shows the envelope's formats
+//! and algebra line up with any register of a key.
 
 mod common;
 

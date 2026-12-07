@@ -465,6 +465,17 @@ describe("data-layer.yml's paths", () => {
     expect(included.length).toBeGreaterThan(0);
     expect(included.filter((target) => /\.md$/i.test(target))).toEqual([]);
   });
+
+  // The AI pass before mainnet. The relay's copy of the certificate's checks is held to the crate's vector file, and
+  // three of the files the data layer's tests read from seedelf-platform/ weren't in the list, that one among them: a
+  // pull request that changed it alone ran nothing of the data layer's, so the copy was held only by main's run.
+  it("start it on every file under seedelf-platform/ that its Rust reads", () => {
+    const read = new Set(
+      rust(DATA).flatMap((file) => [...readFileSync(file, "utf8").matchAll(/"(?:\.\.\/)*(seedelf-platform\/[^"\s]+\.[a-z0-9]+)"/g)].map(([, path]) => path!)),
+    );
+    expect(read.size).toBeGreaterThan(8);
+    for (const path of read) expect(startsOn("data-layer.yml", path), path).toBe(true);
+  });
 });
 
 // Chunk 56's 56h. advisories.yml runs cargo-deny on each workspace's Cargo.lock, with the manifests it resolves and

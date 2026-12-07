@@ -176,7 +176,8 @@ describe("which Seedelfs take first messages (W8)", { timeout: 30_000 }, () => {
     await alice.messaging.answerAt("preprod", ALICE_SEEDELF, alice.own[0]!.register, false);
     await alice.messaging.whenIdle();
     expect((await alice.messaging.thread("preprod", cid)).seedelfs).toBeUndefined();
-    await expect(alice.messaging.reveal("preprod", cid, ALICE_SEEDELF)).rejects.toThrow(NoCertificate);
+    // Her last one off, so Messages are off: the press is refused before anything is asked, as a first message's is.
+    await expect(alice.messaging.reveal("preprod", cid, ALICE_SEEDELF)).rejects.toThrow("Turn on one of your Seedelfs to use Messages.");
     // On again: a certificate made and posted, and it's shown, and verifies at the reader's press.
     await alice.messaging.answerAt("preprod", ALICE_SEEDELF, alice.own[0]!.register, true);
     await alice.messaging.whenIdle();

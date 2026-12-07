@@ -572,10 +572,12 @@ export class Wallet {
    */
   reset(): Promise<void> {
     return this.serial(async () => {
+      // Every Seedelf Messaging conversation's record, found by its family's prefix: no key is needed to list them.
+      // Listed before anything is wiped: a listing the browser refuses then leaves the wallet as it was, where one
+      // refused after the lock left it locked with its vault and every record still there, the press having failed.
+      const conversations = await this.deps.local.keys(PRIVATE_PREFIX + CONVERSATION_RECORDS);
       await this.wipe({ refusals: false });
       const records = PRIVATE_RECORDS.filter((name) => !KEPT_ON_RESET.includes(name)).map((name) => PRIVATE_PREFIX + name);
-      // Every Seedelf Messaging conversation's record, found by its family's prefix: no key is needed to list them.
-      const conversations = await this.deps.local.keys(PRIVATE_PREFIX + CONVERSATION_RECORDS);
       await this.deps.local.remove(VAULT_KEY, UNLOCK_FAILURES, LOCAL_PREFERENCES, ...records, ...conversations, ...LOCAL_CACHES);
       this.deps.changed();
     });

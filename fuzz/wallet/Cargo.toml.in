@@ -1,0 +1,58 @@
+# The wallet side's fuzz targets. fuzz/run.sh copies this folder to a build
+# folder outside the repository, fills in the two paths, and starts its
+# Cargo.lock from seedelf-platform's, so every crate is the version the wallet
+# ships. A workspace of its own: nothing here is a member of seedelf-platform's.
+[package]
+name = "seedelf-fuzz-wallet"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+seedelf-messaging = { path = "@PLATFORM@/seedelf-messaging" }
+seedelf-crypto = { path = "@PLATFORM@/seedelf-crypto" }
+blstrs = "0.7.1"
+hex = "0.4.3"
+
+# The test profile's checks (overflow, debug assertions), optimized enough to
+# fuzz, and a panic is an abort, which libFuzzer keeps with its input.
+[profile.release]
+opt-level = 2
+debug = 1
+debug-assertions = true
+overflow-checks = true
+panic = "abort"
+
+[[bin]]
+name = "envelope"
+path = "fuzz_targets/envelope.rs"
+
+[[bin]]
+name = "first"
+path = "fuzz_targets/first.rs"
+
+[[bin]]
+name = "session"
+path = "fuzz_targets/session.rs"
+
+[[bin]]
+name = "records"
+path = "fuzz_targets/records.rs"
+
+[[bin]]
+name = "certificate"
+path = "fuzz_targets/certificate.rs"
+
+[[bin]]
+name = "withdrawal"
+path = "fuzz_targets/withdrawal.rs"
+
+[[bin]]
+name = "reveal"
+path = "fuzz_targets/reveal.rs"
+
+[[bin]]
+name = "register"
+path = "fuzz_targets/register.rs"

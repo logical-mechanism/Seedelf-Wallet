@@ -190,6 +190,13 @@ fn f_refuses_bad_lengths_and_points() {
     let mut long = sample(&[], Some(ConversationId([7; 16]))).to_bytes();
     long[24] = 33;
     assert_eq!(FirstContact::from_bytes(&long), Err(Error::InvalidMessage));
+    // A `to` of 33 bytes with everything after it in place: refused for its
+    // length alone, where a parser that took 33 would read the rest whole.
+    let mut to_33 = sample(&[1; 32], None).to_bytes();
+    assert_eq!(to_33[24], 32);
+    to_33[24] = 33;
+    to_33.insert(25, 1);
+    assert_eq!(FirstContact::from_bytes(&to_33), Err(Error::InvalidMessage));
     // `replaces` of any length but 0 and 16.
     for len in [1u8, 15, 17, 255] {
         let mut changed = sample(&[1], None).to_bytes();
@@ -290,6 +297,37 @@ fn f_refuses_points_outside_the_subgroup() {
             FirstContact::from_bytes(&changed),
             Err(Error::NotInSubgroup),
             "{i}"
+        );
+    }
+}
+
+/// Two bad points in F are refused as the first read: p₀, then A, then E_A
+/// (docs/protocol.md §16.1). No base check in the vector file has two, so
+/// its bytes can't hold the order (the AI pass before mainnet's clean room):
+/// this does.
+#[test]
+fn f_with_two_bad_points_is_refused_as_the_first_read() {
+    let bytes = sample(&[1; 3], None).to_bytes();
+    let start = points_at(&[1; 3], None);
+    let with = |faults: &[(usize, [u8; POINT_LEN])]| {
+        let mut out = bytes.clone();
+        for (i, value) in faults {
+            let at = start + i * POINT_LEN;
+            out[at..at + POINT_LEN].copy_from_slice(value);
+        }
+        out
+    };
+    for (faults, expected) in [
+        ([(0, identity()), (1, off_curve())], Error::IdentityPoint),
+        ([(0, off_curve()), (2, identity())], Error::InvalidEncoding),
+        ([(1, outside_g1()), (2, off_curve())], Error::NotInSubgroup),
+        ([(1, identity()), (2, outside_g1())], Error::IdentityPoint),
+    ] {
+        assert_eq!(
+            FirstContact::from_bytes(&with(&faults)),
+            Err(expected),
+            "{:?}",
+            faults.map(|(i, _)| i)
         );
     }
 }

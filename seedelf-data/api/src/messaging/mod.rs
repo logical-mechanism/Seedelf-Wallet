@@ -66,7 +66,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::{Value, json};
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::edge::{Client, Reserved, Stopped};
 use certificate::Unwithdrawn;
@@ -598,13 +598,27 @@ impl Relay {
             if let Some(newest) = pool.view.newest() {
                 list.saw(newest);
             }
-            dropped += list.sweep(
+            let went = list.sweep(
                 pool.config.name,
                 unix_day(),
                 registers.view(),
                 registers.slot(),
                 |name, register| registers.holds(name, register),
             );
+            // Said, as a count alone: a source that lost rows while its tip
+            // stayed fresh would have every certificate it no longer shows
+            // dropped within two sweeps, and nothing else tells the operator
+            // (the AI pass before mainnet). A Seedelf that moved is one or
+            // two; many at once is a view to look at.
+            if went > 0 {
+                info!(
+                    pool = pool.config.name,
+                    dropped = went,
+                    listed = list.certificates(),
+                    "the sweep took certificates off the list: their Seedelfs weren't at their registers on two views of the chain"
+                );
+            }
+            dropped += went;
         }
         dropped
     }
@@ -1495,15 +1509,14 @@ impl Unpriced {
 /// counted as a short envelope: the bits a post from `address` is asked,
 /// its price within its ceiling and the post within the address's window;
 /// or why not, a 429 with how long to wait, or a 503 `busy` for an address
-/// new to a full table. The window comes with the price, before the stamp:
+/// new to a full table of windows. The prices' table never refuses one: its
+/// least recently counted address makes room (price.rs). The window comes
+/// with the price, before the stamp:
 /// a post with any nonce, 0 say, learns how long to wait without solving.
 /// When both refuse, the 429 waits for the later.
 fn price(pool: &Pool, address: IpAddr, size: usize, instant: Instant) -> Result<u32, Unpriced> {
     let (asked, own) = {
-        let mut counts = pool.counts.lock().expect("counts lock");
-        if !counts.room_for(address, instant) {
-            return Err(Unpriced::Busy);
-        }
+        let counts = pool.counts.lock().expect("counts lock");
         let asked = counts.ask(address, size, instant);
         let own =
             matches!(asked, Asked::Refused(_)) && counts.refused_by_own(address, size, instant);
@@ -2266,11 +2279,13 @@ mod tests {
     }
 
     /// §17.2's "503 busy" (the gate review's relay-server#9 and tests-ci#7):
-    /// a post from an address new to the pool while its prices, or its
-    /// windows, already count 200,000 addresses. One already counted goes
-    /// on to its price. Through the route, as the edge hands it on.
+    /// a post from an address new to the pool while its windows already
+    /// count 200,000 addresses. One already counted goes on to its price.
+    /// The prices' table refuses no one: full, its least recently counted
+    /// address makes room, and the new one goes on to its price too (the AI
+    /// pass before mainnet). Through the route, as the edge hands it on.
     #[tokio::test]
-    async fn a_new_address_is_busy_while_a_table_is_full() {
+    async fn a_new_address_is_busy_while_the_windows_table_is_full_never_the_prices() {
         use tower::ServiceExt;
         let post_from = |ip: IpAddr| {
             let body = [&0u64.to_be_bytes()[..], &[1u8; 512]].concat();
@@ -2287,24 +2302,32 @@ mod tests {
             for i in 0..200_000u32 {
                 let address = IpAddr::from(i.to_be_bytes());
                 match table {
-                    "prices" => pool.counts.lock().unwrap().record(address, 512, now),
+                    // Refused posts: each counts against its own address
+                    // alone, so the floor everyone pays stays where it was.
+                    "prices" => pool.counts.lock().unwrap().count_refused(address, 512, now),
                     _ => pool.window.lock().unwrap().record(address, 512, now),
                 }
             }
             let app = routes().with_state(relay.clone());
             let new: IpAddr = "198.51.100.1".parse().unwrap();
             let response = app.clone().oneshot(post_from(new)).await.unwrap();
-            assert_eq!(
-                response.status(),
-                StatusCode::SERVICE_UNAVAILABLE,
-                "{table}"
-            );
-            assert_eq!(response.headers()[header::RETRY_AFTER], "60", "{table}");
-            let bytes = axum::body::to_bytes(response.into_body(), 1 << 10)
-                .await
-                .unwrap();
-            let body: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(body["error"], "busy", "{table}");
+            if table == "prices" {
+                // Priced like any other: its stamp's work is asked for.
+                assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED, "{table}");
+                assert_eq!(pool.counts.lock().unwrap().addresses(), 200_000);
+            } else {
+                assert_eq!(
+                    response.status(),
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{table}"
+                );
+                assert_eq!(response.headers()[header::RETRY_AFTER], "60", "{table}");
+                let bytes = axum::body::to_bytes(response.into_body(), 1 << 10)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(body["error"], "busy", "{table}");
+            }
             // A counted address isn't refused for the table's sake.
             let counted = IpAddr::from(7u32.to_be_bytes());
             let response = app.oneshot(post_from(counted)).await.unwrap();

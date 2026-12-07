@@ -13,13 +13,19 @@
 //! They live in memory only, an address's while its count is above a
 //! hundredth of a unit, and nothing logs them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 /// At most this many addresses are counted at once. Past it, the decayed
-/// ones are dropped (at most once a second); if none are, a new address's
-/// post is refused for a minute.
+/// ones are dropped (at most once a second); if none are, the address
+/// counted least recently goes, and its price starts again at the base, as
+/// the readers' table lets its least recent go (reading.rs). A full table
+/// never refuses a sender: a post refused at its points is counted for
+/// about 66 minutes and costs its sender one stamp at the base, so some 50
+/// of them a second, each from another address, held a table that refused
+/// when full, and every address new to it was then refused every post, a
+/// turn-off's withdrawal among them.
 const MAX_ADDRESSES: usize = 200_000;
 
 /// A count below this is gone.
@@ -77,14 +83,26 @@ impl Count {
 
 pub struct Counts {
     prices: Prices,
-    addresses: HashMap<IpAddr, Count>,
+    /// Each address's count, and its place in `seen`.
+    addresses: HashMap<IpAddr, (Count, u64)>,
     everyone: Count,
     /// When the addresses were last cleared because there were too many.
     swept: Option<Instant>,
+    /// Every address by when it was last counted, the least recent first.
+    seen: BTreeMap<u64, IpAddr>,
+    /// What the next address counted is given.
+    turn: u64,
+    /// How many addresses are counted at most.
+    most: usize,
 }
 
 impl Counts {
     pub fn new(prices: Prices, now: Instant) -> Self {
+        Self::with_room(prices, MAX_ADDRESSES, now)
+    }
+
+    /// [`Counts::new`] counting at most `most` addresses: a test's.
+    pub fn with_room(prices: Prices, most: usize, now: Instant) -> Self {
         Counts {
             prices,
             addresses: HashMap::new(),
@@ -93,6 +111,9 @@ impl Counts {
                 at: now,
             },
             swept: None,
+            seen: BTreeMap::new(),
+            turn: 0,
+            most: most.max(1),
         }
     }
 
@@ -121,26 +142,55 @@ impl Counts {
             at: now,
         };
         let mine = self.mine(address, now);
-        self.addresses.insert(
-            address,
-            Count {
-                units: mine + added,
-                at: now,
-            },
-        );
+        self.count(address, mine + added, now);
     }
 
     /// Counts a post refused at its points against its address alone (the
     /// 1.10.0 gate's FI-10): its next post costs more, so one solved stamp
     /// pays for only so many point checks, while everyone's count, which
-    /// sets the floor every sender pays, is left as it was. A new address
-    /// isn't counted while the table is full.
+    /// sets the floor every sender pays, is left as it was.
     pub fn count_refused(&mut self, address: IpAddr, size: usize, now: Instant) {
-        if !self.addresses.contains_key(&address) && self.addresses.len() >= MAX_ADDRESSES {
+        let units = self.mine(address, now) + units(size);
+        self.count(address, units, now);
+    }
+
+    /// Sets `address`'s count, the most recently counted now. One new to a
+    /// full table takes the place of the decayed, or of the address counted
+    /// least recently.
+    fn count(&mut self, address: IpAddr, units: f64, now: Instant) {
+        match self.addresses.get(&address) {
+            Some((_, place)) => {
+                self.seen.remove(place);
+            }
+            None => self.make_room(now),
+        }
+        let place = self.turn;
+        self.turn += 1;
+        self.seen.insert(place, address);
+        self.addresses
+            .insert(address, (Count { units, at: now }, place));
+    }
+
+    /// Room for one more address: the decayed dropped, at most once a
+    /// second, and where the table is still full, the addresses counted
+    /// least recently. No sender is refused for the table's sake.
+    fn make_room(&mut self, now: Instant) {
+        if self.addresses.len() < self.most {
             return;
         }
-        let units = self.mine(address, now) + units(size);
-        self.addresses.insert(address, Count { units, at: now });
+        let recently = self
+            .swept
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1));
+        if !recently {
+            self.forget(now);
+            self.swept = Some(now);
+        }
+        while self.addresses.len() >= self.most {
+            let Some((_, gone)) = self.seen.pop_first() else {
+                break;
+            };
+            self.addresses.remove(&gone);
+        }
     }
 
     /// Whether the address's own units alone, the floor aside, would refuse
@@ -151,27 +201,17 @@ impl Counts {
         f64::from(self.prices.base) + own > f64::from(self.prices.ceiling)
     }
 
-    /// Whether `address` can be counted: one more address is room for, or
-    /// it's counted already. Drops the decayed when there isn't room.
-    pub fn room_for(&mut self, address: IpAddr, now: Instant) -> bool {
-        if self.addresses.contains_key(&address) || self.addresses.len() < MAX_ADDRESSES {
-            return true;
-        }
-        let recently = self
-            .swept
-            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1));
-        if !recently {
-            self.forget(now);
-            self.swept = Some(now);
-        }
-        self.addresses.len() < MAX_ADDRESSES
-    }
-
     /// Drops every address whose count has decayed away.
     pub fn forget(&mut self, now: Instant) {
         let half_life = self.prices.half_life;
-        self.addresses
-            .retain(|_, count| count.at(now, half_life) >= FORGOTTEN);
+        let seen = &mut self.seen;
+        self.addresses.retain(|_, (count, place)| {
+            let live = count.at(now, half_life) >= FORGOTTEN;
+            if !live {
+                seen.remove(place);
+            }
+            live
+        });
     }
 
     pub fn addresses(&self) -> usize {
@@ -181,7 +221,7 @@ impl Counts {
     fn mine(&self, address: IpAddr, now: Instant) -> f64 {
         self.addresses
             .get(&address)
-            .map_or(0.0, |count| count.at(now, self.prices.half_life))
+            .map_or(0.0, |(count, _)| count.at(now, self.prices.half_life))
     }
 
     /// base + one bit for every `per_bit` of the address's units, this
@@ -418,23 +458,42 @@ mod tests {
         assert_eq!(counts.addresses(), 0);
     }
 
+    /// A full table never refuses a sender (the AI pass before mainnet): the
+    /// decayed go first, then the address counted least recently, whose
+    /// price starts again at the base. One counted again meanwhile isn't
+    /// the least recent.
     #[test]
-    fn a_full_table_drops_the_decayed_then_refuses() {
+    fn a_full_table_drops_the_decayed_then_the_least_recently_counted() {
         let now = Instant::now();
-        let mut counts = Counts::new(PRICES, now);
-        for i in 0..MAX_ADDRESSES as u32 {
-            counts.addresses.insert(
-                IpAddr::from(i.to_be_bytes()),
-                Count {
-                    units: 1.0,
-                    at: now,
-                },
-            );
+        let mut counts = Counts::with_room(PRICES, 4, now);
+        let address = |i: u8| IpAddr::from([198, 51, 100, i]);
+        for i in 0..4 {
+            for _ in 0..40 {
+                counts.count_refused(address(i), 512, now + Duration::from_secs(u64::from(i)));
+            }
         }
+        assert_eq!(counts.addresses(), 4);
+        let later = now + Duration::from_secs(10);
+        assert_eq!(counts.ask(address(0), 512, later), Asked::Bits(19));
+        // The first is counted again, so the second is now the least recent.
+        counts.count_refused(address(0), 512, later);
+        // A fifth address is priced and counted all the same, at the base.
         let new = ip("2001:db8::1");
-        assert!(counts.room_for(ip("0.0.0.1"), now));
-        assert!(!counts.room_for(new, now));
-        // An hour and a half later every count has decayed away.
-        assert!(counts.room_for(new, now + Duration::from_secs(5400)));
+        assert_eq!(counts.ask(new, 512, later), Asked::Bits(18));
+        counts.record(new, 512, later);
+        assert_eq!(counts.addresses(), 4);
+        // The second made room, its price back at the base; the others keep theirs.
+        assert_eq!(counts.ask(address(1), 512, later), Asked::Bits(18));
+        for i in [0, 2, 3] {
+            assert_eq!(counts.ask(address(i), 512, later), Asked::Bits(19), "{i}");
+        }
+        assert_eq!(counts.seen.len(), 4);
+        // Thirteen half-lives later every count has decayed away (41 units
+        // at most, under a hundredth by then): the next address clears them
+        // all, not one alone.
+        let much_later = now + Duration::from_secs(600 * 13);
+        counts.record(ip("2001:db8::2"), 512, much_later);
+        assert_eq!(counts.addresses(), 1);
+        assert_eq!(counts.seen.len(), 1);
     }
 }

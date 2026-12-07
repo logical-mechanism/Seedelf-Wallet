@@ -154,6 +154,12 @@ impl Certificate {
     /// making it (a flipped bit, a corrupted computation) could otherwise give
     /// a z that, beside a good certificate on the same nonce, hands out x, or
     /// a value of x_m on a base nobody hashed.
+    ///
+    /// And both nonces are derived again from the same aux, and the
+    /// commitments the proof gives held to them
+    /// ([`Certificate::on_its_nonces`]): a certificate made whole on a nonce
+    /// a fault changed reads as any does, and beside a good one from the same
+    /// aux would give x_m, and x where the change can be guessed.
     pub fn make(
         spend: &SecretKey,
         messaging: &SecretKey,
@@ -181,6 +187,22 @@ impl Certificate {
         draw: &mut dyn Draw,
         fault: &dyn Fn(&mut Certificate),
     ) -> Result<Self, Error> {
+        Self::make_faulted(spend, messaging, seedelf, draw, &|_, _| {}, fault)
+    }
+
+    /// [`Certificate::make_checked`], with `nonce` applied to each nonce as
+    /// it's derived, before anything is made from it (`"k_m"`, then
+    /// `"k_x"`): the tests' way of showing that a certificate made on a
+    /// corrupted nonce is never returned. Everywhere else `nonce` does
+    /// nothing.
+    pub(crate) fn make_faulted(
+        spend: &SecretKey,
+        messaging: &SecretKey,
+        seedelf: &Seedelf,
+        draw: &mut dyn Draw,
+        nonce: &dyn Fn(&str, &mut Scalar),
+        fault: &dyn Fn(&mut Certificate),
+    ) -> Result<Self, Error> {
         if spend.same_as(messaging) {
             return Err(Error::SameKey);
         }
@@ -192,17 +214,19 @@ impl Certificate {
         let (x, x_m) = (spend.scalar(), messaging.scalar());
         let h = handle.register().generator();
         let g = seedelf.register().generator();
-        let (k_x, k_m, t_m) = hedged_aux_draws(draw, |aux| {
-            let k_m = hedge(&x_m, &nonce_m_message(&statement, aux));
+        let (k_x, k_m, t_m, aux) = hedged_aux_draws(draw, |aux| {
+            let mut k_m = hedge(&x_m, &nonce_m_message(&statement, aux));
+            nonce("k_m", &mut k_m);
             if bool::from(k_m.is_zero()) {
                 return None;
             }
             let t_m = (h * k_m).to_affine();
-            let k_x = hedge(&x, &nonce_x_message(&statement, &t_m, aux));
+            let mut k_x = hedge(&x, &nonce_x_message(&statement, &t_m, aux));
+            nonce("k_x", &mut k_x);
             if bool::from(k_x.is_zero()) {
                 return None;
             }
-            Some((k_x, k_m, t_m))
+            Some((k_x, k_m, t_m, *aux))
         });
         let t_x = (g * k_x).to_affine();
         let c = scalar_mod_q(&challenge(&statement, &t_x, &t_m));
@@ -225,7 +249,31 @@ impl Certificate {
         if Self::from_bytes(seedelf.chain(), &made.to_bytes()).as_ref() != Ok(&made) {
             return Err(Error::InvalidCertificate);
         }
+        // And on the nonces its aux derives (§21.4, step 8). The read above
+        // takes any certificate that agrees with itself, one made whole on a
+        // nonce a fault changed among them: beside a good one from the same
+        // aux, that one shares k_m under another challenge, which gives x_m,
+        // and its k_x is off by the fault's own change, which gives x where
+        // the change can be guessed (one flipped bit). A refusal says nothing
+        // of either key.
+        if !made.on_its_nonces(&x, &x_m, &aux) {
+            return Err(Error::InvalidCertificate);
+        }
         Ok(made)
+    }
+
+    /// Whether the commitments the proof gives are the ones its nonces
+    /// derive: k_m and k_x derived again from `aux`, as the maker derives
+    /// them (§21.4, steps 3 and 4), with T_m = [k_m]h_S and T_x = [k_x]g_S.
+    /// The maker's second check of what it made, for a fault on a nonce
+    /// between its derivation and its use, or inside the derivation.
+    fn on_its_nonces(&self, x: &Scalar, x_m: &Scalar, aux: &[u8; 32]) -> bool {
+        let statement = statement(&self.handle);
+        let (t_x, t_m) = self.commitments();
+        let k_m = hedge(x_m, &nonce_m_message(&statement, aux));
+        let k_x = hedge(x, &nonce_x_message(&statement, &t_m, aux));
+        (self.handle.register().generator() * k_m).to_affine() == t_m
+            && (self.handle.seedelf().register().generator() * k_x).to_affine() == t_x
     }
 
     /// The commitments the proof gives: T_x = [z_x]g_S − [c]u_S and
@@ -463,6 +511,20 @@ impl Withdrawal {
         draw: &mut dyn Draw,
         fault: &dyn Fn(&mut Withdrawal),
     ) -> Result<Self, Error> {
+        Self::make_faulted(messaging, certificate, draw, &|_| {}, fault)
+    }
+
+    /// [`Withdrawal::make_checked`], with `nonce` applied to the nonce as
+    /// it's derived, before anything is made from it: the tests' way of
+    /// showing that a withdrawal made on a corrupted nonce is never
+    /// returned. Everywhere else `nonce` does nothing.
+    pub(crate) fn make_faulted(
+        messaging: &SecretKey,
+        certificate: &Certificate,
+        draw: &mut dyn Draw,
+        nonce: &dyn Fn(&mut Scalar),
+        fault: &dyn Fn(&mut Withdrawal),
+    ) -> Result<Self, Error> {
         let register = *certificate.handle().register();
         if !matches_register(messaging, &register) {
             return Err(Error::NotForThisKey);
@@ -471,9 +533,10 @@ impl Withdrawal {
         let digest = certificate.listing_digest();
         let statement = withdrawal_statement(network, &digest);
         let x_m = messaging.scalar();
-        let k = hedged_aux_draws(draw, |aux| {
-            let k = hedge(&x_m, &withdrawal_nonce_message(&statement, &register, aux));
-            (!bool::from(k.is_zero())).then_some(k)
+        let (k, aux) = hedged_aux_draws(draw, |aux| {
+            let mut k = hedge(&x_m, &withdrawal_nonce_message(&statement, &register, aux));
+            nonce(&mut k);
+            (!bool::from(k.is_zero())).then_some((k, *aux))
         });
         let t = (register.generator() * k).to_affine();
         let c = scalar_mod_q(&withdrawal_challenge(&statement, &register, &t));
@@ -491,9 +554,31 @@ impl Withdrawal {
         // one, would be two answers to one nonce, which gives x_m away. The
         // check reads only what the withdrawal and the certificate show.
         match Self::from_bytes(certificate.seedelf().chain(), &made.to_bytes()) {
-            Ok(read) if read == made && read.check(certificate).is_ok() => Ok(made),
-            _ => Err(Error::InvalidWithdrawal),
+            Ok(read) if read == made && read.check(certificate).is_ok() => {}
+            _ => return Err(Error::InvalidWithdrawal),
         }
+        // And on the nonce its aux derives (§21.7, step 8). The check above
+        // takes any withdrawal that agrees with itself, one made whole on a
+        // nonce a fault changed among them: beside a good one from the same
+        // aux, its z is off by the fault's own change and by x_m times the
+        // challenges' difference, which gives x_m where the change can be
+        // guessed (one flipped bit). A refusal says nothing of the key.
+        if !made.on_its_nonce(&x_m, &register, &aux) {
+            return Err(Error::InvalidWithdrawal);
+        }
+        Ok(made)
+    }
+
+    /// Whether the commitment the proof gives, T = [z]h_S − [c]m_S, is the
+    /// one its nonce derives: k derived again from `aux`, as the maker
+    /// derives it (§21.7, step 3), with T = [k]h_S. The maker's second check
+    /// of what it made, for a fault on the nonce between its derivation and
+    /// its use, or inside the derivation.
+    fn on_its_nonce(&self, x_m: &Scalar, register: &Register, aux: &[u8; 32]) -> bool {
+        let statement = withdrawal_statement(self.network, &self.digest);
+        let k = hedge(x_m, &withdrawal_nonce_message(&statement, register, aux));
+        let t = (register.generator() * self.z - register.public_value() * self.c).to_affine();
+        (register.generator() * k).to_affine() == t
     }
 
     /// A withdrawal from exactly its bytes, read under `chain`: 98 bytes,
