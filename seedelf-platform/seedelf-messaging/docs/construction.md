@@ -45,7 +45,7 @@ Then w = [b][y]g = [y]p. The relation holds with the same y, and no secret was n
 
 ## 3. Why there is no pairing
 
-An earlier idea borrowed PEACE's capsule: C₁ = [r]p, C₂ = [a]p + [r]w, and the key e([a]p, h₀), which the recipient recovers as e(C₂, h₀) − e(C₁, [y]h₀). The identity holds, but by bilinearity that's e(C₂ − [y]C₁, h₀), and C₂ − [y]C₁ = [a]p. So for one recipient it is ElGamal on the point [a]p with a pairing on top. The pairing adds no secrecy, costs a fourth point, needs a GT byte encoding no standard fixes, and needs [y]h₀ kept secret. It only earns its place with PEACE's transfer of decryption rights, which messaging doesn't use. v1 is plain ECIES on the register (the owner, 2026-11-20).
+An earlier idea borrowed PEACE's capsule: C₁ = [r]p, C₂ = [a]p + [r]w, and the key e([a]p, h₀), which the recipient recovers as e(C₂, h₀) − e(C₁, [y]h₀). The identity holds, but by bilinearity that's e(C₂ − [y]C₁, h₀), and C₂ − [y]C₁ = [a]p. So for one recipient it is ElGamal on the point [a]p with a pairing on top. The pairing adds no secrecy, costs a fourth point, needs a GT byte encoding no standard fixes, and needs [y]h₀ kept secret. It only earns its place with PEACE's transfer of decryption rights, which messaging doesn't use. v1 is plain ECIES on the register.
 
 ## 4. v1: ECIES on a re-randomized register
 
@@ -86,7 +86,7 @@ The whole header goes into both HKDF's info and the AEAD's associated data:
 
 Either binding alone protects integrity. Both cost nothing, and each layer stays sound on its own.
 
-**Why a tag, and not w.** (p, w) is a register of the recipient's key, and a Seedelf wallet treats every register of its key as its own: it counts a payment at the Seedelf contract, or a Lovejoin box, under one as received, and spends it. An envelope carrying w handed whoever read the pool a register to pay: under (p, w), to follow its reader into whatever the spend joins; under (p + g_S, w + v_S), to learn whether it was for the Seedelf S; under the sum of two envelopes' registers, to learn whether they share a reader. The spend answered on chain (the gate review's chain-reaction#1). With the tag:
+**Why a tag, and not w.** (p, w) is a register of the recipient's key, and a Seedelf wallet treats every register of its key as its own: it counts a payment at the Seedelf contract, or a Lovejoin box, under one as received, and spends it. An envelope carrying w would hand whoever read the pool a register to pay: under (p, w), to follow its reader into whatever the spend joins; under (p + g_S, w + v_S), to learn whether it was for the Seedelf S; under the sum of two envelopes' registers, to learn whether they share a reader. The spend would answer on chain. With the tag:
 - **Nothing in an envelope is a register of its recipient's key,** nor of any key a wallet holds. Its points are p and c, and a register of y on either needs [y]p or [y]c, which only the recipient can compute (`no_envelope_holds_a_register_of_its_readers_key`). (p, c) itself is a register of r, which no wallet holds: a payment to it waits for whoever knows r, and no wallet spends it by itself.
 - **The scan costs what it did:** one multiplication, and one SHA-256 more.
 - **Unlinkability is no weaker:** the tag is a function of w, so it tells no one more than w did (§2).
@@ -120,7 +120,7 @@ A conversation's own registers are the session layer's matter: protocol.md §2.
 
 - `test_vectors_match_the_file` holds the code to the file. `RECORD_MESSAGING_VECTORS=1` rewrites it, for a deliberate change of format only.
 - tests/vectors.rs reads the file through the public API alone, and checks w is in none of the envelope's bytes.
-- An independent implementation reproduced every value of the file before the tag replaced w: noble-curves 2.0.1 for G1, with Node's WebCrypto for HKDF-SHA256 and AES-256-GCM, the same primitives a browser has. The file was re-recorded with the tag, and reproduced again with the other three vector files (2026-11-23, and 2026-11-24 as they are now): another model's harness, written from this document, protocol.md and the files alone, without the Rust, with no mismatch (protocol.md §16.6 says what of the other files it didn't reproduce).
+- An independent implementation reproduced every value of an earlier file, which held w in place of the tag: noble-curves 2.0.1 for G1, with Node's WebCrypto for HKDF-SHA256 and AES-256-GCM, the same primitives a browser has. The file as it is, with the tag, was reproduced again with the other vector files as they were then (2026-11-23, 2026-11-24); this file is unchanged since. That was another model's harness, written from this document, protocol.md and the files alone, without the Rust, with no mismatch (protocol.md §16.6 says what of the other files it didn't reproduce).
 
 ### 4.6 Cost
 
