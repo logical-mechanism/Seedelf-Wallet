@@ -285,6 +285,7 @@ The `seedelf-cli` uses the [Cardano Collateral Provider](https://giveme.my/), `g
 - [seedelf-contracts/](./seedelf-contracts/README.md): the contracts, written in Aiken, with the deployed version's script hashes and reference UTxOs, and [AUDIT.md](./seedelf-contracts/AUDIT.md), a security review of a later revision of their source than the one on chain.
 - [seedelf-data/](./seedelf-data/README.md): the Seedelf Wallet's mainnet data layer, the API at `mainnet.seedelf.logicalmechanism.io`, and Seedelf Messaging's relay.
 - [seedelf-verification/](./seedelf-verification/README.md): machine-checked proofs, in Lean 4, of exactly when each deployed script accepts a transaction, on the scripts' bytes as deployed; its [CLAIMS.md](./seedelf-verification/CLAIMS.md) says what they cover and where they stop.
+- [fuzz/](./fuzz/README.md): a fuzz harness, under a memory checker, for the code that reads strangers' bytes: Seedelf Messaging's readers and the funds scan's. It's run by hand, and no workspace or CI builds it.
 - [RELEASE.md](./RELEASE.md): how to check a CLI release you downloaded, and how one is made.
 
 For contributors: the Seedelf Wallet's design starts at its [architecture.md](./seedelf-platform/seedelf-web-wallet/docs/architecture.md).
