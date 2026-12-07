@@ -260,6 +260,66 @@ pub(crate) mod tests {
         }
     }
 
+    /// Two faults at once are refused as the first read, as the crate's
+    /// `check_envelope` refuses them (its
+    /// `two_faults_are_refused_as_the_first_read`): the version before the
+    /// length, and `p` before `c`. Each of the file's posts has one fault,
+    /// so its bytes can't hold the order.
+    #[test]
+    fn two_faults_are_refused_as_the_first_read() {
+        let v = vectors();
+        let post = |name: &str| {
+            let posts = v["posts"].as_array().unwrap();
+            let post = posts.iter().find(|p| p["name"] == name).unwrap();
+            bytes(post["envelope"].as_str().unwrap())
+        };
+        let good = post("512 bytes");
+        // Another version in a length that's none of the four: the version.
+        let mut longer_v2 = good.clone();
+        longer_v2[0] = 2;
+        longer_v2.push(0);
+        assert_eq!(check_envelope(&longer_v2), Err(Refused::UnsupportedVersion));
+        assert_eq!(check_shape(&[2u8; 7]), Err(Refused::UnsupportedVersion));
+        // Version 1 in such a length, and no byte at all: the length.
+        assert_eq!(check_envelope(&good[..511]), Err(Refused::InvalidLength));
+        assert_eq!(check_envelope(&[]), Err(Refused::InvalidLength));
+        // Both points bad, each in another way: `p`'s fault names it.
+        let (p_at, c_at) = (POINTS_AT[0], POINTS_AT[1]);
+        let both = |p_from: &str, c_from: &str| {
+            let mut envelope = good.clone();
+            envelope[p_at..p_at + POINT_LEN].copy_from_slice(&post(p_from)[p_at..p_at + POINT_LEN]);
+            envelope[c_at..c_at + POINT_LEN].copy_from_slice(&post(c_from)[c_at..c_at + POINT_LEN]);
+            envelope
+        };
+        for (p_from, c_from, refused) in [
+            (
+                "p is the identity",
+                "c is off the curve",
+                Refused::IdentityPoint,
+            ),
+            (
+                "p is off the curve",
+                "c is outside G1",
+                Refused::InvalidEncoding,
+            ),
+            (
+                "p is outside G1",
+                "c is the identity",
+                Refused::NotInSubgroup,
+            ),
+        ] {
+            let envelope = both(p_from, c_from);
+            // Each point alone is refused as its own post is.
+            assert_ne!(check_envelope(&post(c_from)), check_envelope(&post(p_from)));
+            assert_eq!(
+                check_envelope(&envelope),
+                Err(refused),
+                "{p_from}, {c_from}"
+            );
+            assert_eq!(check_points(&envelope), Err(refused), "{p_from}, {c_from}");
+        }
+    }
+
     #[test]
     fn every_stamp_shows_the_crates_work() {
         let v = vectors();
