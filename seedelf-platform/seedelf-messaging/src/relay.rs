@@ -404,6 +404,46 @@ mod tests {
         }
     }
 
+    /// Two faults at once are refused as the first read (docs/protocol.md
+    /// §17.2): the version before the length, and p before c. Each of the
+    /// file's posts has one fault, so its bytes can't hold the order (the
+    /// AI pass before mainnet's clean room): this does.
+    #[test]
+    fn two_faults_are_refused_as_the_first_read() {
+        let small = envelope(512, "512");
+        // Another version in a length that's none of the four: the version.
+        let mut longer_v2 = small.clone();
+        longer_v2[0] = 2;
+        longer_v2.push(0);
+        assert_eq!(
+            check_envelope(&longer_v2),
+            Err(Error::UnsupportedVersion(2))
+        );
+        assert_eq!(check_envelope(&[2u8; 7]), Err(Error::UnsupportedVersion(2)));
+        // Version 1 in such a length: the length. With no byte to read a
+        // version from, the length too.
+        assert_eq!(check_envelope(&small[..511]), Err(Error::InvalidLength));
+        assert_eq!(check_envelope(&[]), Err(Error::InvalidLength));
+        // A bad length with a bad point: the length, before any point is decoded.
+        let mut short = with_bytes(&small, P_AT, &identity());
+        short.truncate(511);
+        assert_eq!(check_envelope(&short), Err(Error::InvalidLength));
+        // Both points bad, each in another way: p's fault names it.
+        let both = |p: &[u8; 48], c: &[u8; 48]| with_bytes(&with_bytes(&small, P_AT, p), C_AT, c);
+        assert_eq!(
+            check_envelope(&both(&identity(), &off_the_curve())),
+            Err(Error::IdentityPoint)
+        );
+        assert_eq!(
+            check_envelope(&both(&off_the_curve(), &outside_the_subgroup())),
+            Err(Error::InvalidEncoding)
+        );
+        assert_eq!(
+            check_envelope(&both(&outside_the_subgroup(), &identity())),
+            Err(Error::NotInSubgroup)
+        );
+    }
+
     /// The layout the vectors name is the envelope's: p, then the tag, then
     /// c, then the ciphertext, the header ending at `HEADER_LEN`.
     #[test]

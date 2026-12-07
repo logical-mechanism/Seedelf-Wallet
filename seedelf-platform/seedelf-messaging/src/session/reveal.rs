@@ -21,10 +21,11 @@ use sha2::{Digest, Sha256};
 use crate::keys::scalar_mod_q;
 use crate::register::{POINT_LEN, Register, decode_point, matches_register};
 use crate::session::conversation::{Conversation, Role};
-use crate::session::draw::{Draw, OsDraw, hedged_scalar};
+use crate::session::draw::{Draw, OsDraw, hedge};
 use crate::session::first_contact::{MAX_TO_LEN, Reader};
 use crate::session::seedelf::{Chain, Handle, Seedelf};
 use crate::{Error, SecretKey};
+use ff::Field;
 
 /// The proof's bytes: `c₁ ‖ c₂ ‖ z₁ ‖ z₂`, each a scalar below the group
 /// order, big-endian.
@@ -170,22 +171,39 @@ impl Statement<'_> {
     /// The real branch's nonce, hedged as the spending proof's is: drawn `c`,
     /// `z` and `aux` first, then HMAC-SHA-512 keyed by `key` over
     /// [`Self::nonce_message`], reduced mod q. A zero (probability about
-    /// 2⁻²⁵⁵) draws `aux` again ([`hedged_scalar`]). Returns the nonce and
-    /// the draws.
+    /// 2⁻²⁵⁵) draws `aux` again. Returns the nonce and the draws.
     ///
     /// A nonce never rests on the random source alone: one source that
     /// repeats gives one proof again, never one nonce under two challenges,
     /// which would give `key` away.
+    #[cfg(test)]
     pub(crate) fn hedged_nonce(
         &self,
         key: &Scalar,
         branch: u8,
         draw: &mut dyn Draw,
     ) -> (Scalar, Scalar, Scalar) {
+        let (nonce, c, z, _) = self.hedged_nonce_drawn(key, branch, draw);
+        (nonce, c, z)
+    }
+
+    /// [`Self::hedged_nonce`], with the `aux` its nonce was derived from:
+    /// what the maker derives the nonce from again, to check what it made.
+    pub(crate) fn hedged_nonce_drawn(
+        &self,
+        key: &Scalar,
+        branch: u8,
+        draw: &mut dyn Draw,
+    ) -> (Scalar, Scalar, Scalar, [u8; 32]) {
         let c = draw.scalar();
         let z = draw.scalar();
-        let nonce = hedged_scalar(key, draw, |aux| self.nonce_message(branch, (&c, &z), aux));
-        (nonce, c, z)
+        loop {
+            let aux = draw.bytes32();
+            let nonce = hedge(key, &self.nonce_message(branch, (&c, &z), &aux));
+            if !bool::from(nonce.is_zero()) {
+                return (nonce, c, z, aux);
+            }
+        }
     }
 
     /// The commitments a proof's responses and challenge shares give: what
@@ -205,12 +223,32 @@ impl Statement<'_> {
     /// Seedelf's messaging register, and branch 2 simulated. Draws `c₂`, then `z₂`, then `aux`,
     /// and derives `k₁` from them, `x` and the statement
     /// ([`Self::hedged_nonce`]).
+    #[cfg(test)]
     pub(crate) fn prove_seedelf(
         &self,
         x: &Scalar,
         draw: &mut dyn Draw,
     ) -> (RevealProof, Commitments) {
-        let (k, c2, z2) = self.hedged_nonce(x, BRANCH_SEEDELF, draw);
+        let (proof, commitments, _) = self.prove_seedelf_drawn(x, draw, &|_, _| {});
+        (proof, commitments)
+    }
+
+    /// [`Self::prove_seedelf`], with the `aux` its nonce was derived from,
+    /// and `drawn` applied to the nonce and to the simulated branch's share
+    /// and response once the nonce is derived, before any commitment is made
+    /// from them (`"k1"`, `"c2"`, `"z2"`): the tests' way of showing that a
+    /// reveal made on a corrupted one is never returned. Everywhere else
+    /// `drawn` does nothing.
+    pub(crate) fn prove_seedelf_drawn(
+        &self,
+        x: &Scalar,
+        draw: &mut dyn Draw,
+        drawn: &dyn Fn(&str, &mut Scalar),
+    ) -> (RevealProof, Commitments, [u8; 32]) {
+        let (mut k, mut c2, mut z2, aux) = self.hedged_nonce_drawn(x, BRANCH_SEEDELF, draw);
+        drawn("k1", &mut k);
+        drawn("c2", &mut c2);
+        drawn("z2", &mut z2);
         let p0 = G1Projective::from(self.base);
         let commitments = Commitments {
             t1: (p0 * k).to_affine(),
@@ -225,7 +263,22 @@ impl Statement<'_> {
             z1: k + c1 * x,
             z2,
         };
-        (proof, commitments)
+        (proof, commitments, aux)
+    }
+
+    /// Whether `proof`'s real branch is on the nonce its own share and
+    /// response derive: k₁ derived again from `x`, the statement, the proof's
+    /// c₂ and z₂ and `aux` (§19.2), with [k₁]p₀ and [k₁]h_S the commitments
+    /// the proof gives. The maker's second check of what it made, for a
+    /// fault on the nonce, or on c₂ or z₂ once the nonce covers them.
+    pub(crate) fn on_its_nonce(&self, x: &Scalar, proof: &RevealProof, aux: &[u8; 32]) -> bool {
+        let k = hedge(
+            x,
+            &self.nonce_message(BRANCH_SEEDELF, (&proof.c2, &proof.z2), aux),
+        );
+        let commitments = self.commitments_of(proof);
+        (G1Projective::from(self.base) * k).to_affine() == commitments.t1
+            && (self.seedelf.register().generator() * k).to_affine() == commitments.t1_seedelf
     }
 
     /// Whether `proof` verifies: `c₁ + c₂` is the challenge over the
@@ -364,6 +417,21 @@ impl Conversation {
         draw: &mut dyn Draw,
         fault: &dyn Fn(&mut RevealProof),
     ) -> Result<Reveal, Error> {
+        self.reveal_faulted(key, seedelf, draw, &|_, _| {}, fault)
+    }
+
+    /// [`Conversation::reveal_checked`], with `drawn` applied to the nonce
+    /// and the simulated branch's share and response before any commitment
+    /// is made from them ([`Statement::prove_seedelf_drawn`]). Everywhere
+    /// else `drawn` does nothing.
+    pub(crate) fn reveal_faulted(
+        &self,
+        key: &SecretKey,
+        seedelf: &Handle,
+        draw: &mut dyn Draw,
+        drawn: &dyn Fn(&str, &mut Scalar),
+        fault: &dyn Fn(&mut RevealProof),
+    ) -> Result<Reveal, Error> {
         if self.role != Role::Initiator || self.sends_first_contact() {
             return Err(Error::RevealNotAllowed);
         }
@@ -373,7 +441,7 @@ impl Conversation {
         {
             return Err(Error::NotForThisKey);
         }
-        let (mut proof, _) = Statement::of(self, seedelf).prove_seedelf(&x, draw);
+        let (mut proof, _, aux) = Statement::of(self, seedelf).prove_seedelf_drawn(&x, draw, drawn);
         fault(&mut proof);
         let made = Reveal {
             seedelf: seedelf.clone(),
@@ -387,9 +455,18 @@ impl Conversation {
         // would be two answers to one nonce, which gives the messaging key
         // away. The check reads only what the reveal and the conversation
         // show.
+        //
+        // And on the nonce its own c₂, z₂ and aux derive (`on_its_nonce`):
+        // the read above takes any reveal that agrees with itself, one whose
+        // c₂ or z₂ a fault changed after the nonce was derived over them, or
+        // one made whole on a nonce a fault changed, among them. Beside a
+        // good one from the same draws, either gives the messaging key. A
+        // refusal says nothing of it.
         match Reveal::from_bytes(seedelf.seedelf().chain(), &made.to_bytes()) {
             Ok(read)
-                if read == made && Statement::of(self, &read.seedelf).verifies(&read.proof) =>
+                if read == made
+                    && Statement::of(self, &read.seedelf).verifies(&read.proof)
+                    && Statement::of(self, &read.seedelf).on_its_nonce(&x, &read.proof, &aux) =>
             {
                 Ok(made)
             }

@@ -219,6 +219,8 @@ fn a_genuine_message_past_the_bound_with_another_envelope_is_refused_for_it() {
 #[test]
 fn the_bound_is_max_auth_steps_counted_in_kdf_ck_calls() {
     assert_eq!(MAX_AUTH_STEPS, 4096);
+    // docs/protocol.md §16.4's and §20's figure, which no vector's bytes hold.
+    assert_eq!(MAX_SKIP, 1000);
     // The current chain: N − Nr at the bound, then one past it.
     let mut p = on_the_current_chain("far, the bound");
     skip_sends(&mut p.a, MAX_AUTH_STEPS);
