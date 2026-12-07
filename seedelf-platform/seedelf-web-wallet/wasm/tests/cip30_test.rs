@@ -3386,3 +3386,349 @@ fn a_real_v1_cancel_carries_its_orders_datum() {
     assert_eq!(s.released_tokens.len(), 1);
     assert_eq!(s.released_tokens[0].quantity, "600000");
 }
+
+// --- A key in another role, and a script's staking money (a bounty report against 1.11.0) -------------------------
+
+/// Spends the account's 4 ₳ at `0/2`, so that payment key signs as for any spend: 3.8 ₳ back to `0/0`, `to_them` to
+/// someone else, the 0.2 ₳ fee.
+fn spending_02(to_them: u64) -> conway::TransactionBody {
+    body(
+        vec![input(TX_A, 1)],
+        vec![
+            out(&ours(Role::Receive, 0), 3_800_000, None),
+            out(&theirs(), to_them, None),
+        ],
+    )
+}
+
+fn key_02() -> Hash<28> {
+    account().key_hash(Role::Receive, 2).unwrap()
+}
+
+fn a_script() -> Hash<28> {
+    Hash::new([0x55; 28])
+}
+
+fn read_02(b: conway::TransactionBody, governance: bool) -> cip30::TxSummary {
+    let (_, rows) = swap();
+    let r = TxRequest {
+        governance,
+        ..request(tx_hex(b), rows, false)
+    };
+    cip30::inspect_tx(&account(), &r).unwrap()
+}
+
+#[test]
+fn rewards_under_another_of_the_accounts_keys_are_the_accounts() {
+    // Under the payment key whose witness the spend already takes: read as a stranger's, the total said only the fee
+    // left while 1,000 ₳ went to someone else.
+    let mut b = spending_02(1_000_000_000);
+    b.withdrawals = NonEmptyKeyValuePairs::try_from(vec![(
+        Bytes::from(reward_bytes(0xe0, key_02())),
+        1_000_000_000,
+    )])
+    .ok();
+    let s = read_02(b, false);
+    assert!(s.withdrawals[0].own);
+    assert_eq!(s.staking_lovelace, "1000000000");
+    assert_eq!(s.net_lovelace, "-1000200000", "1,000.2 ₳ leave");
+    assert_eq!(s.signs, vec!["0/2"]);
+    assert!(s.complete, "its own key isn't counted as someone else's");
+
+    // Under the DRep key, with governance granted.
+    let drep = drep_hash();
+    let mut b = spending_02(1_000_000_000);
+    b.withdrawals = NonEmptyKeyValuePairs::try_from(vec![(
+        Bytes::from(reward_bytes(0xe0, drep)),
+        1_000_000_000,
+    )])
+    .ok();
+    let s = read_02(b.clone(), true);
+    assert!(s.withdrawals[0].own);
+    assert_eq!(s.net_lovelace, "-1000200000");
+    assert_eq!(s.signs, vec!["0/2", "drep"]);
+    // Without it, the DRep key is a stranger's, as everywhere (CIP-95): it never signs.
+    let s = read_02(b, false);
+    assert!(!s.withdrawals[0].own);
+    assert_eq!(s.signs, vec!["0/2"]);
+    assert!(!s.complete);
+}
+
+#[test]
+fn a_drep_under_another_of_the_accounts_keys_is_the_accounts() {
+    // Registered elsewhere under the stake key, retired to someone else: the stake key signs for it, and the deposit
+    // is counted as leaving.
+    let mut b = spending_02(500_000_000);
+    b.certificates = NonEmptySet::try_from(vec![conway::Certificate::UnRegDRepCert(
+        stake_credential(),
+        500_000_000,
+    )])
+    .ok();
+    let s = read_02(b, false);
+    let c = &s.certificates[0];
+    assert!(c.own);
+    assert_eq!(c.drep_action.as_deref(), Some("retire"));
+    assert_eq!(s.staking_lovelace, "500000000");
+    assert_eq!(s.net_lovelace, "-500200000");
+    assert_eq!(s.signs, vec!["0/2", "stake"]);
+    assert!(s.complete);
+
+    // Under the payment key, which the spend makes sign anyway.
+    let mut b = spending_02(500_000_000);
+    b.certificates = NonEmptySet::try_from(vec![conway::Certificate::UnRegDRepCert(
+        StakeCredential::AddrKeyhash(key_02()),
+        500_000_000,
+    )])
+    .ok();
+    let s = read_02(b, false);
+    assert!(s.certificates[0].own);
+    assert_eq!(s.net_lovelace, "-500200000");
+    assert_eq!(s.signs, vec!["0/2"]);
+}
+
+#[test]
+fn a_stake_deposit_under_another_of_the_accounts_keys_is_the_accounts() {
+    let payment = StakeCredential::AddrKeyhash(key_02());
+    let mut b = spending_02(2_000_000);
+    b.certificates =
+        NonEmptySet::try_from(vec![conway::Certificate::UnReg(payment.clone(), 2_000_000)]).ok();
+    let s = read_02(b, false);
+    assert!(s.certificates[0].own);
+    assert_eq!(s.staking_lovelace, "2000000");
+    assert_eq!(s.net_lovelace, "-2200000");
+    assert!(s.complete);
+
+    // The old certificate doesn't say its deposit, and the stake key's (`stake_deposit`) isn't this key's: refused,
+    // as the stake key's own is without it.
+    let (_, rows) = swap();
+    let mut r = request(old_deregistration(payment), rows, true);
+    r.stake_deposit = Some(2_000_000);
+    let e = cip30::inspect_tx(&account(), &r).unwrap_err().to_string();
+    assert!(e.contains("old kind of certificate"), "{e}");
+}
+
+/// `spending_02` with the 1,000 ₳ a script's reward account holds withdrawn to someone else, and how the script is
+/// satisfied: `ours` a required signer of the account's, `plutus` a script data hash in the body.
+fn script_rewards(ours: bool, plutus: bool, amount: u64) -> cip30::TxSummary {
+    let mut b = spending_02(amount.max(200_000));
+    if amount < 200_000 {
+        b.outputs[0] = out(&ours_0(), 3_800_000 - (200_000 - amount), None);
+    }
+    b.withdrawals = NonEmptyKeyValuePairs::try_from(vec![(
+        Bytes::from(reward_bytes(0xf0, a_script())),
+        amount,
+    )])
+    .ok();
+    if ours {
+        b.required_signers = NonEmptySet::try_from(vec![key_00()]).ok();
+    }
+    if plutus {
+        b.script_data_hash = Some(Hash::new([1; 32]));
+    }
+    read_02(b, false)
+}
+
+fn ours_0() -> Address {
+    ours(Role::Receive, 0)
+}
+
+#[test]
+fn a_scripts_rewards_released_by_the_accounts_key_are_said() {
+    // A Plutus script asking for the account's key: 1,000 ₳ out of its rewards, none of it to the account.
+    let s = script_rewards(true, true, 1_000_000_000);
+    assert_eq!(s.contract_inputs, 0);
+    assert_eq!(s.contract_lovelace, "0", "still the contract UTxOs' alone");
+    assert!(s.key_releases);
+    assert_eq!(s.released_lovelace, "1000000000");
+    assert!(!s.withdrawals[0].own);
+    assert_eq!(
+        s.net_lovelace, "-200000",
+        "the account's own total stays its own"
+    );
+
+    // A native script's: no script data hash, so the witness alone satisfies it, whatever it was given for.
+    let s = script_rewards(false, false, 1_000_000_000);
+    assert!(s.key_releases);
+    assert_eq!(s.released_lovelace, "1000000000");
+
+    // A Plutus script that asks for no key of the account's: counted, not the account's to release.
+    let s = script_rewards(false, true, 1_000_000_000);
+    assert!(!s.key_releases);
+
+    // A contract's "withdraw zero" releases nothing.
+    let s = script_rewards(true, true, 0);
+    assert!(s.key_releases);
+    assert_eq!(s.released_lovelace, "0");
+    let s = script_rewards(false, false, 0);
+    assert!(
+        !s.key_releases,
+        "no contract money, so the native-script rule doesn't hold"
+    );
+}
+
+#[test]
+fn a_scripts_deposit_back_released_by_the_accounts_key_is_said() {
+    for (what, cert) in [
+        (
+            "a script DRep's retirement",
+            conway::Certificate::UnRegDRepCert(
+                StakeCredential::ScriptHash(a_script()),
+                500_000_000,
+            ),
+        ),
+        (
+            "a script's stake deregistration",
+            conway::Certificate::UnReg(StakeCredential::ScriptHash(a_script()), 500_000_000),
+        ),
+    ] {
+        let mut b = spending_02(500_000_000);
+        b.certificates = NonEmptySet::try_from(vec![cert]).ok();
+        let s = read_02(b.clone(), false);
+        assert!(!s.certificates[0].own, "{what}");
+        assert!(
+            s.key_releases,
+            "{what}: a native script's, as far as the body says"
+        );
+        assert_eq!(s.released_lovelace, "500000000", "{what}");
+        assert_eq!(s.net_lovelace, "-200000", "{what}");
+
+        // Paid back to the account, nothing is released.
+        b.outputs[1] = out(&ours_0(), 500_000_000, None);
+        let s = read_02(b, false);
+        assert_eq!(s.released_lovelace, "0", "{what}");
+    }
+}
+
+#[test]
+fn only_money_back_is_the_accounts_under_another_of_its_keys() {
+    // What brings no money back stays as it was: the account's under its stake key, or its DRep key with governance,
+    // alone. A key whose witness only the certificate or the vote asks for never signs for it, so a site without
+    // governance can't register a DRep or vote as one (CIP-95), and no key registers or delegates staking the wallet
+    // can't show or undo.
+    let stake = account().key_hash(Role::Staking, 0).unwrap();
+    let key_01 = account().key_hash(Role::Receive, 1).unwrap();
+    let vote = NonEmptyKeyValuePairs::try_from(vec![(
+        conway::Voter::DRepKey(stake),
+        NonEmptyKeyValuePairs::try_from(vec![(
+            conway::GovActionId {
+                transaction_id: Hash::new([9; 32]),
+                action_index: 0,
+            },
+            conway::VotingProcedure {
+                vote: conway::Vote::No,
+                anchor: Nullable::Null,
+            },
+        )])
+        .unwrap(),
+    )])
+    .unwrap();
+    for (what, certificate, votes) in [
+        (
+            "a DRep registered under the stake key",
+            Some(conway::Certificate::RegDRepCert(
+                stake_credential(),
+                500_000_000,
+                Nullable::Null,
+            )),
+            None,
+        ),
+        (
+            "a DRep updated under the stake key",
+            Some(conway::Certificate::UpdateDRepCert(
+                stake_credential(),
+                Nullable::Null,
+            )),
+            None,
+        ),
+        (
+            "staking registered and delegated under a payment key",
+            Some(conway::Certificate::StakeRegDeleg(
+                StakeCredential::AddrKeyhash(key_01),
+                Hash::new([7; 28]),
+                2_000_000,
+            )),
+            None,
+        ),
+        (
+            "a vote as a DRep under the stake key",
+            None,
+            Some(vote.clone()),
+        ),
+    ] {
+        let mut b = spending_02(200_000);
+        b.outputs[0] = out(&ours_0(), 3_600_000, None);
+        b.certificates = certificate.map(|c| NonEmptySet::try_from(vec![c]).unwrap());
+        b.voting_procedures = votes;
+        let s = read_02(b, false);
+        assert!(s.certificates.iter().all(|c| !c.own), "{what}");
+        assert_eq!(s.own_votes, 0, "{what}");
+        assert_eq!(s.signs, vec!["0/2"], "{what}: the spend's key alone");
+        assert!(
+            !s.complete,
+            "{what}: it needs a signature the wallet doesn't give for it"
+        );
+    }
+
+    // A stake certificate under the DRep key, with governance: the DRep key is the account's, but not as a stake key.
+    let mut b = spending_02(200_000);
+    b.outputs[0] = out(&ours_0(), 3_600_000, None);
+    b.certificates = NonEmptySet::try_from(vec![conway::Certificate::StakeDelegation(
+        drep_credential(),
+        Hash::new([7; 28]),
+    )])
+    .ok();
+    let s = read_02(b, true);
+    assert!(!s.certificates[0].own);
+    assert_eq!(s.signs, vec!["0/2"]);
+
+    // A known gap, in the backlog: a witness the stake key gives for something else (its own rewards) covers a DRep's
+    // registration under it too, which reads as someone else's. No money leaves unseen: the deposit the account pays
+    // is in its total. 4 ₳ in and 1 ₳ of rewards; a 1 ₳ deposit, the fee, and 3.8 ₳ back.
+    let mut b = body(vec![input(TX_A, 1)], vec![out(&ours_0(), 3_800_000, None)]);
+    b.withdrawals =
+        NonEmptyKeyValuePairs::try_from(vec![(Bytes::from(stake_account_bytes()), 1_000_000)]).ok();
+    b.certificates = NonEmptySet::try_from(vec![conway::Certificate::RegDRepCert(
+        stake_credential(),
+        1_000_000,
+        Nullable::Null,
+    )])
+    .ok();
+    let s = read_02(b, false);
+    assert!(!s.certificates[0].own);
+    assert_eq!(s.signs, vec!["0/2", "stake"]);
+    assert_eq!(
+        s.net_lovelace, "-1200000",
+        "the deposit and the fee, counted"
+    );
+}
+
+#[test]
+fn a_scripts_rewards_paid_back_to_the_account_release_nothing() {
+    // Everything but the fee back to the account.
+    let mut b = spending_02(200_000);
+    b.outputs = vec![out(&ours_0(), 1_003_800_000, None)];
+    b.withdrawals = NonEmptyKeyValuePairs::try_from(vec![(
+        Bytes::from(reward_bytes(0xf0, a_script())),
+        1_000_000_000,
+    )])
+    .ok();
+    b.required_signers = NonEmptySet::try_from(vec![key_00()]).ok();
+    b.script_data_hash = Some(Hash::new([1; 32]));
+    let s = read_02(b, false);
+    assert!(s.key_releases);
+    assert_eq!(s.released_lovelace, "0");
+}
+
+#[test]
+fn a_scripts_old_deregistration_isnt_counted() {
+    // The old certificate doesn't say its deposit, and the wallet can't read a script's: a known limit, at most the
+    // key deposit. Pinned so a change to it is deliberate.
+    let mut b = spending_02(2_000_000);
+    b.certificates = NonEmptySet::try_from(vec![conway::Certificate::StakeDeregistration(
+        StakeCredential::ScriptHash(a_script()),
+    )])
+    .ok();
+    let s = read_02(b, false);
+    assert!(!s.key_releases);
+    assert_eq!(s.released_lovelace, "0");
+}

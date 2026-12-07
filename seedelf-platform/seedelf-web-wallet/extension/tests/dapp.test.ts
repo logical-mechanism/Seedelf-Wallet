@@ -1455,6 +1455,31 @@ describe("private CIP-30: a site connected to a private session", SLOW, () => {
     await expect(signing).rejects.toMatchObject({ failure: { code: TxSignError.UserDeclined } });
   });
 
+  // A bounty report against 1.11.0: a deposit back is the session's under any of its keys. A DRep's retirement under
+  // its stake key brings one back, so it isn't refused as a registration is; it's counted, and asked about.
+  it("lets a site stop what holds a session's deposit, and still won't let it register the session's stake key", async () => {
+    const t = await on();
+    const { dapp } = privately(t);
+    const { s } = await connectedPrivately(t, dapp);
+    const { wasm } = t.deps;
+    const stake = stakeKeyHash(await t.wallet.withKeys((k) => k.oneTime.rewardAddress(wasm.Network.Preprod, 0)));
+    const input = `${sessionSwap.utxo.tx_hash}#${sessionSwap.utxo.tx_index}`;
+    const retires = `8311${certificates(stake).register.slice(4)}1a1dcd6500`;
+    const signing = dapp.call(s, "signTx", [siteTx({ inputs: [input], certificates: [retires] }), false]);
+    await until(() => dapp.approvals().length === 1);
+    const approval = dapp.approvals()[0]!;
+    if (approval.kind !== "sign-tx") throw new Error(approval.kind);
+    expect(approval.summary.certificates[0]).toMatchObject({ kind: "drep", drepAction: "retire", own: true });
+    expect(approval.summary.stakingLovelace).toBe("500000000");
+    expect(approval.summary.signs).toContain("stake");
+    await dapp.answer(approval.id, false);
+    await expect(signing).rejects.toMatchObject({ failure: { code: TxSignError.UserDeclined } });
+
+    await expect(
+      dapp.call(s, "signTx", [siteTx({ inputs: [input], certificates: [certificates(stake).registerDeposit] }), false]),
+    ).rejects.toMatchObject({ failure: { code: TxSignError.ProofGeneration, info: expect.stringContaining("session's stake key") } });
+  });
+
   it("won't sign a site's transaction that spends what the session's return through Lovejoin still needs", async () => {
     const t = await on();
     const { dapp } = privately(t);
