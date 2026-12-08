@@ -423,18 +423,17 @@ describe("a Bootstrap's funding (1.6.0's review: bootstrap-cap-vs-funding-parts)
     return signing(t, { lovejoin, sleep: async () => undefined });
   }
 
-  it("stays one transaction, as its cap's deposit has it: never parts its deposit then can't pay", async () => {
-    // Before 1.6.0's review it went in parts here, and a deposit of every part's output near the cap couldn't pay. Its
-    // one payment, 8 ₳ for a box of the 5 ₳ pool with its way back (1.6.0's release review, 318-rust#0; 13 ₳ for the
-    // classic pool's 10 ₳ box before chunk 44), takes about 28 of these 40 UTxOs of 0.4 ₳ (as parts would spend them),
-    // well past what one transaction spends (about 22), and 16 ₳ pays for it: the refusal is for its inputs, never for
-    // its ADA, whatever the reserve or the fees move by.
+  it("goes in parts where one transaction can't spend its UTxOs, held to the cap of the UTxOs they pay", async () => {
+    // Before 1.6.0's review it went in parts here, and a deposit of every part's output near the cap couldn't pay; that
+    // review's call 2 held it to one transaction and refused this. Overturned: its one payment, 8 ₳ for a box of the
+    // 5 ₳ pool with its way back (1.6.0's release review, 318-rust#0), takes about 28 of these 40 UTxOs of 0.4 ₳, well
+    // past what one transaction spends (about 22), and goes in parts, the cap asked again for the UTxOs they pay.
     const t = await spread(40, "400000");
     const sessions = withLovejoin(t);
     const asked = t.collateral.asked.length;
-    await expect(sessions.mixOutBuild("preprod", 1, { bootstrap: true, pool: ADA })).rejects.toThrow(
-      "That Bootstrap needs more UTxOs than one transaction can spend. Bootstrap fewer boxes.",
-    );
+    const parted = await sessions.mixOutBuild("preprod", 1, { bootstrap: true, pool: ADA });
+    expect(parted.parts!.length).toBeGreaterThan(1);
+    expect(parted.mix).toMatchObject({ boxes: 1, bootstrap: true });
     expect(t.koios.submitted).toHaveLength(0);
     expect(t.collateral.asked.length).toBe(asked);
     // What one transaction can spend funds it, as one.

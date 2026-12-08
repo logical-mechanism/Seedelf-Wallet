@@ -2603,17 +2603,35 @@ fn bootstraps_with(
     boxes: usize,
     reserve: u64,
 ) -> Option<(u64, u64)> {
+    bootstraps_from(params, pool, flag, boxes, reserve, 1)
+}
+
+/// [`bootstraps_with`] for a session its funding paid in `inputs` UTxOs, as a
+/// funding in parts pays it, one a part: the last holds the token and what
+/// doesn't divide, and the deposit spends them all.
+fn bootstraps_from(
+    params: &ProtocolParameters,
+    pool: &Protocol,
+    flag: bool,
+    boxes: usize,
+    reserve: u64,
+    inputs: usize,
+) -> Option<(u64, u64)> {
     let owner = Register::create(Scalar::from(7u64)).unwrap();
     let owners: Vec<Register> = (0..boxes)
         .map(|_| owner.clone().rerandomize().unwrap())
         .collect();
     let lovelace = lovejoin::funding_for(boxes, 0, pool.denom).unwrap() + reserve;
-    let input = match &pool.token {
-        None => Holding::from(&coin(flag, 0x10, lovelace)),
-        Some(_) => token_holding(pool, 0x10, lovelace, boxes as u64, None),
-    };
-    let deposit =
-        lovejoin::deposit_from(params, pool, &[input], &owners, &session(flag), 1).ok()?;
+    let share = lovelace / inputs as u64;
+    let mut held: Vec<Holding> = (1..inputs)
+        .map(|i| Holding::from(&coin(flag, 0x80 + i as u8, share)))
+        .collect();
+    let last = lovelace - share * (inputs as u64 - 1);
+    held.push(match &pool.token {
+        None => Holding::from(&coin(flag, 0x10, last)),
+        Some(_) => token_holding(pool, 0x10, last, boxes as u64, None),
+    });
+    let deposit = lovejoin::deposit_from(params, pool, &held, &owners, &session(flag), 1).ok()?;
     // The funding holds exactly the boxes' token: nothing comes back beside the ADA.
     assert!(deposit.token_change.is_empty());
     let change = UtxoResponse {
@@ -2784,6 +2802,54 @@ fn the_most_a_private_bootstrap_puts_in_is_the_most_that_builds() {
     assert!((1..96).contains(&paid), "{paid}");
     assert!(bootstraps(&fees, &classic, true, paid).is_some());
     assert!(bootstraps(&fees, &classic, true, paid + 1).is_none());
+}
+
+/// A private Bootstrap funded in parts: each part pays its session one UTxO,
+/// and the deposit spends them all, each a few dozen bytes and their fee more.
+/// The cap counts them (`bootstrap_most_from`): it's the most that builds from
+/// that many inputs, never more than from one, and where a deposit's size binds
+/// it, fewer. 1.6.0's review found a funding in parts whose deposit, near the
+/// cap of one input, couldn't pay; held to the cap of its own inputs it does.
+#[test]
+fn a_private_bootstrap_funded_in_parts_is_held_to_what_its_inputs_leave_room_for() {
+    let classic = Protocol::of(true).unwrap();
+    let reserve = lovejoin::bootstrap_back_reserve(&params()).unwrap();
+    // One input is `bootstrap_most`'s.
+    let one = lovejoin::bootstrap_most_from(&params(), &classic, true, 200, 1).unwrap();
+    assert_eq!(
+        one,
+        lovejoin::bootstrap_most(&params(), &classic, true, 200).unwrap()
+    );
+    // Asked past one deposit's size, 25 parts' inputs leave room for fewer boxes, and that many build from them.
+    let parts = lovejoin::bootstrap_most_from(&params(), &classic, true, 200, 25).unwrap();
+    println!("asked 200: at most {one} from one UTxO, {parts} from 25");
+    assert!((1..one).contains(&parts), "{parts} of {one}");
+    assert!(bootstraps_from(&params(), &classic, true, parts, reserve, 25).is_some());
+    assert!(bootstraps_from(&params(), &classic, true, parts + 1, reserve, 25).is_none());
+    // The cap of one input, funded in 25 parts, doesn't build: the deposit 1.6.0's review saw fail.
+    assert!(bootstraps_from(&params(), &classic, true, one, reserve, 25).is_none());
+    // At what the wallet asks (one deposit's most), today's parameters leave room for every part.
+    assert_eq!(
+        lovejoin::bootstrap_most_from(&params(), &classic, true, 96, 25).unwrap(),
+        96
+    );
+    let lj = lj_pool();
+    let lj_parts = lovejoin::bootstrap_most_from(&params(), &lj, true, 64, 25).unwrap();
+    assert_eq!(lj_parts, 64);
+    assert!(bootstraps_from(&params(), &lj, true, lj_parts, reserve, 25).is_some());
+    // More inputs never leave room for more boxes.
+    let mut last = one;
+    for inputs in [2, 5, 13, 25, 60] {
+        let most = lovejoin::bootstrap_most_from(&params(), &classic, true, 200, inputs).unwrap();
+        assert!(most <= last, "{inputs} inputs: {most}, after {last}");
+        last = most;
+    }
+    // None asked is refused; more than a transaction's bytes hold has no room at all.
+    assert!(lovejoin::bootstrap_most_from(&params(), &classic, true, 96, 0).is_err());
+    assert_eq!(
+        lovejoin::bootstrap_most_from(&params(), &classic, true, 96, 10_000).unwrap(),
+        0
+    );
 }
 
 /// A reference UTxO at the holder holding `quantity` of the token `name`

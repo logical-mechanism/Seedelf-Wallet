@@ -2783,6 +2783,7 @@
   "sess.backCollateral.there": "machine",
   "sess.backCollateral.notNeeded": "machine",
   "sess.backCollateral.coming": "machine",
+  "sess.bootstrapParts": "machine",
   "sess.bootstrapTooMany": "machine",
   "swaps.foot.putBackCollateral": "machine",
   "swaps.next.cancelling": "machine",
