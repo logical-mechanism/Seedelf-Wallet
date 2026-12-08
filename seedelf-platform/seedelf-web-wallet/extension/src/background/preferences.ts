@@ -128,8 +128,8 @@ export class PreferencesService {
   constructor(
     private readonly local: Area,
     /**
-     * The networks Messages is open on (networks.ts `MESSAGING_NETWORKS`: preprod only for now). The worker never
-     * passes another; a test of both pools does.
+     * The networks Messages is open on (networks.ts `MESSAGING_NETWORKS`: both, since 1.11.2). The worker never
+     * passes another; a test of a closed network's path does.
      */
     private readonly messagingNetworks: readonly NetworkName[] = MESSAGING_NETWORKS,
   ) {}

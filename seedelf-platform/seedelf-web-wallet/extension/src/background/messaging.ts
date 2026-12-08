@@ -766,7 +766,7 @@ export interface Entry {
    * A reveal (`kind` KIND_REVEAL, protocol.md §19). Sent: the Seedelf this wallet showed. Received: `unchecked`, its
    * proof verified and the chain's register not yet compared (the user's press compares it, `checkReveals`), which the
    * name, the register and the Seedelf's m_S (`messaging`, which the press holds to the certificate list, protocol.md
-   * §21.9) are kept for; `verified`; or `failed`, with nothing of the name kept. A received reveal with
+   * §19.4) are kept for; `verified`; or `failed`, with nothing of the name kept. A received reveal with
    * none was never checked: one in a request's message, or a first-contact message's. Builds before the 1.10.0 gate
    * kept an unchecked one as `checking`, which reads as `unchecked`.
    */
@@ -8472,7 +8472,7 @@ export class MessagingService {
    * (W2): a read right after a reveal came would tell the server whom it was for. One read of the contract for all of
    * them, whole and fresh (`revealedRegistersFrom`), out of the queue, and one of the certificate list's new entries
    * (chunk 55's 55e); the outcomes written in it. Verified where the contract gives the name that register and exactly
-   * one good certificate for it names the reveal's m_S, none another (protocol.md §21.5, §21.9): the other side holds
+   * one good certificate for it names the reveal's m_S, none another (protocol.md §19.4, §21.5): the other side holds
    * that Seedelf; otherwise it failed, and it isn't named. Refused while the network's Messages are off or
    * the wallet is locked, and stopped before its request if either comes meanwhile (reveal#6). A read that fails
    * throws, and the reveals wait for another press. Two presses at once are one check.

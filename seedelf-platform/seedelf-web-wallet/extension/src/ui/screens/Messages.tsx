@@ -442,7 +442,7 @@ function ListPane({
   // (cross-feature#8). No switch of their own (the owner, 2026-12-04): a Seedelf's switch turns them on, the first one
   // on, and off, the last one off.
   const on = overview ? overview.on : loaded && prefs.messaging[network];
-  // Messages isn't open on every network yet (networks.ts `MESSAGING_NETWORKS`, the owner's call 2026-11-24): where
+  // A network Messages isn't open on (networks.ts `MESSAGING_NETWORKS`: none since 1.11.2, mainnet until then): where
   // it isn't, the page says where it is and offers no Seedelf's switch, and nothing is written from here, nor from a
   // pane of what a development build left there (`closed`, below: its box, Accept, Start again and Show my Seedelf).
   const closed = !messagingOpen(network);

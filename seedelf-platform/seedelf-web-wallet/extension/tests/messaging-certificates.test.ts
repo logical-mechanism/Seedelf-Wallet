@@ -154,16 +154,24 @@ function registerOf(wasm: Wasm, seedelf: WasmTypes.SeedelfKey): RegisterHex {
 describe("Messages' own key (wallet.ts `Keys.messaging`)", { timeout: 60_000 }, () => {
   it("is one a network Messages is open on, derived at unlock beside the Seedelf key: a closed network gets none", async () => {
     const wasm = loadTestWasm();
-    // As the worker derives them: Messages' networks, preprod alone for now.
+    // As the worker derives them: Messages' networks, both since 1.11.2, so every wallet derives mainnet's at each unlock.
     const shipped = testWallet();
     await shipped.wallet.create(phrase(12), PASSWORD);
     await shipped.wallet.withKeys((keys) => {
       expect(Object.keys(keys.messaging)).toEqual([...MESSAGING_NETWORKS]);
-      expect(keys.messaging.preprod!.network).toBe("preprod");
-      expect(keys.messaging.mainnet).toBeUndefined();
-      expect(keys.messaging.preprod).toBeInstanceOf(wasm.MessagingKey);
+      for (const network of BOTH_OPEN) {
+        expect(keys.messaging[network]!.network).toBe(network);
+        expect(keys.messaging[network]).toBeInstanceOf(wasm.MessagingKey);
+      }
     });
-    // A release that opens both: one each, each its network's, each the phrase's own (protocol.md §21.2).
+    // A release with a network closed derives none for it, as 1.10.0 to 1.11.1 derived none for mainnet.
+    const closed = testWallet({ messagingNetworks: ["preprod"] });
+    await closed.wallet.create(phrase(12), PASSWORD);
+    await closed.wallet.withKeys((keys) => {
+      expect(Object.keys(keys.messaging)).toEqual(["preprod"]);
+      expect(keys.messaging.mainnet).toBeUndefined();
+    });
+    // Both open: one each, each its network's, each the phrase's own (protocol.md §21.2).
     const both = testWallet({ local: memoryArea(), session: memoryArea(), clock: { now: clock.now }, messagingNetworks: BOTH_OPEN });
     await both.wallet.create(phrase(12), PASSWORD);
     const seedelf = wasm.SeedelfKey.fromPhrase(phrase(12), 0);

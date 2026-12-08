@@ -187,14 +187,16 @@ export function relayOrigin(network: NetworkName, override = ""): string {
 }
 
 /**
- * The networks Seedelf Messaging is open on in this release: preprod only
- * (the owner's call, 2026-11-24, 1.10.0's second review). On any other, a
- * Messages switch can't be turned on and one kept on reads as off
- * (background/preferences.ts), so nothing of that network's reaches the
- * relay, and the Messages page says so. Mainnet opens by adding it here, in a
- * later release: seedelf-messaging/docs/protocol.md §20's freeze starts then.
+ * The networks Seedelf Messaging is open on in this release: both, since
+ * mainnet opened in 1.11.2 (preprod alone from 1.10.0, the owner's call of
+ * 2026-11-24). seedelf-messaging/docs/protocol.md §20's freeze starts with
+ * it. A network left out of this list is closed: a Messages switch can't be
+ * turned on there and one kept on reads as off (background/preferences.ts),
+ * so nothing of that network's reaches the relay, and the Messages page says
+ * so. That path stays, with its tests (messaging-open.test.ts,
+ * messages-open-screen.test.ts), for a network a later release adds closed.
  */
-export const MESSAGING_NETWORKS: readonly NetworkName[] = ["preprod"];
+export const MESSAGING_NETWORKS: readonly NetworkName[] = ["preprod", "mainnet"];
 
 /** Whether Messages can be turned on for `network`: the worker's gate and the pages', one source. */
 export function messagingOpen(network: NetworkName, open: readonly NetworkName[] = MESSAGING_NETWORKS): boolean {

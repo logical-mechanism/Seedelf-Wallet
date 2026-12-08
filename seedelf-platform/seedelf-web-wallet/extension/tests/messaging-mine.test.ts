@@ -25,7 +25,9 @@ interface Inside {
 }
 
 async function setup() {
-  const t = testBalances();
+  // Mainnet closed, as 1.10.0 to 1.11.1 shipped it (networks.ts `MESSAGING_NETWORKS` has both since 1.11.2): on a closed
+  // network no withdrawal is read first, so Start again's deletion is the first thing its turn in the queue does.
+  const t = testBalances({ messagingNetworks: ["preprod"] });
   await t.wallet.create(loadTestWasm().generatePhrase(), PASSWORD);
   const relay = fakeRelay(t.clock);
   const messaging = new MessagingService({
@@ -62,8 +64,8 @@ const emptyInbox = () => ({ v: 2, handles: {}, conversations: {}, requestsUnread
 describe("the five deletions that take no key, each after a lock and an unlock since its call was asked", () => {
   it("Start again (`clear`): asked, waiting behind another call, then a lock and an unlock: nothing deleted", async () => {
     const { t, messaging, inside, relock } = await setup();
-    // On a network Messages isn't open on (`MESSAGING_NETWORKS`), where no withdrawal is read first: the deletion is
-    // the first thing its turn in the queue does.
+    // On a network Messages isn't open on (`setup`'s list), where no withdrawal is read first: the deletion is the
+    // first thing its turn in the queue does.
     expect(t.preferences.messagingOpen("mainnet")).toBe(false);
     await t.store.set("messaging.mainnet", { v: 2 });
     await t.store.set("messagingRead.mainnet", { v: 1 });

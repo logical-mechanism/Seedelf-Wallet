@@ -7,10 +7,18 @@
 import { act, createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { NetworkName } from "../src/networks";
 import type { MessagingOverview } from "../src/shared/rpc";
 import { type Asked, elements, FakeElement, fakeDocument, fakeDom, type FakeNode, type Root } from "./fake-dom";
 
 const worker = vi.hoisted(() => ({ waiting: [] as Asked[] }));
+/** Networks a test closes (none in this release: networks.ts `MESSAGING_NETWORKS` has both). */
+const closedHere = vi.hoisted(() => ({ networks: [] as string[] }));
+vi.mock("../src/networks", async (original) => {
+  const real = await original<typeof import("../src/networks")>();
+  const open = () => real.MESSAGING_NETWORKS.filter((n) => !closedHere.networks.includes(n));
+  return { ...real, messagingOpen: (network: NetworkName, list = open()) => real.messagingOpen(network, list) };
+});
 vi.mock("../src/ui/background", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   call: (type: string, payload: unknown) => new Promise((resolve, reject) => worker.waiting.push({ type, payload, resolve, reject })),
@@ -112,12 +120,18 @@ describe("Messages with no view of the wallet's Seedelfs (an unlock that lands o
   });
 
   it("on a network Messages isn't open on, nothing is asked and no way to the switches shows", () => {
-    vi.useFakeTimers();
-    const { container, root } = draw({ on: false, conversations: [], requests: [] }, "mainnet");
-    ticks(SEEDELFS_ASK_AFTER * 3);
-    expect(readingsAsked()).toBe(0);
-    expect(byTest(container, "messages-seedelfs-go")).toHaveLength(0);
-    expect(byTest(container, "messages-seedelfs-open")).toHaveLength(0);
-    act(() => root.unmount());
+    // Mainnet, closed as 1.10.0 to 1.11.1 shipped it: the path a network a later release adds closed takes.
+    closedHere.networks = ["mainnet"];
+    try {
+      vi.useFakeTimers();
+      const { container, root } = draw({ on: false, conversations: [], requests: [] }, "mainnet");
+      ticks(SEEDELFS_ASK_AFTER * 3);
+      expect(readingsAsked()).toBe(0);
+      expect(byTest(container, "messages-seedelfs-go")).toHaveLength(0);
+      expect(byTest(container, "messages-seedelfs-open")).toHaveLength(0);
+      act(() => root.unmount());
+    } finally {
+      closedHere.networks = [];
+    }
   });
 });

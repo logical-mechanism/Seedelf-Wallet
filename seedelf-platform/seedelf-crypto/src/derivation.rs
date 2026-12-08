@@ -21,7 +21,7 @@
 //! A sibling of v1, never a change to it: v1's steps, outputs and vectors
 //! stay as they are. It takes v1's seed under its own salt and info, so
 //! neither key says anything about the other, and it's per network. It's
-//! frozen in its turn when Messages opens on mainnet. The vectors in
+//! frozen too, since Messages opened on mainnet (1.11.2). The vectors in
 //! `tests/vectors/seedelf_messaging_key_v1.json` pin every intermediate value.
 //!
 //! ```text

@@ -94,9 +94,9 @@ export function loadTestWasm(): typeof wasm {
 
 /** A wallet over fake storage and a controllable clock. */
 export function testWallet(shared?: {
-  local: MemoryArea;
-  session: MemoryArea;
-  clock: { now: number };
+  local?: MemoryArea;
+  session?: MemoryArea;
+  clock?: { now: number };
   /** The networks whose messaging key the wallet derives at unlock (wallet.ts `messagingNetworks`): Messages' own otherwise. */
   messagingNetworks?: readonly NetworkName[];
 }) {
@@ -697,8 +697,14 @@ export function fakeMinswap(): FakeMinswap {
  * `pools`: the pools discovery hands Lovejoin (chunk 34's 34c), none by default: the classic pool alone, retired since
  * chunk 44, so the sessions below come back directly. A test that mixes gives v2's 5 ₳ pool (v2-pools.ts ADA_POOL).
  */
-export function testBalances(options?: { owned?: boolean; sleep?: (ms: number) => Promise<void>; pools?: PoolRef[] }) {
-  const t = testWallet();
+export function testBalances(options?: {
+  owned?: boolean;
+  sleep?: (ms: number) => Promise<void>;
+  pools?: PoolRef[];
+  /** The networks Messages is open on (networks.ts `MESSAGING_NETWORKS` otherwise): a test of a closed network's. */
+  messagingNetworks?: readonly NetworkName[];
+}) {
+  const t = testWallet(options?.messagingNetworks ? { messagingNetworks: options.messagingNetworks } : undefined);
   const koios = fakeKoios(options);
   const collateral = fakeCollateral();
   const store = new PrivateStore({ wallet: t.wallet, local: t.local });
@@ -714,7 +720,7 @@ export function testBalances(options?: { owned?: boolean; sleep?: (ms: number) =
     now: () => t.clock.now,
   });
   const coins = new CoinControlService({ wallet: t.wallet, session: t.session, store, now: () => t.clock.now, activity, activeAccount: () => activeAccount(t.local) });
-  const preferences = new PreferencesService(t.local);
+  const preferences = new PreferencesService(t.local, options?.messagingNetworks);
   // Preprod first, as the fakes answer; a test can switch to mainnet as Settings does.
   const networkChoice = new NetworkChoice(t.local, ["preprod", "mainnet"]);
   const coingecko = fakeCoinGecko();

@@ -8,7 +8,7 @@
    - **The clean room, once more:** one fresh agent, given protocol.md and construction.md and never the code, reproduces the crate's five vector files and `seedelf_messaging_key_v1.json` byte for byte. Earlier ones covered every file but the key file: messaging_v1 and the relay's on 2026-11-24, and the session, reveal and certificate files after chunk 55 (55b, 2026-11-26: 1,042 of 1,042 values). No vector file has changed since. What's new is the key file, which freezes too, and the spec's text, which 56h and the two-network pass changed since. What it can't reproduce from the text is an ambiguity, pinned in the text or by a fixture before the freeze (56d's loose ends). The kit's `clean-room.md` is still one-key, so it's refreshed first.
    - **The fuzzing,** once, under a memory checker: Messages' byte readers and the funds scan's, blst included. It's the one step that hunts a memory-level bug directly, and the funds scan guards funds today, Messages on or off. Its GB, cores and hours were stated before it started, and it ran on the owner's word: two cores for 100 minutes, each run under 4 GB.
    - **A high-effort review** of Messages as it stands, not only what changed: the kit's lenses, each a fresh-context agent on Opus or lower, given the code and the spec and never another lens's findings. The owner's own Fable passes are theirs alone.
-3. **56i, the opening,** in a 1.11.x patch.
+3. 🚧 **56i, the opening,** in 1.11.2: branch `web-wallet/messaging-mainnet-open` (below, *56i*). Its PR opens mainnet in the code, starts §20's freeze, brings the docs, the policy and the listing up to date, and carries the release's part 1. **Left after its merge:** the relay deploy #455 owes (before the package), call 1, and the release's part 2 (development.md).
 
 **Handoff for 56i** (the AI pass's lead, 2026-12-07):
 - **Where the work is.** Pull request #455, branch `web-wallet/messaging-mainnet-ai-pass` from `main` at 87dccd5e. The record is `Seedelf-Wallet-reviews/1.11.2/ai-pass/`: `FIXES.md` (what was found and done), each lens's brief and report, `repros/`, the clean room's harness, and the fuzz run's summary (`fuzz-run-summary.txt`).
@@ -546,9 +546,15 @@ Branch `web-wallet/messaging-mainnet-review` for the fixes; the review's own rec
   - **Checked at two cores:** the crate's suite (274) and clippy, the data layer's offline suite (386) and clippy, `cargo fmt` in both workspaces, the bindings' Node tests on the rebuilt module (95), typecheck, and every Messages test file (981 tests). No overnight batch this time: the whole suite on both builds, the workspaces' whole tests and clippy, and the e2e tests are CI's, on the pull request.
 - **What stays a limit:** no person has reviewed any of it. The docs say "unaudited" where they do now, and SECURITY.md's scope stays as it is [choice]: its rule is a loss of funds, and its Messages line stays true.
 
-### 56i ⬜ The opening
+### 56i 🚧 The opening
 
-Branch `web-wallet/messaging-mainnet-open`, the last PR before the opening release: a 1.11.x patch after 1.11.0, the owner's choice (2026-12-01), though a feature usually takes a 1.x.0 (plans README).
+Branch `web-wallet/messaging-mainnet-open`, the last PR before the opening release: a 1.11.x patch after 1.11.0, the owner's choice (2026-12-01), though a feature usually takes a 1.x.0 (plans README). The release is **1.11.2**.
+
+**Done on the branch (2026-12-07, the owner: "lets turn on mainnet for the messager"):**
+- `MESSAGING_NETWORKS` is `["preprod", "mainnet"]`, so every wallet derives mainnet's x_m at each unlock. The closed path stays, for a network a later release adds closed: its tests pass a list that leaves mainnet out (`testBalances({ messagingNetworks })`, `PreferencesService(local, list)`), or mock it on the page (messages-open-screen.test.ts, messages-no-view.test.ts), and pin that both are open with no list passed. The e2e test of mainnet's page checks it's preprod's.
+- The freeze: the key file's `frozen` field names the opening (it said "Not yet"; no value changed), then `the_vector_files_are_frozen` (seedelf-messaging's `tests/vectors.rs`) and `the_vector_file_is_frozen` (seedelf-crypto's `messaging_key_test.rs`, beside `spec_constants`, which pins x_m's salt and info) hold each file to its SHA-256; seedelf-platform's CLAUDE.md says they're never re-recorded.
+- The docs, the policy (a *Changes* entry) and the store listing, by three editing agents, one file set each.
+- Part 1: 1.11.2, `npm run tokens` (no change), `npm run dreps` (one mainnet DRep named), `npm run lovejoin-pools` (preprod's read height alone, no new pool), and the data layer's decimals (no change).
 
 - **`MESSAGING_NETWORKS` gains mainnet** (networks.ts). Mainnet's x_m is then derived at every unlock, as preprod's is (wallet.ts `derive`). The closed page's path stays for a network not in the list [choice], with its tests.
 - **The tests that hold mainnet closed change:** messaging-open.test.ts, messages-open-screen.test.ts, the worker's own, and the e2e tests on the fakes for both networks.
