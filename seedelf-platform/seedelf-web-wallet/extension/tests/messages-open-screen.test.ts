@@ -1,7 +1,9 @@
-// The Messages page where Messages isn't open (networks.ts `MESSAGING_NETWORKS`; the owner's call, 2026-11-24): on
-// mainnet one line says where it is, with no Seedelf's switch and nothing to write from; on preprod the Seedelfs' page
-// from the list's head, whose switches are Messages' own since the owner's 2026-12-04 call (no switch of Messages' own).
-// The worker's side is messaging-open.test.ts.
+// The Messages page where Messages isn't open (networks.ts `MESSAGING_NETWORKS`): both networks are open since 1.11.2,
+// so this file closes mainnet through a mocked list, as 1.10.0 to 1.11.1 shipped it (the owner's call, 2026-11-24), for
+// the path a network a later release adds closed takes. There one line says where Messages is, with no Seedelf's switch
+// and nothing to write from; on preprod the Seedelfs' page from the list's head, whose switches are Messages' own since
+// the owner's 2026-12-04 call (no switch of Messages' own). And with the real list, mainnet's page is preprod's. The
+// worker's side is messaging-open.test.ts.
 //
 // Nothing to write from, over what a development build left there too (1.10.0's second review, the worker's finding
 // 8): a conversation's box, Start again, Show my Seedelf, and a request's Accept and reply box are not offered on a
@@ -17,6 +19,18 @@ import type { MessagingConversation, MessagingEntry, MessagingOverview, Messagin
 import { answer as answered, type Asked, click, elements, FakeElement, FakeEvent, fakeDocument, fakeDom, type FakeNode, type Root, submit } from "./fake-dom";
 
 const worker = vi.hoisted(() => ({ waiting: [] as Asked[] }));
+/** The networks closed on the page: mainnet, as 1.10.0 to 1.11.1 shipped, unless a test opens it as this release does. */
+const closedHere = vi.hoisted(() => ({ networks: ["mainnet"] as string[] }));
+vi.mock("../src/networks", async (original) => {
+  const real = await original<typeof import("../src/networks")>();
+  const open = () => real.MESSAGING_NETWORKS.filter((n) => !closedHere.networks.includes(n));
+  return {
+    ...real,
+    // The closed line names the networks open: preprod's, as it was said.
+    MESSAGING_NETWORKS: ["preprod"],
+    messagingOpen: (network: NetworkName, list = open()) => real.messagingOpen(network, list),
+  };
+});
 vi.mock("../src/ui/background", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   call: (type: string, payload: unknown) => new Promise((resolve, reject) => worker.waiting.push({ type, payload, resolve, reject })),
@@ -137,6 +151,27 @@ describe("the Messages page, where Messages isn't open", () => {
     const read = page("preprod", { ...off, seedelfs: seedelfs.map((s) => ({ ...s, on: false })) });
     expect(tagOf(read, "messages-seedelfs-go")).not.toContain("disabled");
     expect(tagOf(read, "messages-seedelfs-open")).not.toContain("disabled");
+  });
+});
+
+describe("the Messages page on mainnet, with this release's list", () => {
+  it("is preprod's: no closed line, the Seedelfs' page from the list's head, and the pen once a Seedelf is on", () => {
+    closedHere.networks = [];
+    try {
+      const register = { generator: "a".repeat(96), publicValue: "b".repeat(96) };
+      const offPage = page("mainnet", { ...off, seedelfs: [{ name: MINE, register, on: false }] });
+      const onPage = page("mainnet", { ...off, on: true, seedelfs: [{ name: MINE, register, on: true }] });
+      for (const html of [offPage, onPage]) {
+        expect(has(html, "messages-closed")).toBe(false);
+        expect(html).not.toContain("For now, Messages are on");
+        expect(has(html, "messages-seedelfs-open")).toBe(true);
+      }
+      expect(tagOf(offPage, "messages-new")).toContain("disabled");
+      expect(offPage).toContain("Turn on one of your Seedelfs to use Messages.");
+      expect(tagOf(onPage, "messages-new")).not.toContain("disabled");
+    } finally {
+      closedHere.networks = ["mainnet"];
+    }
   });
 });
 

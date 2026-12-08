@@ -1,7 +1,7 @@
-// What 1.10.0's page reader (relay.ts `readPage`) takes and refuses, past the sizes it knows: more than 512 entries,
+// What the wallet's page reader (relay.ts `readPage`), as 1.10.0 shipped it, takes and refuses, past the sizes it knows: more than 512 entries,
 // entries of lengths it doesn't know, one that runs past the page's end or past its 256 KiB, the two byte bounds
 // against each other, and the flag bits; then what the worker does with a pool that keeps serving a page it can't read.
-// The bounds protocol.md §20 freezes, ported from the verifiers' verify2-freeze-page-bounds.test.ts (the freeze review,
+// The bounds protocol.md §20 freezes from 1.11.2, ported from the verifiers' verify2-freeze-page-bounds.test.ts (the freeze review,
 // item 10), with relay2's reserve page beside them: a lone long envelope, 32,788 bytes.
 import { describe, expect, it } from "vitest";
 

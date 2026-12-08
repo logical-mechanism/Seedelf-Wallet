@@ -46,7 +46,7 @@ For Seedelf the unit is an owner, not a UTxO. A wallet's Seedelfs and its Lovejo
 1. **Lovejoin's unlinkability, back to the first mix.** With an owner's x, their boxes can be followed through every mix they were in.
 2. **Seedelfs' unlinkability, back to the first register.** It's permanent: the blockchain keeps every register, and moving money later can't take one back.
 3. **The money in Seedelfs and Lovejoin boxes.** Whoever solves an owner's x can spend it.
-4. **Messages, if they open on mainnet as built today.** Anyone who keeps the relay's posts can read them later, and anyone who solves x_m can forge that owner's messages and certificate.
+4. **Messages on mainnet, as built today** (open since 1.11.2). Anyone who keeps the relay's posts can read them later, and anyone who solves x_m can forge that owner's messages and certificate.
 5. **Every Cardano key whose public half is on the blockchain,** in any wallet, not only this one (C1).
 
 **What we keep:**

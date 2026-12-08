@@ -1,5 +1,5 @@
-// What 1.10.0's relay client (relay.ts) reads from each answer, a post's and a page's: statuses, JSON bodies, error
-// words, Retry-After forms, the answer's size, and what each holds. The parse protocol.md §20 freezes, ported from the
+// What the wallet's relay client (relay.ts), as 1.10.0 shipped it, reads from each answer, a post's and a page's: statuses, JSON bodies, error
+// words, Retry-After forms, the answer's size, and what each holds. The parse protocol.md §20 freezes from 1.11.2, ported from the
 // verifiers' verify2-freeze-answers.test.ts (the 1.10.0 gate's freeze review, items 12-14), with round 5's fix C in it:
 // a 408 is a size's wait of a minute, and a 5xx but 503 is no answer at all.
 import { describe, expect, it } from "vitest";

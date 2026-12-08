@@ -1,5 +1,6 @@
-// What 1.10.0 does with what a later relay or a later wallet may send (the
-// 1.10.0 gate's W15 and W16): a relay stopped on purpose (410) is asked once
+// What the wallet does, since 1.10.0, with what a later relay or a later
+// wallet may send (the 1.10.0 gate's W15 and W16; frozen from 1.11.2,
+// protocol.md §20): a relay stopped on purpose (410) is asked once
 // an hour, never posted to; an envelope of a size this version doesn't know
 // is stepped over, not the whole page; a message of a kind it doesn't know is
 // kept with its body (0x01–0x7F) or leaves nothing (0x80–0xFF); a record of

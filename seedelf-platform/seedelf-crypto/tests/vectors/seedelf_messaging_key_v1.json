@@ -1,6 +1,6 @@
 {
   "spec": "seedelf-messaging-key-v1",
-  "frozen": "Not yet: frozen when Seedelf Messaging opens on mainnet (protocol.md §21.2). From then on never edit these values: every web wallet's messages depend on them.",
+  "frozen": "2026-12-07, when Seedelf Messaging opened on mainnet (1.11.2; protocol.md §20, §21.2). Never edit these values: every web wallet's messages depend on them.",
   "sibling_of": "seedelf_key_v1.json, never a change to it: the same phrases and the same seed, under another salt and info, so x_m is never v1's x",
   "derivation": {
     "seed": "BIP39 seed of the phrase: PBKDF2-HMAC-SHA512, 2048 rounds, salt \"mnemonic\" (empty passphrase), 64 bytes, the seed v1 takes",

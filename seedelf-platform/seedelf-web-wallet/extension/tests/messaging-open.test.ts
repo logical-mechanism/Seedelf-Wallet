@@ -1,10 +1,10 @@
-// Where Messages is open (networks.ts `MESSAGING_NETWORKS`; the owner's call, 2026-11-24, 1.10.0's second review):
-// preprod only for now. Over the worker's own settings, as sw.ts makes them, with no list of networks passed: on
-// mainnet a switch can't be turned on, one a development build left on reads as off everywhere it's read, and nothing of
-// mainnet's reaches the relay. Nor is anything written, sealed or solved there, whoever asks the worker: every press
-// that would is refused in the worker's own words before its chain read, over what a development build left there too
-// (the worker's finding 8). The other messaging tests run wallets with both networks open (messaging-harness.ts
-// `BOTH_OPEN`), as a release that opens mainnet will have them; these are what ships.
+// Where Messages is open (networks.ts `MESSAGING_NETWORKS`): both networks since 1.11.2, preprod alone from 1.10.0 (the
+// owner's call, 2026-11-24, 1.10.0's second review). What ships is pinned first, over the worker's own settings as sw.ts
+// makes them, with no list of networks passed. Then the closed path, which stays for a network a later release adds
+// closed, over a list that leaves mainnet out (`CLOSED`), as 1.10.0 to 1.11.1 shipped: there a switch can't be turned
+// on, one kept on reads as off everywhere it's read, and nothing of that network's reaches the relay. Nor is anything
+// written, sealed or solved there, whoever asks the worker: every press that would is refused in the worker's own words
+// before its chain read, over what an earlier build left there too (the worker's finding 8).
 import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
@@ -38,6 +38,9 @@ const phraseOf = (words: number) =>
   (vectors("cardano_account.json") as Array<{ account: number; phrase: string }>).find((v) => v.account === 0 && v.phrase.split(" ").length === words)!
     .phrase;
 
+/** Messages open on preprod alone, as 1.10.0 to 1.11.1 shipped: mainnet is the closed network these tests read. */
+const CLOSED: readonly NetworkName[] = ["preprod"];
+
 /** The worker's context on `network`, in a build with both networks, as the store's is. */
 function context(t: ReturnType<typeof testBalances>, network: NetworkName): Context {
   const { local: _local, clock: _clock, relay: _relay, ...services } = t;
@@ -56,13 +59,33 @@ const ask = (message: Record<string, unknown>, ctx: Context) => handle(message a
 const REFUSED = "Messages can't be turned on for Mainnet yet.";
 
 describe("where Messages is open", () => {
-  it("is preprod alone in this release", () => {
-    // Opening mainnet is a change to this list, made on purpose, with protocol.md §20's freeze.
-    expect(MESSAGING_NETWORKS).toEqual(["preprod"]);
+  it("is both networks in this release", () => {
+    // Mainnet opened in 1.11.2, with protocol.md §20's freeze: a change to this list is made on purpose.
+    expect([...MESSAGING_NETWORKS].sort()).toEqual([...BOTH_OPEN].sort());
     expect(messagingOpen("preprod")).toBe(true);
-    expect(messagingOpen("mainnet")).toBe(false);
-    expect(messagingSwitches({ preprod: true, mainnet: true })).toEqual({ preprod: true, mainnet: false });
-    expect(messagingSwitches({ preprod: true, mainnet: true }, BOTH_OPEN)).toEqual({ preprod: true, mainnet: true });
+    expect(messagingOpen("mainnet")).toBe(true);
+    expect(messagingSwitches({ preprod: true, mainnet: true })).toEqual({ preprod: true, mainnet: true });
+    expect(messagingSwitches({ preprod: false, mainnet: true })).toEqual({ preprod: false, mainnet: true });
+    // A list that leaves a network out still closes it.
+    expect(messagingOpen("mainnet", CLOSED)).toBe(false);
+    expect(messagingSwitches({ preprod: true, mainnet: true }, CLOSED)).toEqual({ preprod: true, mainnet: false });
+  });
+
+  it("is what the worker's settings and its wallet hold to, with no list passed: a kept mainnet switch is the user's", async () => {
+    const local = memoryArea();
+    // Mainnet's kept on, as a development build left it: this release reads it as the user's.
+    await local.set(LOCAL_PREFERENCES, { ...DEFAULT_PREFERENCES, messaging: { preprod: false, mainnet: true } });
+    const prefs = new PreferencesService(local);
+    expect(prefs.messagingOpen("mainnet")).toBe(true);
+    expect((await prefs.get()).messaging).toEqual({ preprod: false, mainnet: true });
+    expect((await prefs.set({ messaging: { preprod: true } as never })).messaging).toEqual({ preprod: true, mainnet: true });
+    // The worker on mainnet turns Messages on there: no refusal in words.
+    const t = testBalances();
+    const ctx = context(t, "mainnet");
+    await ask({ type: "create-wallet", phrase: phraseOf(24), password: PASSWORD }, ctx);
+    await expect(ask({ type: "messaging-switch", on: true }, ctx)).resolves.toBeDefined();
+    await t.messaging.whenIdle();
+    expect((await t.preferences.get()).messaging.mainnet).toBe(true);
   });
 
   it("is what the worker's settings hold to, with no list passed: sw.ts passes none", () => {
@@ -103,7 +126,7 @@ describe("the settings, where Messages isn't open", () => {
     const local = memoryArea();
     // As a development build of the 1.10.0 gate left it: both on.
     await local.set(LOCAL_PREFERENCES, { ...DEFAULT_PREFERENCES, messaging: { preprod: true, mainnet: true } });
-    const prefs = new PreferencesService(local);
+    const prefs = new PreferencesService(local, CLOSED);
     expect((await prefs.get()).messaging).toEqual({ preprod: true, mainnet: false });
     expect(prefs.messagingOpen("preprod")).toBe(true);
     expect(prefs.messagingOpen("mainnet")).toBe(false);
@@ -114,18 +137,18 @@ describe("the settings, where Messages isn't open", () => {
     await prefs.set({ messaging: { preprod: false } as never });
     expect((await prefs.get()).messaging).toEqual({ preprod: false, mainnet: false });
 
-    // A release with mainnet open reads and writes it as the user's.
-    const later = new PreferencesService(local, BOTH_OPEN);
+    // A release with mainnet open, as this one, reads and writes it as the user's.
+    const later = new PreferencesService(local);
     expect((await later.set({ messaging: { mainnet: true } as never })).messaging).toEqual({ preprod: false, mainnet: true });
     expect(later.messagingOpen("mainnet")).toBe(true);
-    // And this release, over what that one kept, still reads it off.
+    // And a release with mainnet closed, over what that one kept, still reads it off.
     expect((await prefs.get()).messaging).toEqual({ preprod: false, mainnet: false });
   });
 });
 
-describe("the worker, on mainnet", () => {
+describe("the worker, on mainnet where it's closed", () => {
   it("refuses to turn Messages on, in words, and asks the relay nothing", async () => {
-    const t = testBalances();
+    const t = testBalances({ messagingNetworks: CLOSED });
     const ctx = context(t, "mainnet");
     await ask({ type: "create-wallet", phrase: phraseOf(24), password: PASSWORD }, ctx);
     t.relay.calls.length = 0;
@@ -156,11 +179,11 @@ describe("the worker, on mainnet", () => {
   });
 
   it("reads a switch a development build left on as off: no request for mainnet, and preprod's page doesn't say it's on", async () => {
-    const t = testBalances();
+    const t = testBalances({ messagingNetworks: CLOSED });
     const mainnet = context(t, "mainnet");
     const preprod = context(t, "preprod");
     await ask({ type: "create-wallet", phrase: phraseOf(24), password: PASSWORD }, mainnet);
-    // Kept on for both, under this release's settings.
+    // Kept on for both, under a release's settings with mainnet closed.
     await t.local.set(LOCAL_PREFERENCES, { ...DEFAULT_PREFERENCES, messaging: { preprod: true, mainnet: true } });
     t.relay.calls.length = 0;
 
@@ -183,8 +206,8 @@ describe("the worker, on mainnet", () => {
   });
 });
 
-// What a development build left on mainnet, under the worker's own settings (1.10.0's second review, the worker's
-// finding 8): conversations, a request, an envelope waiting in the outbox. The worker refuses there every press that
+// What a development build left on mainnet, under a release's settings with mainnet closed (1.10.0's second review, the
+// worker's finding 8): conversations, a request, an envelope waiting in the outbox. The worker refuses there every press that
 // would write, seal or solve (start, start again, continue, send, send again, Show my Seedelf, accept), in its own
 // words, before anything: no chain read, no relay request, no stamp, no record touched. The page's own gate is
 // messages-open-screen.test.ts's; this is the worker's, whoever asks. Reading, naming, deleting, starting Messages
@@ -205,8 +228,8 @@ const mainnetRecords = (p: Party) => Object.fromEntries([...p.local.data].filter
 /**
  * Alice with what a development build (both networks open, as the harness's wallets are) left on mainnet: a
  * conversation she started and Bob answered, with a message of hers waiting in the outbox; one she started that Carol
- * never answered; and Carol's request. Then this release's worker over it: the settings as sw.ts makes them, a fresh
- * service, every export that seals, solves or uses the key to write counted.
+ * never answered; and Carol's request. Then a worker with mainnet closed over it: the settings as such a release's
+ * sw.ts made them, a fresh service, every export that seals, solves or uses the key to write counted.
  */
 async function leftOnMainnet() {
   const relay = fakeRelay(clock);
@@ -248,8 +271,8 @@ async function leftOnMainnet() {
   expect((await outboxOf(alice, "mainnet"))?.length).toBe(2);
   relay.fetch = reachable;
 
-  // 1.10.0: the worker's own settings (no list passed), a fresh worker, the server reachable.
-  alice.preferences = new PreferencesService(alice.local);
+  // A release with mainnet closed, as 1.10.0 to 1.11.1: its settings, a fresh worker, the server reachable.
+  alice.preferences = new PreferencesService(alice.local, CLOSED);
   const real = loadTestWasm();
   const used: string[] = [];
   const counted =
@@ -285,7 +308,7 @@ async function leftOnMainnet() {
   return { relay, chain, alice, bob, answered, unanswered, request, used, quiet };
 }
 
-describe("the worker, on mainnet, over what a development build left there", { timeout: 30_000 }, () => {
+describe("the worker, on mainnet where it's closed, over what a development build left there", { timeout: 30_000 }, () => {
   it("refuses every press that writes, seals or solves, in its own words, before any chain read", async () => {
     const { alice, answered, unanswered, request, quiet } = await leftOnMainnet();
     const before = mainnetRecords(alice);

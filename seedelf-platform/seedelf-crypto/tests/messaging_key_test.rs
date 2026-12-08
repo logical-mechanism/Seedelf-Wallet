@@ -1,6 +1,8 @@
 //! Messages' key, v1 (chunk 55; protocol.md §21.2), against its vectors,
 //! and kept apart from the frozen v1 Seedelf key it sits beside.
 
+use cryptoxide::digest::Digest;
+use cryptoxide::sha2::Sha256;
 use seedelf_crypto::derivation::*;
 use seedelf_crypto::register::Register;
 use std::collections::BTreeSet;
@@ -113,6 +115,27 @@ fn spec_constants() {
     // a sibling of v1, never a change to it
     assert_eq!(SALT_V1, b"seedelf-wallet-v1");
     assert_eq!(INFO_PREFIX_V1, b"seedelf-key");
+}
+
+/// Frozen since Messages opened on mainnet (1.11.2; protocol.md §20), as v1's
+/// file is: every wallet's x_m on both networks is what this file says, so it's
+/// never recorded again. A new derivation is a new version beside this one, with
+/// a file of its own. Pinned by the SHA-256 of its bytes, line endings read as
+/// LF, so a checkout that writes CRLF reads the same.
+#[test]
+fn the_vector_file_is_frozen() {
+    let bytes: Vec<u8> = include_bytes!("vectors/seedelf_messaging_key_v1.json")
+        .iter()
+        .copied()
+        .filter(|&b| b != b'\r')
+        .collect();
+    let mut hasher = Sha256::new();
+    hasher.input(&bytes);
+    assert_eq!(
+        hasher.result_str(),
+        "43e0487c053ef640d9057b79d010edcd80b8efa486feb99c805756e4a8509d4b",
+        "seedelf_messaging_key_v1.json is frozen (protocol.md §20): a new derivation is a new version, never a re-recording"
+    );
 }
 
 #[test]

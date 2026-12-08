@@ -193,7 +193,7 @@ test("54f: Messages opens from the top bar and from Home, off by default, and of
   expect(fake.strays).toEqual([]);
 });
 
-test("1.10.0's Messages is on preprod only: mainnet's page says so with no switch, and names preprod's while they're on", async ({ context }) => {
+test("Messages on both networks: mainnet's page is preprod's, off until its own Seedelf is on, and names preprod's while they're on", async ({ context }) => {
   const { host_permissions: hosts } = JSON.parse(readFileSync(join(dist, "manifest.json"), "utf8")) as { host_permissions: string[] };
   test.skip(!hosts.includes("https://api.koios.rest/*"), "a preprod-only build has no mainnet to show");
   test.setTimeout(120_000);
@@ -217,19 +217,16 @@ test("1.10.0's Messages is on preprod only: mainnet's page says so with no switc
   await page.getByRole("button", { name: "Switch to Mainnet" }).click();
   await expect(page.getByTestId("network")).toHaveText("MAINNET");
 
-  // One line, no Seedelf's switch, and nothing to write from.
+  // Mainnet's page is preprod's (1.11.2 opened it): no closed line, and off, with no Seedelf of its own on, the line
+  // over the list that leads to the switches, and a pen that can't be pressed.
   await page.getByTestId("topbar-messages").click();
-  await expect(page.getByTestId("messages-closed")).toHaveText("For now, Messages are on Preprod only.");
+  await expect(page.getByTestId("messages-seedelfs-off")).toBeVisible(HOME_READ);
+  await expect(page.getByTestId("messages-closed")).toHaveCount(0);
   await expect(page.getByTestId("messages-switch")).toHaveCount(0);
-  await expect(page.getByTestId("messages-seedelfs-open")).toHaveCount(0);
   await expect(page.getByTestId("messages-new")).toBeDisabled();
-  await expect(page.getByTestId("messages-none")).toHaveCount(0);
-  // The worker refuses it too, in words, whoever asks.
-  const refused = await askWorker(page, { type: "messaging-switch", on: true });
-  expect(JSON.stringify(refused.reply)).toContain("Messages can't be turned on for Mainnet yet.");
 
   // Preprod's are read whichever network the wallet shows (call 9): mainnet's page says so, and nothing is asked for
-  // mainnet's pool.
+  // mainnet's pool while mainnet's are off.
   await expect(page.getByTestId("messages-also-on")).toContainText("Messages are also on for Preprod.", { timeout: 30_000 });
   await askWorker(page, { type: "messaging-sync" });
   expect(fake.calls.filter((call) => call.includes("/mainnet/"))).toEqual([]);

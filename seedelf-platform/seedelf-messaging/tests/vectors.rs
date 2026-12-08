@@ -24,6 +24,53 @@ fn register(value: &Value) -> Register {
     Register::from_bytes(&point(&value["generator"]), &point(&value["public_value"])).unwrap()
 }
 
+/// The crate's vector files, frozen since Messages opened on mainnet (1.11.2;
+/// protocol.md §20): a later format is a new version with files of its own,
+/// never an edit to these, so none is ever recorded again (`RECORD_MESSAGING_*`
+/// rewrites one only to fail here). seedelf-data's copies of the relay's and
+/// the certificate's checks are held to two of them. Each is pinned by the
+/// SHA-256 of its bytes, line endings read as LF, so a checkout that writes
+/// CRLF reads the same. seedelf-crypto pins x_m's own file, with its salt and
+/// info (`messaging_key_test.rs`).
+#[test]
+fn the_vector_files_are_frozen() {
+    let files: [(&str, &[u8], &str); 5] = [
+        (
+            "messaging_v1.json",
+            include_bytes!("vectors/messaging_v1.json"),
+            "3b93ff22556530dd0cf48ef97b891627ac182d9f24e1d9af7afe38fd2f24bf39",
+        ),
+        (
+            "messaging_session_v1.json",
+            include_bytes!("vectors/messaging_session_v1.json"),
+            "a5994387187d1a0d66dc0c3453fdc35a20b4d49cd89d3cb74f7cb41dcccc73b7",
+        ),
+        (
+            "messaging_relay_v1.json",
+            include_bytes!("vectors/messaging_relay_v1.json"),
+            "1659631df7b48acc9144f6f20eaaab1cc0a66cdab5c160d4de2004dc44727df3",
+        ),
+        (
+            "messaging_reveal_v1.json",
+            include_bytes!("vectors/messaging_reveal_v1.json"),
+            "a549b2b7e89df5673efa5c051cd095fd460be679f2d61354e2d01481053c3226",
+        ),
+        (
+            "messaging_certificate_v1.json",
+            include_bytes!("vectors/messaging_certificate_v1.json"),
+            "108b6173aae6840fa680969cb6bc5e6c592e4185d5e2b1e1cbf8302b762b0300",
+        ),
+    ];
+    for (name, bytes, pinned) in files {
+        let lf: Vec<u8> = bytes.iter().copied().filter(|&b| b != b'\r').collect();
+        assert_eq!(
+            hex::encode(Sha256::digest(&lf)),
+            pinned,
+            "{name} is frozen (protocol.md §20): a new format is a new version, never a re-recording"
+        );
+    }
+}
+
 #[test]
 fn every_vector_decrypts_through_the_public_api() {
     let file: Value = serde_json::from_str(include_str!("vectors/messaging_v1.json")).unwrap();
