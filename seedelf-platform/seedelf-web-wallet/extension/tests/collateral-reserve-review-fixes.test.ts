@@ -666,11 +666,103 @@ describe("1.6.0's review of the fixes, R3-8: a funding of one transaction the re
     }
   });
 
-  it("still says a Bootstrap past one transaction's UTxOs in its own words: it pays no reserve to go without", async () => {
+  it("funds a Bootstrap past one transaction's UTxOs in parts, as any new mix's, its review saying so", async () => {
     // Seven boxes of the 5 ₳ pool, with the deposit and its way back's reserve, take more of these UTxOs than one
-    // transaction spends, as three of the classic pool's 10 ₳ did before chunk 44.
+    // transaction spends, as three of the classic pool's 10 ₳ did before chunk 44. 1.6.0's branch review refused it
+    // here (its call 2); it goes in parts now, each paying the session one UTxO its deposit spends.
     const t = await spread(40, 1_500_000n);
-    await expect(runner(t).mixOutBuild("preprod", 7, { bootstrap: true, pool: ADA_ID })).rejects.toThrow(tr("sess.bootstrapTooMany"));
+    const asked: unknown[] = [];
+    const wasm = loadTestWasm();
+    const lj = new LovejoinService({
+      ...t.deps,
+      wasm: {
+        ...wasm,
+        lovejoinBootstrapMost: (request: string) => {
+          asked.push((JSON.parse(request) as { inputs?: number }).inputs);
+          return wasm.lovejoinBootstrapMost(request);
+        },
+      } as typeof wasm,
+      collateral: () => new Collateral("https://www.giveme.my/preprod/collateral/", t.collateral.fetch),
+      store: t.store,
+      pools: async () => [FIVE.ref],
+      random: () => 0.5,
+    });
+    const submitted = t.koios.submitted.length;
+    const out = await runner(t, lj).mixOutBuild("preprod", 7, { bootstrap: true, pool: ADA_ID });
+    const parts = out.parts?.length ?? 0;
+    expect(parts).toBeGreaterThan(1);
+    expect(out.mix).toMatchObject({ boxes: 7, bootstrap: true });
+    expect(out.collateralReserve).toBeUndefined();
+    // The cap asked before anything was built, for one UTxO, then for the UTxOs the parts pay: one a part.
+    expect(asked).toEqual([undefined, parts]);
+    // What the session's account is paid, all parts together: the boxes' funding and the way back's reserve.
+    const paid = out.payments.filter((p) => p.address === out.address).reduce((sum, p) => sum + BigInt(p.lovelace), 0n);
+    expect(paid).toBe(BigInt(out.mix.lovelace) + BigInt(out.bootstrapReserve!));
+    // Nothing goes at review.
+    expect(t.koios.submitted.length).toBe(submitted);
+    // Its review says it's funded as several transactions, the session waiting for them all.
+    const said = renderToStaticMarkup(
+      createElement(
+        NetworkContext.Provider,
+        { value: "preprod" },
+        createElement(
+          PreferencesContext.Provider,
+          { value: { prefs: { ...DEFAULT_PREFERENCES, hideBalances: false }, loaded: true, set: async () => undefined } },
+          createElement(PrivateReview, { summary: out }),
+        ),
+      ),
+    );
+    expect(said).toContain('data-testid="lovejoin-private-parts"');
+  });
+
+  it("refuses at review a Bootstrap whose parts leave its deposit room for fewer boxes, naming how many", async () => {
+    // The parts' UTxOs make the deposit dearer and longer: where the cap for that many is under what was asked (on a
+    // dearer network than today's), it's refused before anything goes, never funded to come back with no box.
+    const t = await spread(40, 1_500_000n);
+    const wasm = loadTestWasm();
+    let inputs = 0;
+    const lj = new LovejoinService({
+      ...t.deps,
+      wasm: {
+        ...wasm,
+        lovejoinBootstrapMost: (request: string) => {
+          const asked = JSON.parse(request) as { inputs?: number };
+          if (!asked.inputs) return wasm.lovejoinBootstrapMost(request);
+          inputs = asked.inputs;
+          return "6";
+        },
+      } as typeof wasm,
+      collateral: () => new Collateral("https://www.giveme.my/preprod/collateral/", t.collateral.fetch),
+      store: t.store,
+      pools: async () => [FIVE.ref],
+      random: () => 0.5,
+    });
+    const submitted = t.koios.submitted.length;
+    const giveme = t.collateral.asked.length;
+    const refused = await runner(t, lj)
+      .mixOutBuild("preprod", 7, { bootstrap: true, pool: ADA_ID })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(inputs).toBeGreaterThan(1);
+    expect(refused).toBeInstanceOf(Error);
+    expect((refused as Error).message).toBe(tr("sess.bootstrapParts", { parts: inputs, most: 6 }));
+    expect(t.koios.submitted.length).toBe(submitted);
+    expect(t.collateral.asked.length).toBe(giveme);
+    // At the most it says, it goes.
+    const fewer = await runner(t, lj).mixOutBuild("preprod", 6, { bootstrap: true, pool: ADA_ID });
+    expect(fewer.mix.boxes).toBe(6);
+  });
+
+  it("still says a Bootstrap past what its parts can spend in its own words: core's TooMany, read as core writes it", async () => {
+    const t = await spread(40, 1_500_000n);
+    const sessions = runner(t, pooled(t), {
+      buildWithdrawParts: () => {
+        throw new Error("Spending 23 UTxOs at once needs more computation than a transaction may use");
+      },
+    });
+    await expect(sessions.mixOutBuild("preprod", 7, { bootstrap: true, pool: ADA_ID })).rejects.toThrow(tr("sess.bootstrapTooMany"));
   });
 });
 

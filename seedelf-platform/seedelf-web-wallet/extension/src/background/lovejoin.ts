@@ -3098,7 +3098,7 @@ export class LovejoinService {
    */
   private comeBack = new Map<string, { epoch: string; why?: { has: string; needs: string }; alone?: boolean | null }>();
 
-  /** The most boxes a Bootstrap paid from the private balance puts in, by network, pool and epoch (privateBootstrapMost). */
+  /** The most boxes a Bootstrap paid from the private balance puts in, by network, pool, epoch and its funding's UTxOs (privateBootstrapMost). */
   private bootstrapMosts = new Map<string, number>();
   /** Each pool's `mix_logic` and its reward account, by network and pool (mixLogicOf): they never change for a pool. */
   private mixLogics = new Map<string, { hash: string; stake: string }>();
@@ -3402,16 +3402,24 @@ export class LovejoinService {
    * WebAssembly, by building the deposit and that sweep, once an epoch: one deposit's most, at a dearer byte too.
    * None, and why, in a pool that takes no new box (takesNewBoxes): a private Bootstrap asks this before anything is
    * built (sessions.ts mixOutBuild), and the form asks it for its bound (privateBootstrapBounds). `known`: the
-   * parameters its review read, for its funding too (1.6.0's release review, 318-worker#3).
+   * parameters its review read, for its funding too (1.6.0's release review, 318-worker#3). `inputs`: the UTxOs its
+   * funding pays the session, one a part where it went in parts, every one of which the deposit spends: asked once
+   * the parts are built (sessions.ts mixFunding), never more than for one.
    */
-  async privateBootstrapMost(network: NetworkName, pool?: string, known?: Record<string, unknown>): Promise<number> {
+  async privateBootstrapMost(network: NetworkName, pool?: string, known?: Record<string, unknown>, inputs = 1): Promise<number> {
     const read = await this.poolNamed(network, pool);
     const params = known ?? (await this.deps.koios(network).epochParams());
     await this.takesNewBoxes(network, read, params);
-    const key = `${network}:${read.id}:${String(params.epoch_no ?? "")}`;
+    const key = `${network}:${read.id}:${String(params.epoch_no ?? "")}:${inputs}`;
     const kept = this.bootstrapMosts.get(key);
     if (kept !== undefined) return kept;
-    const request = { network, params, most: mostBootstrap(read.id), ...(read.ref ? { poolRef: read.ref } : {}) };
+    const request = {
+      network,
+      params,
+      most: mostBootstrap(read.id),
+      ...(inputs > 1 ? { inputs } : {}),
+      ...(read.ref ? { poolRef: read.ref } : {}),
+    };
     const most = JSON.parse(this.deps.wasm.lovejoinBootstrapMost(JSON.stringify(request))) as number;
     this.bootstrapMosts.set(key, most);
     return most;

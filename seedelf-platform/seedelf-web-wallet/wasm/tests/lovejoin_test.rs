@@ -330,6 +330,7 @@ fn a_bootstrap_with_no_collateral_deposits_and_sweeps_back() {
             network: "preprod".into(),
             params: params(),
             most: 96,
+            inputs: None,
         },
         None,
     )
@@ -445,6 +446,104 @@ fn a_bootstrap_with_no_collateral_deposits_and_sweeps_back() {
                 .contains("needs the session's collateral"),
             "{refused}"
         );
+    }
+}
+
+/// A Bootstrap whose funding went in parts: each part pays the session one
+/// UTxO, and the deposit spends them all. At the most the cap says for that
+/// many UTxOs (`inputs`), the deposit puts every box in and its way back
+/// sweeps the change into the wallet contract, as a funding of one UTxO does.
+/// The cap for more UTxOs is never above the cap for one.
+#[test]
+fn a_bootstrap_funded_in_parts_deposits_every_part_and_sweeps_back() {
+    let protocol = Protocol::of(true).unwrap();
+    let sk = Scalar::from(4_322u64);
+    let at = session();
+    let cap = |inputs: Option<usize>| {
+        lovejoin::bootstrap_most_in(
+            BootstrapMostRequest {
+                network: "preprod".into(),
+                params: params(),
+                most: 96,
+                inputs,
+            },
+            None,
+        )
+        .unwrap()
+    };
+    let one = cap(None);
+    assert_eq!(cap(Some(1)), one);
+    let back_reserve = seedelf_core::lovejoin::bootstrap_back_reserve(
+        &seedelf_koios::koios::ProtocolParameters::from_koios(&params()).unwrap(),
+    )
+    .unwrap();
+    for parts in [2usize, 25] {
+        let boxes = cap(Some(parts));
+        assert!(
+            (1..=one).contains(&boxes),
+            "{parts} parts: {boxes} of {one}"
+        );
+        let funding = lovejoin::funding(FundingRequest {
+            network: "preprod".into(),
+            boxes,
+            depth: 0,
+            again: false,
+        })
+        .unwrap();
+        let lovelace = funding.lovelace.parse::<u64>().unwrap() + back_reserve;
+        // Each part's output, its own transaction's: the last pays what doesn't divide.
+        let share = lovelace / parts as u64;
+        let funded: Vec<UtxoResponse> = (0..parts)
+            .map(|i| {
+                let paid = if i + 1 == parts {
+                    lovelace - share * (parts as u64 - 1)
+                } else {
+                    share
+                };
+                row(0x40 + i as u8, 0, &at, paid, &[])
+            })
+            .collect();
+        let request = ChainRequest {
+            network: "preprod".into(),
+            params: params(),
+            index: 0,
+            utxos: funded.clone(),
+            collateral: None,
+            pool: pool(&protocol),
+            depth: 0,
+            boxes: Some(boxes),
+            merge: vec![funding_change(sk)],
+            again: false,
+            own: (0..parts)
+                .map(|i| hex::encode([0x40 + i as u8; 32]))
+                .collect(),
+            collateral_pool: None,
+            collateral_boxes: vec![],
+            collateral_reserve: false,
+            rewards: Default::default(),
+        };
+        let result = lovejoin::chain(&accounts(), sk, request)
+            .unwrap_or_else(|e| panic!("{parts} parts, {boxes} boxes, funded {lovelace}: {e}"));
+        let kinds: Vec<&str> = result.txs.iter().map(|t| t.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["deposit", "back"]);
+        assert_eq!(result.boxes, boxes);
+        let bytes: Vec<Vec<u8>> = result
+            .txs
+            .iter()
+            .map(|t| hex::decode(&t.tx_cbor).unwrap())
+            .collect();
+        let deposit = MultiEraTx::decode(&bytes[0]).unwrap();
+        // Every part's UTxO goes into the deposit.
+        assert_eq!(deposit.inputs().len(), parts);
+        for i in 0..parts {
+            assert!(spends(&deposit, [0x40 + i as u8; 32], 0), "part {i}");
+        }
+        let back = MultiEraTx::decode(&bytes[1]).unwrap();
+        assert!(spends(&back, *deposit.hash(), boxes as u64));
+        let returned: u64 = result.returned.parse().unwrap();
+        let fees: u64 = result.fees.parse().unwrap();
+        assert_eq!(returned + fees + boxes as u64 * protocol.denom, lovelace);
+        println!("{parts} parts, {boxes} boxes (one UTxO: {one}): fees {fees}, {returned} back");
     }
 }
 

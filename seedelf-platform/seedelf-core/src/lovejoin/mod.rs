@@ -2311,6 +2311,31 @@ pub fn bootstrap_most(
     network_flag: bool,
     most: usize,
 ) -> Result<usize> {
+    bootstrap_most_from(params, protocol, network_flag, most, 1)
+}
+
+/// [`bootstrap_most`] for a session its funding paid in `inputs` UTxOs: a
+/// funding in parts pays the one-time account one output a part, and the
+/// deposit spends them all, each input more adding to its size and fee. The
+/// same ADA and token in all, split among them, as only their number moves
+/// what the deposit costs. Never more than with one ([`bootstrap_most`]):
+/// the worker asks this once the parts are built and it knows their number,
+/// and refuses past it before anything is sent. None for more inputs than a
+/// transaction's bytes hold; at least one is asked.
+pub fn bootstrap_most_from(
+    params: &ProtocolParameters,
+    protocol: &Protocol,
+    network_flag: bool,
+    most: usize,
+    inputs: usize,
+) -> Result<usize> {
+    if inputs == 0 {
+        bail!("A Bootstrap's funding pays its session at least one UTxO");
+    }
+    // Each input is a 32-byte hash and its index: no more fit in one transaction.
+    if inputs as u64 > crate::build::MAX_TX_SIZE / 32 {
+        return Ok(0);
+    }
     let mut address = vec![if network_flag { 0x00 } else { 0x01 }];
     address.extend([0x5e; 56]);
     let address = Address::from_bytes(&address).map_err(|e| anyhow!("{e}"))?;
@@ -2339,18 +2364,32 @@ pub fn bootstrap_most(
         else {
             return Ok(false);
         };
-        let input = Holding {
-            utxo: Resolved {
-                tx_hash: [0x5e; 32],
-                index: 0,
-                output: Vec::new(),
-            },
-            lovelace,
-            tokens,
-        };
+        // The ADA split among the inputs, the first holding what doesn't divide and the token: each a UTxO of its
+        // own, which a part's output at the account is.
+        let share = lovelace / inputs as u64;
+        let first = lovelace - share * (inputs as u64 - 1);
+        let held: Vec<Holding> = (0..inputs)
+            .map(|i| {
+                let mut tx_hash = [0x5e; 32];
+                tx_hash[24..].copy_from_slice(&(0x5e5e_5e5e_5e5e_5e5e ^ i as u64).to_be_bytes());
+                Holding {
+                    utxo: Resolved {
+                        tx_hash,
+                        index: 0,
+                        output: Vec::new(),
+                    },
+                    lovelace: if i == 0 { first } else { share },
+                    tokens: if i == 0 {
+                        tokens.clone()
+                    } else {
+                        Assets::new()
+                    },
+                }
+            })
+            .collect();
         let owners = vec![owner.clone(); boxes];
-        // Short of ADA, or over a transaction's size: both grow with the boxes.
-        let Ok(deposit) = deposit_from(params, protocol, &[input], &owners, &address, 1) else {
+        // Short of ADA, or over a transaction's size: both grow with the boxes, and with the inputs.
+        let Ok(deposit) = deposit_from(params, protocol, &held, &owners, &address, 1) else {
             return Ok(false);
         };
         // Its return: the deposit's change alone (its boxes took every token), swept into the wallet contract

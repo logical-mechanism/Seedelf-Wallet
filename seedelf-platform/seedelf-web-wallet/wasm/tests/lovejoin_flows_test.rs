@@ -350,6 +350,7 @@ fn a_private_bootstrap_of_a_token_pool_deposits_and_sweeps_back() {
             network: "preprod".into(),
             params: params(),
             most: 64,
+            inputs: None,
         },
         Some(&pool_ref()),
     )

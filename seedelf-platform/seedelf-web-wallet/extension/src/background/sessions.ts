@@ -2435,17 +2435,25 @@ export class SessionService {
         undefined,
         params,
         // Mixing again pays its mixes from the account's largest UTxO (WebAssembly's plan): its funding stays one
-        // transaction, so it's one UTxO. A deposit spends everything at the account, so a new mix's may go in parts;
-        // not a Bootstrap's, whose cap is what a deposit of one funding UTxO leaves room for (mostBootstrap,
-        // privateBootstrapMost): each part's output more in its deposit costs fee, and near the cap the deposit
-        // couldn't pay, so it came back with no box and its fees spent (1.6.0's review). As one, it goes or is refused
-        // before anything does, in the user's words: fewer boxes take fewer UTxOs.
-        { inParts: !mix.again && !mix.bootstrap },
+        // transaction, so it's one UTxO. A deposit spends everything at the account, so a new mix's may go in parts,
+        // a Bootstrap's too, held below to the cap of the UTxOs its parts pay (1.6.0's branch review held it to one
+        // transaction, the owner's call 2, overturned: a private balance of many small UTxOs could Bootstrap nothing).
+        { inParts: !mix.again },
       ).catch((e: unknown) => {
         if (mix.bootstrap && e instanceof Error && TOO_MANY.test(e.message)) throw new Error(t("sess.bootstrapTooMany"));
         throw e;
       }),
     );
+    // A Bootstrap funded in parts: each part pays the session one UTxO, and its deposit spends them all, each a few
+    // dozen bytes and their fee more. Its cap (mostBootstrap, privateBootstrapMost) is a deposit of one UTxO's, and
+    // near it the deposit of every part's couldn't pay, so it came back with no box and its fees spent (1.6.0's review).
+    // Asked now the parts are built, for the UTxOs they pay, it refuses past it before anything goes: never circular,
+    // since fewer boxes take no more UTxOs, and a cap of more UTxOs is never above one of fewer.
+    if (mix.bootstrap && later.length) {
+      const paid = [first ?? summary, ...later].reduce((n, part) => n + part.payments.filter((p) => p.address === address).length, 0);
+      const most = await this.deps.lovejoin!.privateBootstrapMost(network, mix.pool, params, paid);
+      if (mix.boxes > most) throw new Error(t("sess.bootstrapParts", { parts: later.length + 1, most }));
+    }
     const kept: Omit<KeptMix, "builtAt"> = {
       ...(first ?? summary),
       txCbor,

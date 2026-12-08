@@ -2197,18 +2197,28 @@ pub struct BootstrapMostRequest {
     pub params: serde_json::Value,
     /// The most one deposit makes in this pool, whatever pays for it.
     pub most: usize,
+    /// How many UTxOs its funding paid the session: one a part, where it went in parts. None: one.
+    #[serde(default)]
+    pub inputs: Option<usize>,
 }
 
 /// The most boxes, of `request.most`, a Bootstrap paid from the private
 /// balance puts into the pool under `request.params`: what its funding's two
 /// reserves, the deposit's and the way back's, pay the deposit and its sweep
 /// back for, each count built ([`lovejoin::bootstrap_most`], chunk 34's 34d
-/// review, 3; 1.6.0's release review, 318-rust#0).
+/// review, 3; 1.6.0's release review, 318-rust#0), its deposit spending the
+/// `inputs` UTxOs a funding in parts paid ([`lovejoin::bootstrap_most_from`]).
 pub fn bootstrap_most_in(request: BootstrapMostRequest, pool: Option<&PoolRef>) -> Result<usize> {
     let network_flag = network_flag(&request.network)?;
     let protocol = protocol_of(network_flag, pool)?;
     let params = ProtocolParameters::from_koios(&request.params)?;
-    lovejoin::bootstrap_most(&params, &protocol, network_flag, request.most)
+    lovejoin::bootstrap_most_from(
+        &params,
+        &protocol,
+        network_flag,
+        request.most,
+        request.inputs.unwrap_or(1),
+    )
 }
 
 /// A chain paid by the public account (the Lovejoin tile's "from your public
