@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Show your Seedelf, if you want</title>
+<link rel="stylesheet" href="../../../shared.css" />
+<style>
+  .panel {
+    position: absolute; top: 345px; height: 270px;
+    padding: 24px 28px;
+    background: var(--surface);
+    border: 2px solid var(--border-strong);
+    border-radius: 24px;
+  }
+  .panel .kind { font-size: 22px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .who { margin-top: 26px; display: flex; align-items: center; gap: 20px; }
+  .who .unknown { flex: none; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / 0.1); font-size: 34px; font-weight: 800; color: var(--muted); }
+  .who b { display: block; font-size: 34px; font-weight: 700; }
+  .who .mono { display: block; margin-top: 4px; font-size: 21px; color: var(--muted); }
+  .who span.line { display: block; margin-top: 4px; font-size: 23px; font-weight: 500; color: var(--muted); }
+  .verified { margin-top: 26px; display: flex; align-items: center; gap: 12px; font-size: 25px; font-weight: 650; color: var(--teal); }
+  .verified svg { width: 32px; height: 32px; }
+  .note { margin-top: 26px; font-size: 23px; font-weight: 500; color: var(--muted); }
+
+  .before { left: 72px; width: 560px; border-style: dashed; background: transparent; }
+  .after { left: 968px; width: 560px; border-color: var(--teal); background: var(--teal-soft); }
+  .after .kind { color: var(--teal); }
+
+  .button {
+    position: absolute; left: 800px; top: 453px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 20px; border-radius: 14px;
+    background: var(--teal); color: var(--navy);
+    font-size: 23px; font-weight: 700; white-space: nowrap;
+  }
+  .button img { width: 30px; height: 30px; }
+
+  .maths { position: absolute; left: 72px; right: 72px; top: 714px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  .maths div { padding-left: 22px; border-left: 4px solid var(--teal-line); }
+  .maths b { display: block; font-size: 30px; font-weight: 700; letter-spacing: 0.01em; }
+  .maths p { margin-top: 8px; font-size: 23px; font-weight: 500; line-height: 1.35; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <p class="kicker">Who wrote?</p>
+    <h1>Show your Seedelf, if you want</h1>
+    <p class="sub">You write first as an unknown sender, and choose when to say who you are</p>
+  </header>
+  <img class="wordmark" src="../../../../extension/public/brand/wordmark-on-dark.png" alt="" />
+
+  <svg class="flow" viewBox="0 0 1600 900" aria-hidden="true">
+    <defs>
+      <marker id="head" viewBox="0 0 10 10" refX="7" refY="5" markerUnits="userSpaceOnUse"
+              markerWidth="22" markerHeight="22" orient="auto-start-reverse">
+        <path d="M1,1 L9,5 L1,9" style="fill:none; stroke:#00c4bc; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round" />
+      </marker>
+    </defs>
+    <path class="line" d="M 646 480 L 956 480" marker-end="url(#head)" />
+    <text class="label small" x="800" y="548" text-anchor="middle">after they reply</text>
+  </svg>
+  <span class="button"><img src="../../../../extension/public/brand/emblem.png" alt="" />Show my Seedelf</span>
+
+  <div class="panel before">
+    <p class="kind">What they see first</p>
+    <div class="who">
+      <span class="unknown">?</span>
+      <div><b>Unknown sender</b><span class="line">Wrote to your nova</span></div>
+    </div>
+    <p class="note">It names no Seedelf of yours.</p>
+  </div>
+
+  <div class="panel after">
+    <p class="kind">What they see after</p>
+    <div class="who">
+      <span data-mark="5eed0e1f706978656c00a4afaa2ebdb5c3933cdd17b545ed66d22568f7c36dd4" data-size="64"></span>
+      <div><b>pixel</b><span class="mono">5eed0e1f…66d22568f7c36dd4 #0</span></div>
+    </div>
+    <p class="verified">
+      <svg viewBox="0 0 30 30"><circle cx="15" cy="15" r="14" fill="rgb(0 196 188 / 0.18)" /><path d="M9 15.5 L13.5 20 L21.5 11" fill="none" stroke="#00c4bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      Verified on the chain
+    </p>
+  </div>
+
+  <div class="maths">
+    <div>
+      <b>Your choice</b>
+      <p>Only after they reply, and<br />only if you want to.</p>
+    </div>
+    <div>
+      <b>For their eyes only</b>
+      <p>Only they can check the proof:<br />it proves nothing to anyone else.</p>
+    </div>
+    <div>
+      <b>Checked on the chain</b>
+      <p>Their wallet checks it before naming<br />you. One that fails names no one.</p>
+    </div>
+  </div>
+
+  <script src="../../../seedelf-mark.js"></script>
+</body>
+</html>

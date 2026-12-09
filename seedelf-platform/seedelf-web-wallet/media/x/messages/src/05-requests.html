@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Strangers knock first</title>
+<link rel="stylesheet" href="../../../shared.css" />
+<style>
+  .panel {
+    position: absolute; top: 300px; height: 370px;
+    padding: 24px 28px;
+    background: var(--surface);
+    border: 2px solid var(--border-strong);
+    border-radius: 24px;
+  }
+  .panel .kind { font-size: 22px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .who { margin-top: 14px; display: flex; align-items: center; gap: 16px; }
+  .who .unknown { flex: none; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / 0.1); font-size: 28px; font-weight: 800; color: var(--muted); }
+  .who b { display: block; font-size: 28px; font-weight: 700; }
+  .who span { font-size: 22px; font-weight: 500; color: var(--muted); }
+
+  .bubble { width: fit-content; max-width: 420px; padding: 14px 20px; font-size: 25px; font-weight: 550; line-height: 1.3; }
+  .bubble.theirs { border-radius: 20px 20px 20px 6px; background: rgb(255 255 255 / 0.1); }
+  .bubble.mine { border-radius: 20px 20px 6px 20px; background: var(--teal); color: var(--navy); font-weight: 600; }
+
+  .request { left: 72px; width: 600px; border-style: dashed; background: transparent; }
+  .request .bubble { margin-top: 22px; }
+  .request .foot { position: absolute; left: 28px; right: 28px; bottom: 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+  .request .foot p { font-size: 22px; font-weight: 500; color: var(--muted); line-height: 1.3; }
+  .request .accept { flex: none; padding: 12px 26px; border-radius: 14px; background: var(--teal); color: var(--navy); font-size: 24px; font-weight: 700; }
+
+  .chat { left: 850px; width: 678px; border-color: var(--teal); background: var(--teal-soft); }
+  .chat .kind { color: var(--teal); }
+  .chat .thread { margin-top: 20px; display: grid; gap: 14px; }
+  .chat .line { display: flex; align-items: center; gap: 12px; }
+  .chat .line.right { justify-content: flex-end; }
+  .key { flex: none; display: flex; align-items: center; gap: 6px; font-size: 19px; font-weight: 650; color: var(--teal); }
+  .key svg { width: 30px; height: 18px; }
+
+  .maths { position: absolute; left: 72px; right: 72px; top: 714px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  .maths div { padding-left: 22px; border-left: 4px solid var(--teal-line); }
+  .maths b { display: block; font-size: 30px; font-weight: 700; letter-spacing: 0.01em; }
+  .maths p { margin-top: 8px; font-size: 23px; font-weight: 500; line-height: 1.35; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <p class="kicker">Requests and replies</p>
+    <h1>Strangers knock first</h1>
+    <p class="sub">A first message waits as a request, until you answer it</p>
+  </header>
+  <img class="wordmark" src="../../../../extension/public/brand/wordmark-on-dark.png" alt="" />
+
+  <svg class="flow" viewBox="0 0 1600 900" aria-hidden="true">
+    <defs>
+      <marker id="head" viewBox="0 0 10 10" refX="7" refY="5" markerUnits="userSpaceOnUse"
+              markerWidth="22" markerHeight="22" orient="auto-start-reverse">
+        <path d="M1,1 L9,5 L1,9" style="fill:none; stroke:#00c4bc; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round" />
+      </marker>
+    </defs>
+    <path class="line" d="M 686 485 L 838 485" marker-end="url(#head)" />
+    <text class="label small" x="762" y="447" text-anchor="middle">You</text>
+    <text class="label small" x="762" y="532" text-anchor="middle">reply</text>
+  </svg>
+
+  <div class="panel request">
+    <p class="kind">A request</p>
+    <div class="who">
+      <span class="unknown">?</span>
+      <div><b>Unknown sender</b><span>Wrote to your pixel</span></div>
+    </div>
+    <div class="bubble theirs">gm! Is your pixel art<br />still for sale?</div>
+    <div class="foot">
+      <p>Until you reply, nothing tells<br />them you've read it.</p>
+      <span class="accept">Accept</span>
+    </div>
+  </div>
+
+  <div class="panel chat">
+    <p class="kind">A conversation</p>
+    <div class="thread">
+      <div class="line">
+        <div class="bubble theirs">gm! Is your pixel art<br />still for sale?</div>
+      </div>
+      <div class="line right">
+        <span class="key"><svg viewBox="0 0 30 18" fill="none" stroke="#00c4bc" stroke-width="2.6" stroke-linecap="round"><circle cx="8" cy="9" r="5.5" /><path d="M13.5 9 H28 M24 9 V14 M28 9 V13" /></svg>new key</span>
+        <div class="bubble mine">It is! 120 ₳</div>
+      </div>
+      <div class="line">
+        <div class="bubble theirs">Deal. Sending now</div>
+        <span class="key"><svg viewBox="0 0 30 18" fill="none" stroke="#00c4bc" stroke-width="2.6" stroke-linecap="round"><circle cx="8" cy="9" r="5.5" /><path d="M13.5 9 H28 M24 9 V14 M28 9 V13" /></svg>new key</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="maths">
+    <div>
+      <b>Spam isn't free</b>
+      <p>A stranger's first message costs<br />their device seconds of work.</p>
+    </div>
+    <div>
+      <b>Text, never a trap</b>
+      <p>Links in a message aren't links,<br />and none starts a payment.</p>
+    </div>
+    <div>
+      <b>Fresh keys, every message</b>
+      <p>The Double Ratchet, the same<br />algorithm Signal uses.</p>
+    </div>
+  </div>
+</body>
+</html>

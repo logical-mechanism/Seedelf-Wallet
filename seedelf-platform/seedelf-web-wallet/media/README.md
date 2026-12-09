@@ -7,11 +7,13 @@ Paths below are relative to this folder, and the commands start from the reposit
 | What | |
 |---|---|
 | [shared.css](shared.css) | What every image shares: the wallet's dark theme, its colours and Inter, from the extension's own font files |
+| [seedelf-mark.js](seedelf-mark.js) | A Seedelf's round picture, drawn from its name as the wallet draws it (a copy of `extension/src/ui/components/SeedelfMark.tsx`'s rule): an element with `data-mark="<name>"` gets it |
 | [render.mjs](render.mjs) | Renders a folder's `src/*.html` into PNGs beside `src/`, at 1600×900 and 2× (3200×1800), with the Playwright that the extension's `npm ci` installs |
 | `x/<thread>/` | One thread on X: `src/` holds each image's HTML (one file per image, numbered in the thread's order, such as `01-the-loop.html`), the PNGs sit beside it, and `thread.md` has the posts and each image's alt text |
 
 **Threads:**
 - [x/private-contracts/](x/private-contracts/thread.md): smart contracts used privately, through a one-time account funded from the private balance, and back through Lovejoin, the mixer the wallet uses.
+- [x/messages/](x/messages/thread.md): Seedelf Messaging, from turning a Seedelf on to a message sealed to its key, the relay's one pile, requests and replies, and showing your Seedelf.
 
 ## Rendering
 

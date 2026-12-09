@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Your Seedelf takes messages</title>
+<link rel="stylesheet" href="../../../shared.css" />
+<style>
+  .panel {
+    position: absolute; top: 300px; height: 360px;
+    padding: 24px 28px;
+    background: var(--surface);
+    border: 2px solid var(--border-strong);
+    border-radius: 24px;
+  }
+  .panel h2 { font-size: 30px; font-weight: 700; }
+  .panel h2 span { margin-left: 12px; font-size: 22px; font-weight: 500; color: var(--muted); }
+
+  .mine { left: 72px; width: 640px; }
+  .mine .row { margin-top: 20px; height: 112px; padding: 0 22px; display: flex; align-items: center; gap: 18px; border: 2px solid var(--border); border-radius: 18px; }
+  .mine .row:first-of-type { margin-top: 26px; }
+  .mine .name { flex: 1; display: grid; gap: 4px; }
+  .mine .name b { font-size: 28px; font-weight: 700; }
+  .mine .name span { font-family: var(--mono); font-size: 20px; color: var(--muted); white-space: nowrap; }
+  .switch { flex: none; position: relative; width: 72px; height: 40px; border-radius: 20px; background: rgb(255 255 255 / 0.16); }
+  .switch::after { content: ""; position: absolute; top: 5px; left: 5px; width: 30px; height: 30px; border-radius: 50%; background: #c9ced6; }
+  .switch.on { background: var(--teal); }
+  .switch.on::after { left: 37px; background: #fff; }
+  .mine .row.on { border-color: var(--teal); background: var(--teal-soft); }
+
+  .list { left: 860px; width: 668px; }
+  .list .rows { margin-top: 18px; display: grid; gap: 10px; }
+  .list .row { height: 58px; padding: 0 18px; display: flex; align-items: center; gap: 16px; border: 2px solid var(--border); border-radius: 14px; }
+  .list .row b { width: 150px; font-size: 25px; font-weight: 650; }
+  .list .row span:last-child { font-family: var(--mono); font-size: 20px; color: var(--muted); }
+  .list .row.yours { border: 2px dashed var(--teal); background: var(--teal-soft); }
+  .list .row.yours b { color: var(--teal); }
+
+  .maths { position: absolute; left: 72px; right: 72px; top: 714px; display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+  .maths div { padding-left: 22px; border-left: 4px solid var(--teal-line); }
+  .maths b { display: block; font-size: 32px; font-weight: 700; letter-spacing: 0.01em; }
+  .maths p { margin-top: 8px; font-size: 23px; font-weight: 500; line-height: 1.35; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <p class="kicker">Step 1</p>
+    <h1>Your Seedelf takes messages</h1>
+    <p class="sub">Turn one on, and anyone can write to it by its name</p>
+  </header>
+  <img class="wordmark" src="../../../../extension/public/brand/wordmark-on-dark.png" alt="" />
+
+  <svg class="flow" viewBox="0 0 1600 900" aria-hidden="true">
+    <defs>
+      <marker id="head" viewBox="0 0 10 10" refX="7" refY="5" markerUnits="userSpaceOnUse"
+              markerWidth="22" markerHeight="22" orient="auto-start-reverse">
+        <path d="M1,1 L9,5 L1,9" style="fill:none; stroke:#00c4bc; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round" />
+      </marker>
+    </defs>
+    <path class="line" d="M 724 434 C 790 434, 790 458, 848 458" marker-end="url(#head)" />
+    <text class="label small" x="786" y="400" text-anchor="middle">Listed</text>
+    <text class="label small" x="786" y="500" text-anchor="middle">publicly</text>
+  </svg>
+
+  <div class="panel mine">
+    <h2>Your Seedelfs</h2>
+    <div class="row on">
+      <span data-mark="5eed0e1f706978656c00a4afaa2ebdb5c3933cdd17b545ed66d22568f7c36dd4" data-size="52"></span>
+      <div class="name"><b>pixel</b><span>5eed0e1f…66d22568f7c36dd4 #0</span></div>
+      <span class="switch on"></span>
+    </div>
+    <div class="row">
+      <span data-mark="5eed0e1f6f7263686964018db191b6b4666f6042a04463c78d9b0878a47f38e9" data-size="52"></span>
+      <div class="name"><b>orchid</b><span>5eed0e1f…8d9b0878a47f38e9 #1</span></div>
+      <span class="switch"></span>
+    </div>
+  </div>
+
+  <div class="panel list">
+    <h2>The list<span>Seedelfs taking messages, read by anyone</span></h2>
+    <div class="rows">
+      <div class="row">
+        <span data-mark="5eed0e1f74696465706f6f6c02e51e5f339f4b4d48b8ba42c02775ba956695ee"></span>
+        <b>tidepool</b><span>5eed0e1f…c02775ba956695ee #2</span>
+      </div>
+      <div class="row">
+        <span data-mark="5eed0e1f6e6f7661000aa6ca4cf739ad9b1e137c4d3c6605bdcf9d4048aaa7ae"></span>
+        <b>nova</b><span>5eed0e1f…bdcf9d4048aaa7ae #0</span>
+      </div>
+      <div class="row yours">
+        <span data-mark="5eed0e1f706978656c00a4afaa2ebdb5c3933cdd17b545ed66d22568f7c36dd4"></span>
+        <b>pixel</b><span>5eed0e1f…66d22568f7c36dd4 #0</span>
+      </div>
+      <div class="row">
+        <span data-mark="5eed0e1f7361626c6501ae67fa7a88bb4402d7501fc9fcbdfaa2c5a7e70a12f6"></span>
+        <b>sable</b><span>5eed0e1f…faa2c5a7e70a12f6 #1</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="maths">
+    <div>
+      <b>Off until you turn it on</b>
+      <p>Nothing is listed by itself.<br />Turn it off, and it comes off the list.</p>
+    </div>
+    <div>
+      <b>A key of its own</b>
+      <p>Messages read and write with their own key,<br />never the one that holds your funds.</p>
+    </div>
+  </div>
+
+  <script src="../../../seedelf-mark.js"></script>
+</body>
+</html>
