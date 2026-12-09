@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Messages, privately</title>
+<link rel="stylesheet" href="../../../shared.css" />
+<style>
+  .writer { left: 72px; top: 318px; width: 430px; }
+  .list { left: 660px; top: 318px; width: 430px; }
+  .relay { left: 72px; top: 650px; width: 430px; }
+  .yours { left: 660px; top: 650px; width: 430px; }
+  .points { position: absolute; left: 1160px; top: 330px; width: 380px; gap: 30px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Messages, privately</h1>
+    <p class="sub">How a message reaches your Seedelf, in four steps</p>
+  </header>
+  <img class="wordmark" src="../../../../extension/public/brand/wordmark-on-dark.png" alt="" />
+
+  <svg class="flow" viewBox="0 0 1600 900" aria-hidden="true">
+    <defs>
+      <marker id="head" viewBox="0 0 10 10" refX="7" refY="5" markerUnits="userSpaceOnUse"
+              markerWidth="22" markerHeight="22" orient="auto-start-reverse">
+        <path d="M1,1 L9,5 L1,9" style="fill:none; stroke:#00c4bc; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round" />
+      </marker>
+    </defs>
+
+    <!-- 1 Turn on: your Seedelf → the list -->
+    <path class="line" d="M 875 638 L 875 490" marker-end="url(#head)" />
+    <!-- 2 Look up: the list ⇄ their wallet -->
+    <path class="line" d="M 514 398 L 648 398" marker-start="url(#head)" marker-end="url(#head)" />
+    <!-- 3 Seal: their wallet → the relay -->
+    <path class="line" d="M 287 490 L 287 638" marker-end="url(#head)" />
+    <!-- 4 Find: the relay → your Seedelf -->
+    <path class="line" d="M 514 730 L 648 730" marker-end="url(#head)" />
+
+    <g class="badge"><circle cx="875" cy="564" r="20" /><text x="875" y="565">1</text></g>
+    <text class="label" x="909" y="573">Turn on</text>
+
+    <g class="badge"><circle cx="581" cy="398" r="20" /><text x="581" y="399">2</text></g>
+    <text class="label" x="581" y="357" text-anchor="middle">Look up</text>
+
+    <g class="badge"><circle cx="287" cy="564" r="20" /><text x="287" y="565">3</text></g>
+    <text class="label" x="321" y="573">Seal</text>
+
+    <g class="badge"><circle cx="581" cy="730" r="20" /><text x="581" y="731">4</text></g>
+    <text class="label" x="581" y="792" text-anchor="middle">Find</text>
+  </svg>
+
+  <div class="card writer dapp">
+    <div class="icon">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#9ba3b1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M30 9 L39 18 L18 39 L8 40 L9 30 Z" />
+        <path d="M26 13 L35 22" />
+      </svg>
+    </div>
+    <div><h2>Their wallet</h2><p>Writes to your Seedelf<br />by its name</p></div>
+  </div>
+
+  <div class="card list">
+    <div class="icon">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round">
+        <circle cx="10" cy="12" r="2.5" fill="#fff" stroke="none" />
+        <circle cx="10" cy="24" r="2.5" fill="#fff" stroke="none" />
+        <circle cx="10" cy="36" r="2.5" fill="#fff" stroke="none" />
+        <path d="M18 12 H40 M18 24 H40 M18 36 H34" />
+      </svg>
+    </div>
+    <div><h2>The list</h2><p>Public: the Seedelfs<br />taking messages</p></div>
+  </div>
+
+  <div class="card relay">
+    <div class="icon">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+        <rect x="6" y="14" width="30" height="22" rx="3" />
+        <path d="M6 17 L21 27 L36 17" />
+        <path d="M12 8 H40 a2 2 0 0 1 2 2 V30" />
+      </svg>
+    </div>
+    <div><h2>The relay</h2><p>Everyone's messages,<br />sealed and alike</p></div>
+  </div>
+
+  <div class="card private yours">
+    <div class="icon"><img src="../../../../extension/public/brand/emblem.png" alt="" /></div>
+    <div><h2>Your Seedelf</h2><p>Your wallet finds<br />and opens yours</p></div>
+  </div>
+
+  <ul class="points">
+    <li>
+      <svg viewBox="0 0 30 30"><circle cx="15" cy="15" r="14" fill="rgb(0 196 188 / 0.18)" /><path d="M9 15.5 L13.5 20 L21.5 11" fill="none" stroke="#00c4bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      <span>End-to-end encrypted</span>
+    </li>
+    <li>
+      <svg viewBox="0 0 30 30"><circle cx="15" cy="15" r="14" fill="rgb(0 196 188 / 0.18)" /><path d="M9 15.5 L13.5 20 L21.5 11" fill="none" stroke="#00c4bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      <span>Nothing on the server says who a message is for</span>
+    </li>
+    <li>
+      <svg viewBox="0 0 30 30"><circle cx="15" cy="15" r="14" fill="rgb(0 196 188 / 0.18)" /><path d="M9 15.5 L13.5 20 L21.5 11" fill="none" stroke="#00c4bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      <span>A key of its own, never the key to your funds</span>
+    </li>
+    <li>
+      <svg viewBox="0 0 30 30"><circle cx="15" cy="15" r="14" fill="rgb(0 196 188 / 0.18)" /><path d="M9 15.5 L13.5 20 L21.5 11" fill="none" stroke="#00c4bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      <span>No phone number, no email: just your Seedelf</span>
+    </li>
+  </ul>
+</body>
+</html>

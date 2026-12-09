@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Sealed before it leaves</title>
+<link rel="stylesheet" href="../../../shared.css" />
+<style>
+  .panel {
+    position: absolute; top: 300px; height: 360px;
+    padding: 24px 28px;
+    background: var(--surface);
+    border: 2px solid var(--border-strong);
+    border-radius: 24px;
+  }
+  .panel h2 { font-size: 30px; font-weight: 700; }
+  .panel h2 span { margin-left: 12px; font-size: 22px; font-weight: 500; color: var(--muted); }
+
+  .write { left: 72px; width: 560px; border-style: dashed; background: transparent; }
+  .to { margin-top: 22px; display: flex; align-items: center; gap: 14px; font-size: 24px; font-weight: 550; color: var(--muted); }
+  .to .chip { display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 8px; border-radius: 999px; background: rgb(255 255 255 / 0.08); color: var(--text); font-weight: 650; }
+  .to .found { display: flex; align-items: center; gap: 8px; color: var(--teal); font-size: 22px; }
+  .bubble {
+    margin-top: 26px; margin-left: auto; width: fit-content; max-width: 430px;
+    padding: 18px 22px; border-radius: 22px 22px 6px 22px;
+    background: var(--teal); color: var(--navy);
+    font-size: 27px; font-weight: 600; line-height: 1.3;
+  }
+  .bubble small { display: block; margin-top: 6px; font-size: 20px; font-weight: 600; color: rgb(1 24 51 / 0.65); text-align: right; }
+
+  .sealed { left: 830px; width: 698px; }
+  .hex { margin-top: 18px; display: grid; gap: 4px; font-family: var(--mono); font-size: 22px; letter-spacing: 0.04em; color: var(--muted); }
+  .hex span:first-child b { color: var(--teal); font-weight: 600; }
+  .size { position: absolute; right: 26px; top: 24px; padding: 6px 14px; border-radius: 10px; background: var(--teal-soft); border: 2px solid var(--teal-line); font-size: 22px; font-weight: 700; color: var(--teal); }
+
+  .maths { position: absolute; left: 72px; right: 72px; top: 714px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  .maths div { padding-left: 22px; border-left: 4px solid var(--teal-line); }
+  .maths b { display: block; font-size: 30px; font-weight: 700; letter-spacing: 0.01em; }
+  .maths p { margin-top: 8px; font-size: 23px; font-weight: 500; line-height: 1.35; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <p class="kicker">Steps 2 and 3</p>
+    <h1>Sealed before it leaves</h1>
+    <p class="sub">Their wallet seals the message to your key, on their device</p>
+  </header>
+  <img class="wordmark" src="../../../../extension/public/brand/wordmark-on-dark.png" alt="" />
+
+  <svg class="flow" viewBox="0 0 1600 900" aria-hidden="true">
+    <defs>
+      <marker id="head" viewBox="0 0 10 10" refX="7" refY="5" markerUnits="userSpaceOnUse"
+              markerWidth="22" markerHeight="22" orient="auto-start-reverse">
+        <path d="M1,1 L9,5 L1,9" style="fill:none; stroke:#00c4bc; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round" />
+      </marker>
+    </defs>
+    <path class="line" d="M 644 480 L 818 480" marker-end="url(#head)" />
+    <g transform="translate(731 480)">
+      <circle r="28" fill="#00c4bc" />
+      <rect x="-11" y="-3" width="22" height="16" rx="3" fill="#011833" />
+      <path d="M -6 -3 V -8 a 6 6 0 0 1 12 0 V -3" fill="none" stroke="#011833" stroke-width="3.4" />
+    </g>
+    <text class="label small" x="731" y="428" text-anchor="middle">Sealed</text>
+    <text class="label small" x="731" y="544" text-anchor="middle">to your key</text>
+  </svg>
+
+  <div class="panel write">
+    <h2>Their message</h2>
+    <div class="to">
+      To
+      <span class="chip"><span data-mark="5eed0e1f706978656c00a4afaa2ebdb5c3933cdd17b545ed66d22568f7c36dd4" data-size="34"></span>pixel</span>
+      <span class="found">
+        <svg width="26" height="26" viewBox="0 0 30 30"><circle cx="15" cy="15" r="14" fill="rgb(0 196 188 / 0.18)" /><path d="M9 15.5 L13.5 20 L21.5 11" fill="none" stroke="#00c4bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        on the list
+      </span>
+    </div>
+    <div class="bubble">gm! Is your pixel art<br />still for sale?<small>sending</small></div>
+  </div>
+
+  <div class="panel sealed">
+    <h2>What leaves their device</h2>
+    <span class="size">2 KiB</span>
+    <div class="hex">
+      <span><b>01</b>3c41437441147ed6230ca66acb766d115b464c</span>
+      <span>02e66db6a7f18a9acfa639592560b3c9963e6aec</span>
+      <span>1383366a54f1f8bf13f4f08ffb703c9e51431669</span>
+      <span>5ec76e9ea4b3b69c513d647c96d97811f886db6c</span>
+      <span>1ec676ab9b3627ffe85d12f49f008c89979c774a</span>
+      <span>360bf9f89cc67d1771da831a7fd419a1d7e420ff</span>
+      <span>e8ff0a752eb1cac6d71e1dec4ad782e14964ce78</span>
+      <span>…</span>
+    </div>
+  </div>
+
+  <div class="maths">
+    <div>
+      <b>Only your key opens it</b>
+      <p>Sealed end to end, before it<br />leaves their device.</p>
+    </div>
+    <div>
+      <b>A fresh disguise</b>
+      <p>No two messages look alike,<br />even to the same Seedelf.</p>
+    </div>
+    <div>
+      <b>Its size says little</b>
+      <p>Every message is padded<br />to 2, 8 or 32 KiB.</p>
+    </div>
+  </div>
+
+  <script src="../../../seedelf-mark.js"></script>
+</body>
+</html>
