@@ -14,6 +14,7 @@ import {
   MESSAGING_SYNC_EVERY_MS,
   type Contact,
   type MessagingConversation,
+  type MessagingListed,
   type MessagingOverview,
 } from "../shared/rpc";
 import { seedelfLabel, seedelfTail } from "../shared/seedelf-name";
@@ -39,6 +40,37 @@ export function onMessagingChanged(network: NetworkName, listener: () => void): 
   };
   chrome.runtime.onMessage.addListener(handler);
   return () => chrome.runtime.onMessage.removeListener(handler);
+}
+
+/** Before the worker's first answer: nothing to find yet. */
+const NOT_READ: MessagingListed = { names: [] };
+
+/**
+ * The Seedelfs taking messages, for New message's search (`messaging-listed`): asked as the pane opens and again as the
+ * worker says the network's Messages changed. The worker answers from its copy of the list, asking no server, and the
+ * search runs on the screen. One answer at a time is taken, the last asked: an earlier one arriving late is dropped.
+ */
+export function useListed(network: NetworkName): MessagingListed {
+  const [listed, setListed] = useState<MessagingListed>(NOT_READ);
+  useEffect(() => {
+    setListed(NOT_READ);
+    let asked = 0;
+    let current = true;
+    const read = () => {
+      const mine = ++asked;
+      call("messaging-listed", {}).then(
+        (answer) => current && mine === asked && setListed(answer),
+        () => {},
+      );
+    };
+    read();
+    const stop = onMessagingChanged(network, read);
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [network]);
+  return listed;
 }
 
 /**

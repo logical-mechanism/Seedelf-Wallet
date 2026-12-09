@@ -389,6 +389,17 @@ export interface MessagingOverview {
   pausedHere?: true;
 }
 
+/**
+ * The Seedelfs taking first messages, as this device's copy of the relay's list holds them (`messaging-listed`): New
+ * message's search, which the screen runs on these names itself. The copy is as its last read left it (the first sync
+ * of the unlock, a Seedelf's turn-on, a first message's press), and its room may have let older ones go, so a whole
+ * name pasted is still looked up on the whole list at its first message.
+ */
+export interface MessagingListed {
+  /** Their full names, hex: each once, the last listed first, none of the wallet's own. */
+  names: string[];
+}
+
 /** One of the Seedelfs under the wallet's key, as Messages takes first messages at it (MessagingOverview.seedelfs). */
 export interface MessagingSeedelf {
   /** Its full token name, hex. */
@@ -3247,6 +3258,12 @@ export interface Requests {
    * 1.10.0 gate's round 5).
    */
   "messaging-sync": { payload: { page?: string; kind?: "grid" | "view" }; result: { nextIn: number } };
+  /**
+   * The Seedelfs taking first messages, for New message's search: from this device's copy of the list alone, with no
+   * request to any server. The search itself runs on the screen, so the worker never learns what's typed. None while
+   * Messages are off. Throws if locked.
+   */
+  "messaging-listed": { payload: None; result: MessagingListed };
   /** Writes first to the owner of a Seedelf, by its name: its stamp is solved (about 7 s), then it's posted. */
   "messaging-start": { payload: { to: string; text: string }; result: { cid: string } };
   "messaging-send": { payload: { cid: string; text: string }; result: null };
@@ -3770,6 +3787,7 @@ const REQUEST_LIST = [
   "messaging",
   "messaging-switch",
   "messaging-sync",
+  "messaging-listed",
   "messaging-start",
   "messaging-send",
   "messaging-thread",

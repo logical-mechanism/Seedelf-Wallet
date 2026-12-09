@@ -320,6 +320,8 @@ export async function handle(message: Message, ctx: Context): Promise<Requests[M
       // `notePage`); answered with how long until the grid's next tick, from the grid and the clock alone (`pollIn`).
       await ctx.messaging.sync(ctx.network, { page: message.page, kind: message.kind });
       return { nextIn: ctx.messaging.pollIn() };
+    case "messaging-listed":
+      return ctx.messaging.listed(ctx.network);
     case "messaging-start":
       return { cid: await ctx.messaging.start(ctx.network, seedelfNameOf(message.to), message.text) };
     case "messaging-send":

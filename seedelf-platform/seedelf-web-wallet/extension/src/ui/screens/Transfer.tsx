@@ -11,7 +11,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { joinSentences, useT } from "../../i18n";
 
-import type { Balances, Contact, PendingTx, SeedelfLookup, TransferSummary } from "../../shared/rpc";
+import type { Balances, Contact, MessagingListed, PendingTx, SeedelfLookup, TransferSummary } from "../../shared/rpc";
 import { SEEDELF_NAME_RULE, seedelfName } from "../../shared/seedelf-name";
 import { call, isStale } from "../background";
 import { BuildStage } from "../components/BuildStage";
@@ -22,6 +22,7 @@ import { Clearable } from "../components/Clearable";
 import { ContactEditor, ContactPicker, useContacts } from "../components/Contacts";
 import { HintButton, HintText, useHint } from "../components/Hint";
 import { LeftOutNote } from "../components/LeftOut";
+import { SeedelfSearch } from "../components/SeedelfSearch";
 import {
   AddRecipient,
   fieldId,
@@ -403,6 +404,11 @@ const ADDRESS_LIKE = /^(addr1|addr_test1)[0-9a-z]+$|^\$[a-z0-9_.-]+$/i;
  * Both ways, each saying what it shows, as buttons: Make public alone was offered, and a tester who'd have paid
  * through it would never have learned the public account has an ordinary Send (blind test §9.7, T04b). What a
  * Seedelf's name is sits behind the label's ⓘ: two testers stopped at the word (T04b, T06).
+ *
+ * With `search` (New message, the owner's 2026-12-09 call), what's typed short of a whole name is a search of the
+ * Seedelfs taking messages, never a wrong name: each found one a row that puts its whole name here (SeedelfSearch).
+ * A whole name pasted is looked up as ever, and nothing is said of the list for it: the copy searched is as its last
+ * read left it, maybe hours ago, while the first message's press reads the whole list.
  */
 export function SeedelfNameInput({
   id,
@@ -414,6 +420,7 @@ export function SeedelfNameInput({
   idleNote,
   addressNote,
   onContacts,
+  search,
 }: {
   id: string;
   value: string;
@@ -428,6 +435,8 @@ export function SeedelfNameInput({
   addressNote?: string;
   /** The contacts once one is saved here, for a page that names things by them too: Messages' (screens#9). */
   onContacts?: (contacts: Contact[]) => void;
+  /** The Seedelfs taking messages, as the worker's copy of the list holds them, to search as the user types: Messages'. */
+  search?: MessagingListed;
 }) {
   const t = useT();
   const hint = useHint();
@@ -441,7 +450,10 @@ export function SeedelfNameInput({
   const name = seedelfName(value);
   const saved = name ? contacts?.find((c) => c.kind === "seedelf" && c.value === name) : undefined;
   const hasContacts = !!contacts?.some((c) => c.kind === "seedelf");
-  const nameProblem = value.trim() !== "" && !name ? SEEDELF_NAME_RULE() : undefined;
+  // Short of a whole name, and no address: a search, where there is one.
+  const query = search && !name && !ADDRESS_LIKE.test(value.trim()) ? value.trim() : "";
+  const nameProblem = value.trim() !== "" && !name && !query ? SEEDELF_NAME_RULE() : undefined;
+  const hintText = search ? t("messages.searchHint") : t("transfer.nameHint");
 
   // Look the seedelf up once a whole name is pasted.
   useEffect(() => {
@@ -467,7 +479,7 @@ export function SeedelfNameInput({
         <span className="hinted">
           <label htmlFor={id}>{t("utxos.seedelfName")}</label>
           <HintButton
-            text={t("transfer.nameHint")}
+            text={hintText}
             open={hint.open}
             onToggle={hint.toggle}
             controls={hint.id}
@@ -489,7 +501,7 @@ export function SeedelfNameInput({
           rows={2}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="5eed0e1f…"
+          placeholder={search ? t("messages.searchPlaceholder") : "5eed0e1f…"}
           autoComplete="off"
           spellCheck={false}
           autoFocus
@@ -497,7 +509,7 @@ export function SeedelfNameInput({
           aria-describedby={`${id}-note`}
         />
       </Clearable>
-      {hint.open && <HintText text={t("transfer.nameHint")} id={hint.id} testId={`${id}-name-hint`} />}
+      {hint.open && <HintText text={hintText} id={hint.id} testId={`${id}-name-hint`} />}
       <div id={`${id}-note`} data-testid={`${id}-note`}>
         {nameProblem && ADDRESS_LIKE.test(value.trim()) ? (
           <p className="field-note">
@@ -508,7 +520,7 @@ export function SeedelfNameInput({
           </p>
         ) : nameProblem ? (
           <p className="field-note">{nameProblem}</p>
-        ) : found.state === "looking" ? (
+        ) : query ? null : found.state === "looking" ? (
           <p className="note">{t("transfer.lookingUp")}</p>
         ) : found.state === "error" ? (
           <p className="field-note" role="alert">
@@ -543,6 +555,18 @@ export function SeedelfNameInput({
           <p className="note">{idleNote ?? t("transfer.pasteName")}</p>
         )}
       </div>
+      {search && query && (
+        <SeedelfSearch
+          query={query}
+          listed={search}
+          contacts={contacts}
+          onPick={(picked) => {
+            onChange(picked);
+            // The row pressed goes with the search: focus back to the field, as Clearable's clear puts it.
+            document.getElementById(id)?.focus();
+          }}
+        />
+      )}
       {nameProblem && ADDRESS_LIKE.test(value.trim()) && onPayAddress && (
         // Two ways, each a button saying what it shows, the more private first (the owner's rule: choices, not
         // links). The address, and the amount typed, go over to the form chosen.
