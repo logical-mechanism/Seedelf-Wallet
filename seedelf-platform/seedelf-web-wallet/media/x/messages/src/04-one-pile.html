@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>One pile for everyone</title>
+<link rel="stylesheet" href="../../../shared.css" />
+<style>
+  .relay {
+    position: absolute; left: 72px; top: 286px; width: 900px; height: 400px;
+    padding: 26px 28px;
+    background: var(--surface);
+    border: 2px solid var(--border-strong);
+    border-radius: 24px;
+  }
+  .relay h2 { font-size: 30px; font-weight: 700; }
+  .relay h2 span { margin-left: 12px; font-size: 22px; font-weight: 500; color: var(--muted); }
+  .tiles { margin-top: 22px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .tile {
+    position: relative; height: 74px; padding: 10px 16px;
+    display: grid; align-content: center; gap: 2px;
+    border: 2px solid var(--border); border-radius: 14px;
+    font-family: var(--mono); font-size: 19px; color: var(--muted);
+  }
+  .tile::after {
+    content: ""; position: absolute; right: 14px; top: 50%; width: 22px; height: 26px; margin-top: -13px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 26'%3E%3Crect x='2' y='11' width='18' height='13' rx='3' fill='%239ba3b1'/%3E%3Cpath d='M6 11 V7 a5 5 0 0 1 10 0 V11' fill='none' stroke='%239ba3b1' stroke-width='2.6'/%3E%3C/svg%3E") no-repeat center / contain;
+    opacity: 0.55;
+  }
+  .tile.yours { border: 2px dashed var(--teal); background: var(--teal-soft); }
+  .legend { margin-top: 20px; display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 550; color: var(--teal); }
+  .legend i { width: 34px; height: 22px; border: 2px dashed var(--teal); border-radius: 6px; }
+
+  .yours-card { left: 1150px; top: 406px; width: 378px; }
+
+  .maths { position: absolute; left: 72px; right: 72px; top: 726px; display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+  .maths div { padding-left: 22px; border-left: 4px solid var(--teal-line); }
+  .maths b { display: block; font-size: 32px; font-weight: 700; letter-spacing: 0.01em; }
+  .maths p { margin-top: 8px; font-size: 23px; font-weight: 500; line-height: 1.35; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <p class="kicker">Step 4</p>
+    <h1>One pile for everyone</h1>
+    <p class="sub">Every wallet taking messages downloads them all; only yours open for you</p>
+  </header>
+  <img class="wordmark" src="../../../../extension/public/brand/wordmark-on-dark.png" alt="" />
+
+  <svg class="flow" viewBox="0 0 1600 900" aria-hidden="true">
+    <defs>
+      <marker id="head" viewBox="0 0 10 10" refX="7" refY="5" markerUnits="userSpaceOnUse"
+              markerWidth="22" markerHeight="22" orient="auto-start-reverse">
+        <path d="M1,1 L9,5 L1,9" style="fill:none; stroke:#00c4bc; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round" />
+      </marker>
+    </defs>
+    <path class="line" d="M 986 486 L 1138 486" marker-end="url(#head)" />
+    <text class="label small" x="1062" y="448" text-anchor="middle">Only yours</text>
+    <text class="label small" x="1062" y="533" text-anchor="middle">open</text>
+  </svg>
+
+  <div class="relay">
+    <h2>The relay<span>everyone's messages, sealed and alike</span></h2>
+    <div class="tiles">
+      <div class="tile"><span>d35c…7907</span><span>3035…9cca</span></div>
+      <div class="tile"><span>b2a9…5323</span><span>8a39…1bc3</span></div>
+      <div class="tile yours"><span>ff66…4871</span><span>1d1a…bfe4</span></div>
+      <div class="tile"><span>7feb…1850</span><span>709b…6c3b</span></div>
+      <div class="tile"><span>a371…d1f3</span><span>4509…2820</span></div>
+      <div class="tile yours"><span>d856…18f8</span><span>2af2…9f9c</span></div>
+      <div class="tile"><span>c9e2…a844</span><span>42ec…be28</span></div>
+      <div class="tile"><span>48b7…17f2</span><span>8d4e…847b</span></div>
+      <div class="tile"><span>3aaf…402c</span><span>cce7…7540</span></div>
+      <div class="tile"><span>a906…4560</span><span>233c…19c4</span></div>
+      <div class="tile"><span>852a…a901</span><span>6360…5253</span></div>
+      <div class="tile yours"><span>5d8c…b784</span><span>98c5…5f59</span></div>
+    </div>
+    <p class="legend"><i></i>Yours, and only your key can tell which</p>
+  </div>
+
+  <div class="card private yours-card">
+    <div class="icon"><img src="../../../../extension/public/brand/emblem.png" alt="" /></div>
+    <div><h2>Your Seedelf</h2><p>Your wallet opens<br />what's yours</p></div>
+  </div>
+
+  <div class="maths">
+    <div>
+      <b>Everyone downloads everything</b>
+      <p>So nothing on the server says<br />who a message is for.</p>
+    </div>
+    <div>
+      <b>It carries what it can't read</b>
+      <p>Sealed end to end, and dropped<br />from the server after 36 hours.</p>
+    </div>
+  </div>
+</body>
+</html>
