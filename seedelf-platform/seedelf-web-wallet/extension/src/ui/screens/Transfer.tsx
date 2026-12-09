@@ -446,6 +446,7 @@ export function SeedelfNameInput({
   const [contactModal, setContactModal] = useState<"pick" | "save">();
   const report = useRef(onFound);
   report.current = onFound;
+  const box = useRef<HTMLTextAreaElement>(null);
 
   const name = seedelfName(value);
   const saved = name ? contacts?.find((c) => c.kind === "seedelf" && c.value === name) : undefined;
@@ -496,6 +497,7 @@ export function SeedelfNameInput({
           clear by hand (the owner, 2026-10-02). */}
       <Clearable id={id} value={value} onClear={() => onChange("")} what={t("destination.what.recipient")}>
         <textarea
+          ref={box}
           id={id}
           className="seedelf-name"
           rows={2}
@@ -563,7 +565,7 @@ export function SeedelfNameInput({
           onPick={(picked) => {
             onChange(picked);
             // The row pressed goes with the search: focus back to the field, as Clearable's clear puts it.
-            document.getElementById(id)?.focus();
+            box.current?.focus();
           }}
         />
       )}
