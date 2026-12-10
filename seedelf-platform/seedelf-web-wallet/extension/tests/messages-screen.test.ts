@@ -1326,6 +1326,76 @@ describe("contacts (screens#9, screens#10)", () => {
   });
 });
 
+describe("New message's search (the owner, 2026-12-09)", () => {
+  const CAROL = nameOf("carol", "fedcba9876543210");
+  async function newMessage(listed: { names: string[] }, contacts: Contact[] = []) {
+    const mounted = await mount(overviewOf([]));
+    click(one(mounted.container, "messages-new"));
+    await answer("contacts", contacts);
+    await answer("messaging-listed", listed);
+    const to = elements(mounted.container).find((e) => e.getAttribute("id") === "message-to")!;
+    return { ...mounted, to };
+  }
+
+  it("finds a listed Seedelf by its tag as it's typed, and its row puts the whole name in the field to be looked up", async () => {
+    const { container, root, to } = await newMessage({ names: [CAROL, ALICE] });
+    expect(to.getAttribute("placeholder")).toBe("Tag or name");
+    type(to, "ALI");
+    const rows = byTest(container, "seedelf-search-row");
+    expect(rows.map((r) => r.textContent)).toEqual([`alice5eed0e1f…${ALICE.slice(-16)} #0`]);
+    // A search, never a wrong name: the name's rule isn't said.
+    expect(one(container, "message-to-note").textContent).toBe("");
+    expect(asked("seedelf-lookup")).toHaveLength(0);
+    click(rows[0]!);
+    expect(valueOf(to)).toBe(ALICE);
+    expect(asked("seedelf-lookup").map((w) => w.payload)).toEqual([{ to: ALICE }]);
+    await answer("seedelf-lookup", { name: ALICE, label: "alice", own: false });
+    expect(byTest(container, "seedelf-search")).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  it("finds by a run of the name's hex, and by a contact's name, which the row then shows with the tag beside it", async () => {
+    const { container, root, to } = await newMessage({ names: [CAROL, ALICE] }, [CONTACT]);
+    type(to, CAROL.slice(-10));
+    expect(byTest(container, "seedelf-search-row").map((r) => r.textContent)).toEqual([`carol5eed0e1f…${CAROL.slice(-16)} #0`]);
+    type(to, "alice b");
+    expect(byTest(container, "seedelf-search-row").map((r) => r.textContent)).toEqual([`Alice Balice5eed0e1f…${ALICE.slice(-16)} #0`]);
+    act(() => root.unmount());
+  });
+
+  it("marks a row whose tag reads like another Seedelf's", async () => {
+    const { container, root, to } = await newMessage({ names: [LOOKALIKE, ALICE] }, [CONTACT]);
+    type(to, "alice");
+    const rows = byTest(container, "seedelf-search-row");
+    expect(rows).toHaveLength(2);
+    expect(byTest(rows[0]!, "seedelf-search-shared")).toHaveLength(0);
+    expect(one(rows[1]!, "seedelf-search-shared").textContent).toBe("Another Seedelf goes by this name too, or one like it.");
+    act(() => root.unmount());
+  });
+
+  it("says when none matches, in the list as last read, and that a whole name is still looked up", async () => {
+    const { container, root, to } = await newMessage({ names: [ALICE] });
+    type(to, "zed");
+    expect(one(container, "seedelf-search-none").textContent).toBe(
+      "None found in the list as last read. A whole name pasted is still looked up.",
+    );
+    // A whole name pasted is looked up whatever the list read here holds.
+    type(to, nameOf("zed", "0000111122223333"));
+    expect(asked("seedelf-lookup")).toHaveLength(1);
+    expect(byTest(container, "seedelf-search-none")).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  it("shows six rows at most and counts the rest", async () => {
+    const many = Array.from({ length: 8 }, (_, i) => nameOf(`x${i}`, `${i}`.repeat(16)));
+    const { container, root, to } = await newMessage({ names: many });
+    type(to, "x");
+    expect(byTest(container, "seedelf-search-row")).toHaveLength(6);
+    expect(one(container, "seedelf-search-more").textContent).toBe("2 more: keep typing to narrow it.");
+    act(() => root.unmount());
+  });
+});
+
 describe("the rest of the list (screens#14)", () => {
   it("says what a request continues first, and an unread count in words", async () => {
     const request = { cid: "r1", startedAt: now, to: MINE, continues: { cid: "gone", verified: false }, messages: 1, lastAt: now, unread: 2 };

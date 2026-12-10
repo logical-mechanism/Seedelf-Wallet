@@ -92,6 +92,7 @@ import {
   tagShared,
   tailIsName,
   timeOf,
+  useListed,
   utf8Length,
   verifiedBesideTail,
 } from "../messaging";
@@ -2169,7 +2170,10 @@ function NewMessagePane({
   onStarted: (cid: string) => void;
 }) {
   const t = useT();
-  const closed = !messagingOpen(useNetwork());
+  const network = useNetwork();
+  const closed = !messagingOpen(network);
+  // The Seedelfs taking messages, searched here as the user types (the owner, 2026-12-09).
+  const listed = useListed(network);
   const [to, setTo] = useState("");
   const [found, setFound] = useState<Found>({ state: "idle" });
   const [text, setText] = useState("");
@@ -2209,9 +2213,10 @@ function NewMessagePane({
           value={to}
           onChange={setTo}
           onFound={setFound}
-          idleNote={t("messages.pasteName")}
+          idleNote={t("messages.searchIdle")}
           addressNote={t("messages.notAnAddress")}
           onContacts={onContacts}
+          search={listed}
         />
         {found.state === "found" && found.seedelf.own && (
           <p className="field-note" role="alert">

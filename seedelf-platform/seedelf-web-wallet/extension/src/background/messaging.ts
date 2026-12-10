@@ -196,12 +196,14 @@ import {
   CONVERSATION_NAME_CHARS,
   type MessagingConversation,
   type MessagingEntry,
+  type MessagingListed,
   type MessagingOverview,
   type MessagingRequest,
   type MessagingSeedelf,
   type MessagingThread,
   MESSAGING_SYNC_EVERY_MS,
 } from "../shared/rpc";
+import { seedelfName } from "../shared/seedelf-name";
 import { registerOf, type RegisterHex } from "./chain";
 import type { ContractView } from "./contract-scan";
 import { adoptRegister, clearRemoved, mintedAt, mintedBy, removedHere } from "./minted-by";
@@ -6475,6 +6477,49 @@ export class MessagingService {
     }
     const waiting = queue.filter((q) => q?.withdraw === true).length;
     return { waiting, checking: waiting === 0 };
+  }
+
+  /**
+   * The Seedelfs taking first messages on `network`, as the list's copy holds them, for New message's search (the
+   * owner, 2026-12-09): each whole name once, the last listed first. The screen searches these names itself, so nothing
+   * typed reaches the worker, and nothing here asks any server: the copy as held in this unlock or as stored, as
+   * `withdrawalsAtStake` reads it, with no turn at the gate. Every wallet's copy is the same list, read whole, so what
+   * it holds says nothing of whom this one writes to. Left out: the wallet's own Seedelfs (the copy's `own`), by name,
+   * whatever their register. None while Messages are off here, where the copy is kept only for the withdrawals and
+   * isn't read on. A record that won't open is a copy with nothing in it. The copy may not be the whole list (as its
+   * last read left it, `trimmed`, `behind`): a whole name pasted is still looked up on the whole list at its first
+   * message (`certificateTo`).
+   */
+  async listed(network: NetworkName): Promise<MessagingListed> {
+    if (!this.deps.preferences.messagingOpen(network) || !(await this.isOn(network))) return { names: [] };
+    const opened = this.opened();
+    const at = await this.unlockStamp();
+    if (at === undefined) throw new WalletLocked(t("worker.wallet.locked"));
+    const held = this.lists.get(network);
+    let certificates: string[];
+    let own: ReadonlySet<string>;
+    if (held && held.at === at) {
+      certificates = [...held.certificates.values()];
+      own = held.own;
+    } else {
+      let stored: StoredList | undefined;
+      try {
+        stored = await this.deps.store.get<StoredList>(listRecord(network));
+      } catch (e) {
+        if (!(e instanceof UnreadableRecordError)) throw e;
+      }
+      certificates = (Array.isArray(stored?.certificates) ? stored.certificates : []).filter((c) => typeof c === "string").map(hexOfBase64);
+      own = new Set(typeof stored?.own === "string" && /^([0-9a-f]{16})*$/.test(stored.own) ? (stored.own.match(/.{16}/g) ?? []) : []);
+    }
+    const named = certificates
+      .map(certificateNames)
+      .filter((n): n is NonNullable<typeof n> => n?.network === NETWORK_BYTE[network] && seedelfName(n.name) === n.name);
+    const mine = new Set(named.filter((n) => own.has(groupHash(pairKey(n.name, n.register)))).map((n) => n.name));
+    const names = new Set<string>();
+    for (const n of named.reverse()) if (!mine.has(n.name)) names.add(n.name);
+    // Asked under an unlock that ended meanwhile: nothing of it is answered, as `overview` answers nothing then.
+    if (this.opened() !== opened) throw new WalletLocked(t("worker.wallet.locked"));
+    return { names: [...names] };
   }
 
   /** Whether `network` has a list record, read or not (W6): one is kept from Messages' first turn-on there. No key. */
