@@ -2824,6 +2824,8 @@ fn a_private_bootstrap_funded_in_parts_is_held_to_what_its_inputs_leave_room_for
     let parts = lovejoin::bootstrap_most_from(&params(), &classic, true, 200, 25).unwrap();
     println!("asked 200: at most {one} from one UTxO, {parts} from 25");
     assert!((1..one).contains(&parts), "{parts} of {one}");
+    // The figures architecture.md quotes (*Bootstrapping a pool*), at this file's parameters.
+    assert_eq!((one, parts), (107, 101));
     assert!(bootstraps_from(&params(), &classic, true, parts, reserve, 25).is_some());
     assert!(bootstraps_from(&params(), &classic, true, parts + 1, reserve, 25).is_none());
     // The cap of one input, funded in 25 parts, doesn't build: the deposit 1.6.0's review saw fail.

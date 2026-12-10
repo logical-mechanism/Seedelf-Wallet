@@ -547,6 +547,103 @@ fn a_bootstrap_funded_in_parts_deposits_every_part_and_sweeps_back() {
     }
 }
 
+/// A Bootstrap funded in 25 parts, asked 200 of the classic pool, past one
+/// deposit's most so the deposit's size binds: the binding passes `inputs` on
+/// (25 UTxOs leave room for fewer boxes than one), and the real chain from 25
+/// parts builds at that cap, every box in and its change swept back, and not
+/// one box past it. The test above asks 96, where 25 inputs fit as many boxes
+/// as one, so it passed with `inputs` dropped on the way to core (1.11.3's
+/// gate, money#4): here the cap's model is held to the chain the wallet
+/// builds, where size binds.
+#[test]
+fn a_bootstrap_in_parts_is_held_by_the_binding_to_what_its_chain_builds() {
+    let protocol = Protocol::of(true).unwrap();
+    let sk = Scalar::from(4_323u64);
+    let at = session();
+    let parts = 25usize;
+    let cap = |inputs: Option<usize>| {
+        lovejoin::bootstrap_most_in(
+            BootstrapMostRequest {
+                network: "preprod".into(),
+                params: params(),
+                most: 200,
+                inputs,
+            },
+            None,
+        )
+        .unwrap()
+    };
+    let one = cap(None);
+    let most = cap(Some(parts));
+    assert!((1..one).contains(&most), "{parts} parts: {most} of {one}");
+    let back_reserve = seedelf_core::lovejoin::bootstrap_back_reserve(
+        &seedelf_koios::koios::ProtocolParameters::from_koios(&params()).unwrap(),
+    )
+    .unwrap();
+    let chain_of = |boxes: usize| {
+        let funding = lovejoin::funding(FundingRequest {
+            network: "preprod".into(),
+            boxes,
+            depth: 0,
+            again: false,
+        })
+        .unwrap();
+        let lovelace = funding.lovelace.parse::<u64>().unwrap() + back_reserve;
+        let share = lovelace / parts as u64;
+        let funded: Vec<UtxoResponse> = (0..parts)
+            .map(|i| {
+                let paid = if i + 1 == parts {
+                    lovelace - share * (parts as u64 - 1)
+                } else {
+                    share
+                };
+                row(0x40 + i as u8, 0, &at, paid, &[])
+            })
+            .collect();
+        let result = lovejoin::chain(
+            &accounts(),
+            sk,
+            ChainRequest {
+                network: "preprod".into(),
+                params: params(),
+                index: 0,
+                utxos: funded,
+                collateral: None,
+                pool: pool(&protocol),
+                depth: 0,
+                boxes: Some(boxes),
+                merge: vec![funding_change(sk)],
+                again: false,
+                own: (0..parts)
+                    .map(|i| hex::encode([0x40 + i as u8; 32]))
+                    .collect(),
+                collateral_pool: None,
+                collateral_boxes: vec![],
+                collateral_reserve: false,
+                rewards: Default::default(),
+            },
+        );
+        (result, lovelace)
+    };
+    let (built, lovelace) = chain_of(most);
+    let built = built.unwrap_or_else(|e| panic!("{most} boxes from {parts} parts: {e}"));
+    let kinds: Vec<&str> = built.txs.iter().map(|t| t.kind.as_str()).collect();
+    assert_eq!(kinds, vec!["deposit", "back"]);
+    assert_eq!(built.boxes, most);
+    let bytes = hex::decode(&built.txs[0].tx_cbor).unwrap();
+    let deposit = MultiEraTx::decode(&bytes).unwrap();
+    assert_eq!(deposit.inputs().len(), parts);
+    let returned: u64 = built.returned.parse().unwrap();
+    let fees: u64 = built.fees.parse().unwrap();
+    assert_eq!(returned + fees + most as u64 * protocol.denom, lovelace);
+    // One box past the cap from that many parts doesn't build: the cap is the chain's own bound there.
+    assert!(
+        chain_of(most + 1).0.is_err(),
+        "{} boxes from {parts} parts built",
+        most + 1
+    );
+}
+
 /// Chunk 51, t1f#6: a chain's change goes to the collateral's address, else to
 /// one the session's own transactions paid (its funding), never first to a
 /// stranger's row: anyone can pay the session's key under a stake key of their

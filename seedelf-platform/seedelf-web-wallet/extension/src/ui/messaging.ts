@@ -42,18 +42,17 @@ export function onMessagingChanged(network: NetworkName, listener: () => void): 
   return () => chrome.runtime.onMessage.removeListener(handler);
 }
 
-/** Before the worker's first answer: nothing to find yet. */
-const NOT_READ: MessagingListed = { names: [] };
-
 /**
  * The Seedelfs taking messages, for New message's search (`messaging-listed`): asked as the pane opens and again as the
- * worker says the network's Messages changed. The worker answers from its copy of the list, asking no server, and the
- * search runs on the screen. One answer at a time is taken, the last asked: an earlier one arriving late is dropped.
+ * worker says the network's Messages changed, a read of the list that changed its copy among them. The worker answers
+ * from its copy of the list, asking no server, and the search runs on the screen. One answer at a time is taken, the
+ * last asked: an earlier one arriving late is dropped. None before the worker's first answer, or where it refused:
+ * nothing is said of a list that wasn't read (1.11.3's gate, messages#6).
  */
-export function useListed(network: NetworkName): MessagingListed {
-  const [listed, setListed] = useState<MessagingListed>(NOT_READ);
+export function useListed(network: NetworkName): MessagingListed | undefined {
+  const [listed, setListed] = useState<MessagingListed>();
   useEffect(() => {
-    setListed(NOT_READ);
+    setListed(undefined);
     let asked = 0;
     let current = true;
     const read = () => {

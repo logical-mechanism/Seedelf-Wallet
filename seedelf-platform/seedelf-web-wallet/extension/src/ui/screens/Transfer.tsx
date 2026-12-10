@@ -11,7 +11,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { joinSentences, useT } from "../../i18n";
 
-import type { Balances, Contact, MessagingListed, PendingTx, SeedelfLookup, TransferSummary } from "../../shared/rpc";
+import type { Balances, Contact, PendingTx, SeedelfLookup, TransferSummary } from "../../shared/rpc";
 import { SEEDELF_NAME_RULE, seedelfName } from "../../shared/seedelf-name";
 import { call, isStale } from "../background";
 import { BuildStage } from "../components/BuildStage";
@@ -23,6 +23,7 @@ import { ContactEditor, ContactPicker, useContacts } from "../components/Contact
 import { HintButton, HintText, useHint } from "../components/Hint";
 import { LeftOutNote } from "../components/LeftOut";
 import { SeedelfSearch } from "../components/SeedelfSearch";
+import { nameLooksShared, readsAsName, searchSeedelfs, SEARCH_SHOWN, type NamedOthers } from "../seedelf-search";
 import {
   AddRecipient,
   fieldId,
@@ -397,6 +398,14 @@ export function Transfer({
 /** An ordinary address or a $handle, which Send can't pay: Make public and the public account's Send can. */
 const ADDRESS_LIKE = /^(addr1|addr_test1)[0-9a-z]+$|^\$[a-z0-9_.-]+$/i;
 
+/** What New message's search is given (`SeedelfNameInput`'s `search`). */
+export interface SeedelfSearchIn {
+  /** The Seedelfs taking messages, as the worker's copy of the list holds them; none before its first answer. */
+  names?: readonly string[];
+  /** The user's conversations' names, which a row's tag is held to beside the list's and the contacts'. */
+  others?: NamedOthers;
+}
+
 /**
  * A seedelf's name, looked up once it's whole, with Contacts to pick from and to save it to; reports what it
  * found. An ordinary address pasted here is said to be one, with the ways to pay it (chunk 23's review, P-1):
@@ -408,7 +417,11 @@ const ADDRESS_LIKE = /^(addr1|addr_test1)[0-9a-z]+$|^\$[a-z0-9_.-]+$/i;
  * With `search` (New message, the owner's 2026-12-09 call), what's typed short of a whole name is a search of the
  * Seedelfs taking messages, never a wrong name: each found one a row that puts its whole name here (SeedelfSearch).
  * A whole name pasted is looked up as ever, and nothing is said of the list for it: the copy searched is as its last
- * read left it, maybe hours ago, while the first message's press reads the whole list.
+ * read left it, maybe hours ago, while the first message's press reads the whole list. From 1.11.3's gate: what finds
+ * no row and reads as a name pasted short of whole (a full stop with it, quotes, a character over or under, its short
+ * form) gets the name's rule, as Send says it, never "a whole name pasted is still looked up" with nothing looked up
+ * (messages#1, words#1); nothing is said of a list the worker hasn't answered with yet (messages#6); and a whole name
+ * found whose tag reads like another Seedelf's says so under it, as its row did before the rows went.
  */
 export function SeedelfNameInput({
   id,
@@ -435,8 +448,8 @@ export function SeedelfNameInput({
   addressNote?: string;
   /** The contacts once one is saved here, for a page that names things by them too: Messages' (screens#9). */
   onContacts?: (contacts: Contact[]) => void;
-  /** The Seedelfs taking messages, as the worker's copy of the list holds them, to search as the user types: Messages'. */
-  search?: MessagingListed;
+  /** The Seedelfs taking messages, to search as the user types: Messages'. */
+  search?: SeedelfSearchIn;
 }) {
   const t = useT();
   const hint = useHint();
@@ -453,7 +466,19 @@ export function SeedelfNameInput({
   const hasContacts = !!contacts?.some((c) => c.kind === "seedelf");
   // Short of a whole name, and no address: a search, where there is one.
   const query = search && !name && !ADDRESS_LIKE.test(value.trim()) ? value.trim() : "";
-  const nameProblem = value.trim() !== "" && !name && !query ? SEEDELF_NAME_RULE() : undefined;
+  // What it finds, once the worker has answered with the list.
+  const results = query && search?.names ? searchSeedelfs(query, search.names, contacts, SEARCH_SHOWN, search.others) : undefined;
+  // A name pasted short of whole, which no row answers: the rule, never a search that found none.
+  const notWhole = query !== "" && !results?.hits.length && readsAsName(query);
+  const nameProblem = value.trim() !== "" && !name && (!query || notWhole) ? SEEDELF_NAME_RULE() : undefined;
+  // The whole name found reads, by its tag, like another Seedelf's: its row's line, said again once the rows are gone.
+  const sharedTag =
+    !!search?.names &&
+    !!name &&
+    found.state === "found" &&
+    found.seedelf.name === name &&
+    !found.seedelf.own &&
+    nameLooksShared(name, search.names, contacts, search.others);
   const hintText = search ? t("messages.searchHint") : t("transfer.nameHint");
 
   // Look the seedelf up once a whole name is pasted.
@@ -556,11 +581,16 @@ export function SeedelfNameInput({
         ) : (
           <p className="note">{idleNote ?? t("transfer.pasteName")}</p>
         )}
+        {sharedTag && (
+          <p className="field-note" data-testid={`${id}-shared`}>
+            {t("messages.warn.searchShared")}
+          </p>
+        )}
       </div>
-      {search && query && (
+      {results && !nameProblem && (
         <SeedelfSearch
-          query={query}
-          listed={search}
+          hits={results.hits}
+          more={results.more}
           contacts={contacts}
           onPick={(picked) => {
             onChange(picked);

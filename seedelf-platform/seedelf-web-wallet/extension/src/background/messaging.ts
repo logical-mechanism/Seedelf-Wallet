@@ -4815,6 +4815,8 @@ export class MessagingService {
     let read: ListRead = "failed";
     /** The Seedelfs the copy holds a certificate of, where the copy's room let some go by no name (`evictedAll`). */
     let present: Set<string> | undefined;
+    // The copy's certificates before this read, in its order: what New message's search answers from (`listed`).
+    const before = [...held.certificates.keys()];
     for (let pages = 0; pages < LIST_PAGES_A_READ; pages++) {
       let page: CertificatePage;
       try {
@@ -4944,6 +4946,11 @@ export class MessagingService {
       held.dirty = true;
       await this.writeList(network, held, false);
     }
+    // The copy holds other certificates than it did, or in another order: open pages are told, so a New message opened
+    // before this read (an unlock's first seconds) searches what it left, never the copy stored at the unlock before for
+    // as long as it stays open (1.11.3's gate, messages#4). Held to the gate as any notice is (`notify`); a page's read
+    // of the names asks the worker alone (`listed`).
+    if (!sameList(before, [...held.certificates.keys()])) this.notify(network);
     // Part of the list: the next sync reads on, whatever this unlock read before (W-A). Whole again where a mark stands:
     // the withdrawals set right on the whole copy, as a pass on part of it left them (`reconcile`), and the first posted.
     if (behind || heldBack) await this.askList(network);
