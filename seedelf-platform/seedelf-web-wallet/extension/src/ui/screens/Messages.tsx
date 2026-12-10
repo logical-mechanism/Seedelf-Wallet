@@ -289,6 +289,7 @@ export function Messages({
     ) : (
       <NewMessagePane
         on={on}
+        others={titles}
         onContacts={setContacts}
         onBack={wide ? undefined : () => setOpen(undefined)}
         onStarted={(cid) => from(open)({ kind: "thread", cid })}
@@ -2159,11 +2160,14 @@ function RequestPane({
 
 function NewMessagePane({
   on,
+  others,
   onContacts,
   onBack,
   onStarted,
 }: {
   on: boolean;
+  /** Every conversation's name, with its Seedelf: what a search row's tag is held to, as a thread's is (`tagShared`). */
+  others: ReadonlyArray<{ title: string; seedelf?: string }>;
   /** The contacts once one is saved here: the conversation it starts is named by it (screens#9). */
   onContacts: (contacts: Contact[]) => void;
   onBack?: () => void;
@@ -2216,7 +2220,7 @@ function NewMessagePane({
           idleNote={t("messages.searchIdle")}
           addressNote={t("messages.notAnAddress")}
           onContacts={onContacts}
-          search={listed}
+          search={{ names: listed?.names, others }}
         />
         {found.state === "found" && found.seedelf.own && (
           <p className="field-note" role="alert">

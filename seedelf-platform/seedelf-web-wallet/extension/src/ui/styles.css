@@ -1822,12 +1822,6 @@ html:has(.screen__head--sticky) {
   grid-row: 1 / 3;
 }
 
-/* A search row's line that its tag reads like another Seedelf's. */
-.token-row__sub--warn {
-  color: var(--warn);
-  white-space: normal;
-}
-
 .token-row__label {
   font-weight: 600;
   overflow: hidden;

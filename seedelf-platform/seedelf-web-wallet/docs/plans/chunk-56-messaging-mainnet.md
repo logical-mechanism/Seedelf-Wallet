@@ -1,6 +1,6 @@
 # Chunk 56 · Messages on mainnet
 
-**Status (2026-12-07): close to the opening.** ✅ 56e (#431, #433). ✅ 56f (#429, deployed; its live test and off-switch drill passed). ✅ 56h's light part: the dependency advisories in CI (#435) and the review of what changed, with its fixes and the overnight batch (#437). 56b's design was dropped and 56c stopped (2026-11-29, below). 1.11.0 and 1.11.1 shipped all of it on preprod, with the one switch (#449), and 1.11.1's gate ran the two-wallet run on preprod. The relay that's running is `main`'s: seedelf-data hasn't changed there since its last deploy (2026-12-04). The AI pass's branch changes it, so a deploy is owed once that merges.
+**Status: ✅ opened on mainnet in 1.11.2** (item 3 below); this plan waits only for its move to the archive. As it stood on 2026-12-07, before the opening: ✅ 56e (#431, #433). ✅ 56f (#429, deployed; its live test and off-switch drill passed). ✅ 56h's light part: the dependency advisories in CI (#435) and the review of what changed, with its fixes and the overnight batch (#437). 56b's design was dropped and 56c stopped (2026-11-29, below). 1.11.0 and 1.11.1 shipped all of it on preprod, with the one switch (#449), and 1.11.1's gate ran the two-wallet run on preprod. The relay that's running is `main`'s: seedelf-data hasn't changed there since its last deploy (2026-12-04). The AI pass's branch changes it, so a deploy was owed once that merged: it was made from `b31710dc`.
 
 **Left, in order** (the owner, 2026-12-07: "a docs pass then a high skilled AI pass again"):
 1. ✅ **The docs pass** (#454): every Messages doc checked against the code by fresh-context reviewers and corrected; the owner's calls of 2026-12-07 written in; security.md's *Before production* list rewritten as *What's still open*, since no person will review it for now; the CLAUDE.md files checked.
@@ -324,7 +324,9 @@ The docs first, reviewed, then 56c builds it. Branch `web-wallet/messaging-mainn
   - Two facts found on the way are in architecture.md's *Where Messages runs*: Playwright's debugger keeps the service worker running, and an offscreen document passes the UI port's check as a wallet page.
   - Two of its items that hold without the split go to 56e: a payment to a register of x_m that the funds scan doesn't find, and Messages' decrypted lists cleared at a lock.
 
-### 56d ⬜ The protocol's last changes before the freeze
+### 56d ⛔ The protocol's last changes before the freeze
+
+**Not taken: the freeze came first, in 1.11.2** (1.11.3's gate, words#6). Nothing below was done before it, so none of it is ever done in place: the vector files are frozen (protocol.md §20), never re-recorded, and the derived draws are [the backlog's](../backlog.md) line, with vector files of their own beside the frozen ones if they're built. What follows is the step as it was planned.
 
 Branch `web-wallet/messaging-mainnet-protocol`. **❓ The owner's call:** the derived draws are recommended for the backlog, since no reader can tell them from drawn ones. But the session and reveal vectors record a writer's bytes, and the freeze pins those files by their hash: after the freeze the derived draws would come with vector files of their own beside the frozen ones, and the crate would keep the drawn path its frozen vectors test. Before the freeze, the files are re-recorded once, in place. Call 3 was decided (a) on 2026-12-07, so nothing here changes a format. The loose ends are what the clean room (56h) finds it can't reproduce from the text, pinned before the freeze.
 

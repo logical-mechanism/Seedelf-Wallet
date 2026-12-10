@@ -1377,7 +1377,7 @@ describe("New message's search (the owner, 2026-12-09)", () => {
     const { container, root, to } = await newMessage({ names: [ALICE] });
     type(to, "zed");
     expect(one(container, "seedelf-search-none").textContent).toBe(
-      "None found in the list as last read. A whole name pasted is still looked up.",
+      "No one else's Seedelf found in the list as last read. A whole name pasted is still looked up.",
     );
     // A whole name pasted is looked up whatever the list read here holds.
     type(to, nameOf("zed", "0000111122223333"));
@@ -1917,6 +1917,216 @@ describe("the second pass on the screens (the owner, 2026-12-03)", () => {
     click(one(container, "messages-seedelfs-open"));
     const rows = byTest(container, "messages-seedelf");
     expect(rows.map((r) => marks(r).length)).toEqual([1, 1]);
+    act(() => root.unmount());
+  });
+});
+
+/** New message opened, its contacts answered and, unless `listed` is undefined, its list of Seedelfs taking messages. */
+async function newMessageOpened(listed: { names: string[] } | undefined, contacts: Contact[] = [], conversations: MessagingConversation[] = []) {
+  const mounted = await mount(overviewOf(conversations));
+  click(one(mounted.container, "messages-new"));
+  await answer("contacts", contacts);
+  if (listed) await answer("messaging-listed", listed);
+  const to = elements(mounted.container).find((e) => e.getAttribute("id") === "message-to")!;
+  return { ...mounted, to };
+}
+const NAME_RULE = "A Seedelf's name is 64 characters long, only 0–9 and a–f, and starts 5eed0e1f. Paste the whole name.";
+
+describe("New message's search (1.11.3's gate)", () => {
+  // messages#1, words#1: 1.11.2 said the name's rule for each of these; #461 said "None found … A whole name pasted is
+  // still looked up." and looked nothing up.
+  for (const [what, pasted] of [
+    ["a trailing full stop", `${ALICE}.`],
+    ["quotes around it", `"${ALICE}"`],
+    ["one character too many", `${ALICE}0`],
+    ["one character short, of a Seedelf not on the copy", nameOf("zed", "0000111122223333").slice(0, 63)],
+    ["64 hex characters that don't start 5eed0e1f", "ab".repeat(32)],
+    ["its short form, typed as every Messages screen shows it", `5eed0e1f…${ALICE.slice(-16)} #0`],
+    ["a sentence around it", `my Seedelf is ${ALICE} ok`],
+  ] as const) {
+    it(`messages#1: says the name's rule for ${what}, never that it will be looked up`, async () => {
+      const { container, root, to } = await newMessageOpened({ names: [] });
+      type(to, pasted);
+      const said = `${one(container, "message-to-note").textContent} ${byTest(container, "seedelf-search-none")[0]?.textContent ?? ""}`;
+      expect(said).toContain(NAME_RULE);
+      expect(said).not.toContain("A whole name pasted is still looked up.");
+      expect(byTest(container, "seedelf-search")).toHaveLength(0);
+      expect(to.getAttribute("aria-invalid")).toBe("true");
+      expect(asked("seedelf-lookup")).toHaveLength(0);
+      act(() => root.unmount());
+    });
+  }
+
+  it("still finds a listed Seedelf by a name pasted a character short, or with characters a page doesn't draw in it", async () => {
+    const { container, root, to } = await newMessageOpened({ names: [ALICE] });
+    // A row answers it: no rule, though it reads as a name.
+    type(to, ALICE.slice(0, 63));
+    expect(byTest(container, "seedelf-search-row")).toHaveLength(1);
+    expect(one(container, "message-to-note").textContent).toBe("");
+    expect(to.getAttribute("aria-invalid")).toBeNull();
+    // A zero-width space and a soft hyphen, as some pages put in a long word: neither is hex, both are dropped.
+    type(to, `${ALICE.slice(0, 20)}\u200b${ALICE.slice(20, 40)}\u00ad${ALICE.slice(40)}`);
+    expect(byTest(container, "seedelf-search-row")).toHaveLength(1);
+    act(() => root.unmount());
+  });
+
+  it("says the name's rule for a name pasted short of whole before the list is answered, and nothing of the list", async () => {
+    const { container, root, to } = await newMessageOpened(undefined);
+    type(to, `${ALICE}.`);
+    expect(one(container, "message-to-note").textContent).toBe(NAME_RULE);
+    expect(byTest(container, "seedelf-search-none")).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  // messages#2: the line's own rule says `white-space: normal`, but `.token-row__sub`'s nowrap comes later at the same
+  // specificity and wins, so the line is cut to one line with an ellipsis (about 276 px at a 360 px side panel).
+  it("messages#2: lets the line that a tag reads like another's wrap, never cut to one line", async () => {
+    const { container, root, to } = await newMessageOpened({ names: [LOOKALIKE, ALICE] }, [CONTACT]);
+    type(to, "alice");
+    const has = classes(one(container, "seedelf-search-shared"));
+    const css = readFileSync(new URL("../src/ui/styles.css", import.meta.url), "utf8");
+    // Every top-level rule whose selector is only classes the line holds (`.a` or `.a.b`): the cascade's winner for
+    // white-space, by specificity, then by the stylesheet's order.
+    let best: { specificity: number; at: number; value: string } | undefined;
+    for (const m of css.matchAll(/\n((?:\.[\w-]+)+) \{([^}]*)\}/g)) {
+      const names = m[1]!.slice(1).split(".");
+      if (!names.every((n) => has.includes(n))) continue;
+      const ws = /white-space:\s*([\w-]+)/.exec(m[2]!);
+      if (!ws) continue;
+      const c = { specificity: names.length, at: m.index!, value: ws[1]! };
+      if (!best || c.specificity > best.specificity || (c.specificity === best.specificity && c.at > best.at)) best = c;
+    }
+    expect(best?.value).toBe("normal");
+    act(() => root.unmount());
+  });
+
+  // messages#3: the row's aria-label replaces its content as its accessible name, so the line is never heard.
+  it("messages#3: says to a screen reader that a row's tag reads like another's", async () => {
+    const { container, root, to } = await newMessageOpened({ names: [LOOKALIKE, ALICE] }, [CONTACT]);
+    type(to, "alice");
+    const row = byTest(container, "seedelf-search-row")[1]!;
+    const label = row.getAttribute("aria-label");
+    const described = (row.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => elements(container).find((e) => e.getAttribute("id") === id)?.textContent ?? "")
+      .join(" ");
+    const heard = label === null ? row.textContent : `${label} ${described}`;
+    expect(heard).toContain("Another Seedelf goes by this name too, or one like it.");
+    act(() => root.unmount());
+  });
+
+  // messages#5: the thread's header weighs other conversations' names (`tagShared`'s `others`); the search doesn't.
+  it("messages#5: marks a row whose tag reads like a conversation's Seedelf, as that conversation's header would", async () => {
+    const written = conversation({ cid: "c1", role: "initiator", handle: ALICE });
+    const other = nameOf("alice", "9999888877776666");
+    const { container, root, to } = await newMessageOpened({ names: [other] }, [], [written]);
+    type(to, "alice");
+    const rows = byTest(container, "seedelf-search-row");
+    expect(rows).toHaveLength(1);
+    expect(byTest(rows[0]!, "seedelf-search-shared")).toHaveLength(1);
+    act(() => root.unmount());
+  });
+
+  // words#2: a stranger's request the user answered and named "alice", no Seedelf shown: the thread's check counts it.
+  it("marks a row whose tag reads like a conversation the user named, whatever its Seedelf", async () => {
+    const named = conversation({ cid: "c1", role: "responder", name: "alice" });
+    const { container, root, to } = await newMessageOpened({ names: [ALICE] }, [], [named]);
+    type(to, "alice");
+    const rows = byTest(container, "seedelf-search-row");
+    expect(rows).toHaveLength(1);
+    expect(one(rows[0]!, "seedelf-search-shared").textContent).toBe("Another Seedelf goes by this name too, or one like it.");
+    act(() => root.unmount());
+  });
+
+  // The conversation with that very Seedelf is no other: its row stays clean.
+  it("never marks a row for the user's own conversation with that Seedelf", async () => {
+    const written = conversation({ cid: "c1", role: "initiator", handle: ALICE });
+    const { container, root, to } = await newMessageOpened({ names: [ALICE] }, [], [written]);
+    type(to, "alice");
+    const rows = byTest(container, "seedelf-search-row");
+    expect(rows).toHaveLength(1);
+    expect(byTest(rows[0]!, "seedelf-search-shared")).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  // The rows go once a name is whole, and the line went with them: said again under what the lookup found, for a row
+  // pressed and for a name pasted, never for one that reads like no other.
+  it("says under the name found that its tag reads like another Seedelf's, as its row did", async () => {
+    const twin = nameOf("alice", "9999888877776666");
+    const { container, root, to } = await newMessageOpened({ names: [twin, ALICE, nameOf("carol", "fedcba9876543210")] });
+    type(to, "alice");
+    const rows = byTest(container, "seedelf-search-row");
+    expect(rows.map((r) => byTest(r, "seedelf-search-shared").length)).toEqual([1, 1]);
+    click(rows[0]!);
+    expect(byTest(container, "message-to-shared")).toHaveLength(0);
+    await answer("seedelf-lookup", { name: twin, label: "alice", own: false });
+    expect(one(container, "message-to-shared").textContent).toBe("Another Seedelf goes by this name too, or one like it.");
+    // One pasted whole that reads like no other: found, and no line.
+    type(to, nameOf("carol", "fedcba9876543210"));
+    await answer("seedelf-lookup", { name: nameOf("carol", "fedcba9876543210"), label: "carol", own: false });
+    expect(one(container, "message-to-note").textContent).toContain("Found:");
+    expect(byTest(container, "message-to-shared")).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  // One of the wallet's own, pasted: "That's your own Seedelf." is the pane's line, and the tag's line isn't said of it.
+  it("never says under the wallet's own Seedelf that its tag reads like another's", async () => {
+    const twin = nameOf("web-wallet", "9999888877776666");
+    const { container, root, to } = await newMessageOpened({ names: [twin] });
+    type(to, MINE);
+    await answer("seedelf-lookup", { name: MINE, label: "web-wallet", own: true });
+    expect(one(container, "message-to-note").textContent).toContain("Found:");
+    expect(byTest(container, "message-to-shared")).toHaveLength(0);
+    // A stranger's under the same tag is told.
+    type(to, nameOf("web-wallet", "aaaa000011112222"));
+    await answer("seedelf-lookup", { name: nameOf("web-wallet", "aaaa000011112222"), label: "web-wallet", own: false });
+    expect(byTest(container, "message-to-shared")).toHaveLength(1);
+    act(() => root.unmount());
+  });
+
+  // messages#6: before the worker's first answer the page held `{ names: [] }` and said the list holds none.
+  it("messages#6: says nothing of the list before the worker has answered", async () => {
+    const { container, root, to } = await newMessageOpened(undefined);
+    expect(asked("messaging-listed")).toHaveLength(1);
+    type(to, "ali");
+    expect(byTest(container, "seedelf-search-none")).toHaveLength(0);
+    act(() => root.unmount());
+  });
+});
+
+describe("New message's search: what held (1.11.3's gate)", () => {
+  it("still says an address or a $handle is one, and searches neither", async () => {
+    const { container, root, to } = await newMessageOpened({ names: [ALICE] });
+    type(to, "addr_test1qz2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps7zex2k2xt3uqxgjqnnj83ws8lhrn648jjxtwq2ytjqp");
+    const note = one(container, "message-to-note").textContent ?? "";
+    expect(note).toContain("That's an ordinary address, not a Seedelf's name.");
+    expect(note).toContain("Messages go to a Seedelf, never to an address.");
+    expect(byTest(container, "seedelf-search")).toHaveLength(0);
+    expect(byTest(container, "seedelf-search-none")).toHaveLength(0);
+    type(to, "$alice");
+    expect(one(container, "message-to-note").textContent).toContain("Messages go to a Seedelf, never to an address.");
+    expect(byTest(container, "seedelf-search-none")).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
+  it("reads the list again when the worker says Messages changed, and drops an older answer that comes late", async () => {
+    const { container, root, to } = await newMessageOpened({ names: [] });
+    await changed();
+    await changed();
+    const waiting = asked("messaging-listed");
+    expect(waiting).toHaveLength(2);
+    // The later read's answer first, then the earlier one's, late: the earlier is dropped.
+    await act(async () => {
+      waiting[1]!.resolve({ names: [ALICE] });
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    await act(async () => {
+      waiting[0]!.resolve({ names: [] });
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    type(to, "alice");
+    expect(byTest(container, "seedelf-search-row")).toHaveLength(1);
     act(() => root.unmount());
   });
 });

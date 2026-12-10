@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Contact } from "../src/shared/rpc";
-import { SEARCH_SHOWN, searchSeedelfs } from "../src/ui/seedelf-search";
+import { nameLooksShared, readsAsName, SEARCH_SHOWN, searchSeedelfs } from "../src/ui/seedelf-search";
 
 /** A whole name: the prefix, the tag's bytes, the output index, then `fill` for the transaction id, cut to 32 bytes. */
 function nameOf(tag: string, fill: string, index = 0): string {
@@ -93,5 +93,70 @@ describe("a tag that reads like another's", () => {
       { name: mine, shared: false },
       { name: stranger, shared: true },
     ]);
+  });
+});
+
+// 1.11.3's gate (messages#5, words#2): the thread's own header holds a tag to the user's other conversations' names
+// (messaging.ts `tagShared`); the search held it to the listed tags and the contacts alone, so a row read clean here and
+// flagged in the thread it started, after the first message had gone.
+describe("a tag that reads like one of the user's conversations", () => {
+  const alice = nameOf("alice", "a1");
+  const twin = nameOf("alice", "b2");
+
+  it("is marked for a conversation with another Seedelf, or with none known, never for its own", () => {
+    const marked = (others: Array<{ title: string; seedelf?: string }>) =>
+      searchSeedelfs("alice", [twin], undefined, SEARCH_SHOWN, others).hits;
+    expect(marked([])).toEqual([{ name: twin, shared: false }]);
+    // A Seedelf the user wrote to that's on the list no more, shown by its tag.
+    expect(marked([{ title: "alice", seedelf: alice }])).toEqual([{ name: twin, shared: true }]);
+    // A stranger's request the user named, no Seedelf shown.
+    expect(marked([{ title: "Alice" }])).toEqual([{ name: twin, shared: true }]);
+    // The user's own conversation with that very Seedelf is no other.
+    expect(marked([{ title: "alice", seedelf: twin }])).toEqual([{ name: twin, shared: false }]);
+    expect(marked([{ title: "carol" }])).toEqual([{ name: twin, shared: false }]);
+  });
+
+  it("is said of a whole name too, picked or pasted, on the list or not", () => {
+    expect(nameLooksShared(alice, [alice, twin], undefined)).toBe(true);
+    // Pasted, and not on the copy: it still reads like the one that is.
+    expect(nameLooksShared(alice, [twin], undefined)).toBe(true);
+    expect(nameLooksShared(alice, [alice], undefined)).toBe(false);
+    expect(nameLooksShared(alice, [alice], undefined, [{ title: "alice" }])).toBe(true);
+    // A contact's own Seedelf is named by the user, never by its tag.
+    expect(nameLooksShared(alice, [alice, twin], [contact("Al", alice)])).toBe(false);
+  });
+});
+
+// 1.11.3's gate (messages#1, words#1): what reads as a name pasted short of whole, where no row answers it, gets the
+// name's rule from the field (Transfer.tsx `SeedelfNameInput`).
+describe("what reads as a name pasted, short of whole", () => {
+  const alice = nameOf("alice", "a1");
+
+  it("holds the prefix every name starts with, or is as long as a name", () => {
+    for (const typed of [
+      `${alice}.`,
+      `"${alice}"`,
+      `${alice}0`,
+      alice.slice(0, 63),
+      "ab".repeat(32),
+      `5eed0e1f…${alice.slice(-16)} #0`,
+      `my Seedelf is ${alice}`,
+      alice.toUpperCase().slice(0, 40),
+      `5eed 0e1f 616c`,
+    ]) {
+      expect(readsAsName(typed), typed).toBe(true);
+    }
+  });
+
+  it("is never a tag, a contact's name or the end of a name as the screens show it", () => {
+    for (const typed of ["ali", "Bob from work", alice.slice(-16), alice.slice(8, 40), "5eed0e1", "   ", "🌱"]) {
+      expect(readsAsName(typed), typed).toBe(false);
+    }
+  });
+
+  it("finds by hex whatever a page doesn't draw in it", () => {
+    const broken = `${alice.slice(0, 30)}\u200b${alice.slice(30, 50)}\u00ad\n${alice.slice(50)}`;
+    expect(found(broken, [alice])).toEqual([alice]);
+    expect(found(` ${alice.slice(-16).toUpperCase()}\u200b `, [alice])).toEqual([alice]);
   });
 });

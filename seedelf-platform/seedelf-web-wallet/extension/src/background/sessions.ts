@@ -2448,7 +2448,8 @@ export class SessionService {
     // dozen bytes and their fee more. Its cap (mostBootstrap, privateBootstrapMost) is a deposit of one UTxO's, and
     // near it the deposit of every part's couldn't pay, so it came back with no box and its fees spent (1.6.0's review).
     // Asked now the parts are built, for the UTxOs they pay, it refuses past it before anything goes: never circular,
-    // since fewer boxes take no more UTxOs, and a cap of more UTxOs is never above one of fewer.
+    // since it's asked for the parts as built, and a cap of more UTxOs is never above one of fewer. Fewer boxes nearly
+    // always take no more UTxOs; where they do (a pick by history), the next review is held to its own parts the same way.
     if (mix.bootstrap && later.length) {
       const paid = [first ?? summary, ...later].reduce((n, part) => n + part.payments.filter((p) => p.address === address).length, 0);
       const most = await this.deps.lovejoin!.privateBootstrapMost(network, mix.pool, params, paid);
@@ -4067,7 +4068,14 @@ export class SessionService {
     };
     // A mix: once funded, its boxes go through Lovejoin and the rest comes back, one chain.
     // Stopped, it comes back directly: the way out of a mix whose chain can't go.
-    if (s.mix) return go((u) => this.bringBack(network, s.index, rows, !!s.auto?.stopping, u));
+    // Never, stopped or not, while a part of its funding on chain isn't listed yet (partsUnlisted): its chain built on
+    // the parts that show puts in fewer boxes than its review said, or none ("its ADA doesn't pay for a box"), and the
+    // part listed late comes back alone, a second fee, or stays where it paid only an output's least. A stopped swap's
+    // return waited for this already; a mix's first step didn't, and a Bootstrap's funding goes in parts since 1.11.3
+    // (its gate, money#1).
+    if (s.mix) {
+      return partsUnlisted(s, listed, now()) ? undefined : go((u) => this.bringBack(network, s.index, rows, !!s.auto?.stopping, u));
+    }
     // A return through Lovejoin that stopped partway (a transaction Koios
     // never took, a closed browser): what's at the account now came from the
     // chain itself, so nothing "arrives" from outside. What's left comes back

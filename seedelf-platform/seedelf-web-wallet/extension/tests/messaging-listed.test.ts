@@ -82,3 +82,34 @@ describe("New message's list of Seedelfs taking messages", { timeout: 120_000 },
     await expect(bob.messaging.listed("preprod")).rejects.toBeInstanceOf(WalletLocked);
   });
 });
+
+// 1.11.3's gate, messages#4: a read of the list that changed the copy told no page, so a New message opened before the
+// unlock's first read kept searching the copy stored at the unlock before, for as long as it stayed open
+// (ui/messaging.ts `useListed` asks again only when the worker says Messages changed).
+describe("a read of the list that changes the copy (1.11.3's gate)", { timeout: 120_000 }, () => {
+  const readList = (who: { messaging: unknown }) =>
+    (who.messaging as { readList(network: NetworkName): Promise<unknown> }).readList("preprod");
+
+  it("tells open pages, so New message's search reads the names again", async () => {
+    const { relay, alice } = await listing();
+    const erin = whole("erin", "e5");
+    relay.putCertificate("preprod", strangerCertificate(erin));
+    alice.changed.length = 0;
+    await readList(alice);
+    await alice.messaging.whenIdle();
+    expect((await alice.messaging.listed("preprod")).names[0]).toBe(erin);
+    expect(alice.changed).toContain("preprod");
+  });
+
+  it("tells no page where the read left the copy as it was", async () => {
+    const { alice } = await listing();
+    await readList(alice);
+    await alice.messaging.whenIdle();
+    const names = (await alice.messaging.listed("preprod")).names;
+    alice.changed.length = 0;
+    await readList(alice);
+    await alice.messaging.whenIdle();
+    expect((await alice.messaging.listed("preprod")).names).toEqual(names);
+    expect(alice.changed).toEqual([]);
+  });
+});
