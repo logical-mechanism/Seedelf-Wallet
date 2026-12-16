@@ -19,8 +19,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const extension = resolve(here, "../extension");
 const translations = resolve(extension, "src/i18n/translations");
 
-/** The Koios each network's page reads (`NETWORKS` in ../extension/src/networks.ts). */
-const KOIOS = ["https://api.koios.rest", "https://preprod.koios.rest"];
+/** The server the page reads, on both networks: src/lib/data.ts `SERVER` (tests/data.test.ts holds the two together). */
+const SERVER = "https://mainnet.seedelf.logicalmechanism.io";
 
 /** The wallet's i18n, on the page's bundles: each `./<language>.json` its translations module imports. */
 function walletWords(): Plugin {
@@ -65,8 +65,8 @@ function walletLook(): Plugin {
 
 /**
  * The built page's Content Security Policy, as a meta tag: GitHub Pages sends
- * no headers. Scripts and WebAssembly from the page alone, Koios the only other
- * host it talks to, no frame (`frame-ancestors` doesn't work from a meta tag, so
+ * no headers. Scripts and WebAssembly from the page alone, the data layer's
+ * server the only other host it talks to, no frame (`frame-ancestors` doesn't work from a meta tag, so
  * main.tsx refuses one itself). Only in the build: Vite's dev server injects
  * inline scripts.
  */
@@ -78,7 +78,7 @@ function policy(): Plugin {
     "img-src 'self' data:",
     "font-src 'self'",
     // The page's own WebAssembly is fetched too.
-    `connect-src 'self' ${KOIOS.join(" ")}`,
+    `connect-src 'self' ${SERVER}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");

@@ -43,7 +43,7 @@
   "pay.signing": "{{name}} で署名してください。",
   "pay.declined": "{{name}} が署名しなかったため、何も送られていません。",
   "pay.failed": "送られませんでした: {{why}}",
-  "pay.koiosDown": "Koios から応答がありません。しばらくしてからもう一度お試しください。",
+  "pay.serverDown": "サーバーに接続できませんでした。しばらくしてからもう一度お試しください。",
   "pay.paid.heading": "支払い済み",
   "pay.paid.sent": "送りました。ブロックに入ると、各 Seedelf に届きます。通常は 1 分以内です。",
   "pay.paid.transaction": "トランザクション",

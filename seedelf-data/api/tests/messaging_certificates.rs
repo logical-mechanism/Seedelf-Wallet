@@ -27,6 +27,7 @@ use seedelf_data_api::messaging::price::Prices;
 use seedelf_data_api::messaging::reading::Reading;
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, Listing, POOLS, Relay};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
 use serde_json::Value;
@@ -108,10 +109,11 @@ fn relayed_as(relay: Relay, off: bool) -> Relayed {
     });
     let relay = Arc::new(relay);
     let router = seedelf_data_api::app(
-        state,
+        state.clone(),
         submit,
         edge.clone(),
         relay.clone(),
+        Arc::new(Pay::mainnet_only(state)),
         &[WALLET.to_string()],
     );
     Relayed {

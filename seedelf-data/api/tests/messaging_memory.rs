@@ -26,6 +26,7 @@ use seedelf_data_api::edge::{Edge, Egress};
 use seedelf_data_api::messaging::price::Prices;
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, Relay};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
 use serde_json::Value;
@@ -138,7 +139,14 @@ async fn a_kept_envelope_costs_the_heap_about_its_own_bytes() {
     let koios = KoiosMock::start();
     let view = Koios::with(&koios.url, Duration::from_secs(5), Duration::ZERO).unwrap();
     let relay = Arc::new(Relay::with_pools(None, &POOL).with_view("preprod", View::Koios(view)));
-    let app = seedelf_data_api::app(state, submit, edge, relay.clone(), &[]);
+    let app = seedelf_data_api::app(
+        state.clone(),
+        submit,
+        edge,
+        relay.clone(),
+        Arc::new(Pay::mainnet_only(state)),
+        &[],
+    );
     // Served as main.rs serves it: its listener's socket options, its caps
     // on connections, and its record of each (serve.rs).
     let listener = seedelf_data_api::serve::listen("127.0.0.1:0".parse().unwrap()).unwrap();

@@ -1,0 +1,426 @@
+//! The pay page's preprod reads (`pay.rs`), against a Koios on loopback:
+//! the names answer made from the contract's rows, read a page at a time;
+//! kept, and sent stale while Koios can't be read; within a day's budget; a
+//! 429 rests it. Mainnet's routes are the index's own answers (and CORS for
+//! the page's origin is `edge.rs`'s test).
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::{RawQuery, State};
+use axum::http::{Request, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use seedelf_data_api::chain::Chain;
+use seedelf_data_api::pay::{Pay, Preprod, Times};
+use seedelf_data_api::state::AppState;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const CONTRACT: &str = "94bca9c099e84ffd90d150316bb44c31a78702239076a0a80ea4a469";
+const POLICY: &str = "84967d911e1a10d5b4a38441879f374a07f340945bcf9e7697485255";
+const ADDRESS: &str = "addr_test1wz2te2wqn85yllvs69grz6a5fsc60pczywg8dg9gp6j2g6g7mzn9f";
+const TIP_HASH: &str = "a1170bce77424a2b0a5875887cc72314dfe40b7b6c0d1cff30cb2fdd118a7bbc";
+
+#[derive(Default)]
+struct Fake {
+    rows: Vec<Value>,
+    params: Vec<Value>,
+    /// Every request, `<route>?<query>`, in order.
+    asked: Vec<String>,
+    bodies: Vec<Value>,
+    /// What every request is answered with instead, and its Retry-After.
+    status: Option<(u16, Option<&'static str>)>,
+}
+
+type Shared = Arc<Mutex<Fake>>;
+
+struct Koios {
+    url: String,
+    fake: Shared,
+}
+
+impl Koios {
+    async fn start(rows: Vec<Value>) -> Self {
+        let fake: Shared = Arc::new(Mutex::new(Fake {
+            rows,
+            params: vec![json!({ "epoch_no": 331, "min_fee_a": 44, "min_fee_b": 155381 })],
+            ..Fake::default()
+        }));
+        let app = Router::new()
+            .route("/api/v1/tip", get(tip))
+            .route("/api/v1/credential_utxos", post(credential_utxos))
+            .route("/api/v1/epoch_params", get(epoch_params))
+            .with_state(fake.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Koios { url, fake }
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.fake.lock().unwrap().asked.clone()
+    }
+
+    fn answer(&self, status: Option<(u16, Option<&'static str>)>) {
+        self.fake.lock().unwrap().status = status;
+    }
+}
+
+/// Counts the request, and answers its status instead when one is set.
+fn asked(fake: &Shared, route: &str, query: Option<String>) -> Option<Response> {
+    let mut fake = fake.lock().unwrap();
+    fake.asked
+        .push(format!("{route}?{}", query.unwrap_or_default()));
+    fake.status.map(|(status, after)| {
+        let mut response = StatusCode::from_u16(status).unwrap().into_response();
+        if let Some(after) = after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, after.parse().unwrap());
+        }
+        response
+    })
+}
+
+async fn tip(State(fake): State<Shared>, RawQuery(query): RawQuery) -> Response {
+    if let Some(refused) = asked(&fake, "tip", query) {
+        return refused;
+    }
+    axum::Json(json!([{
+        "hash": TIP_HASH, "epoch_no": 331, "abs_slot": 141_733_873,
+        "block_height": 5_535_621, "block_time": 1_797_417_073
+    }]))
+    .into_response()
+}
+
+/// Koios's paging: 1,000 rows from after the keyset `or=(…)` names, in order.
+async fn credential_utxos(
+    State(fake): State<Shared>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> Response {
+    if let Some(refused) = asked(&fake, "credential_utxos", query.clone()) {
+        return refused;
+    }
+    let mut fake = fake.lock().unwrap();
+    fake.bodies.push(serde_json::from_slice(&body).unwrap());
+    let query = query.unwrap_or_default();
+    let after = query.split_once("tx_hash.gt.").map(|(_, rest)| {
+        let hash = rest.split(',').next().unwrap().to_string();
+        let index: u64 = rest
+            .split("tx_index.gt.")
+            .nth(1)
+            .unwrap()
+            .split(')')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        (hash, index)
+    });
+    let page: Vec<Value> = fake
+        .rows
+        .iter()
+        .filter(|row| match &after {
+            None => true,
+            Some((hash, index)) => {
+                let (h, i) = (
+                    row["tx_hash"].as_str().unwrap(),
+                    row["tx_index"].as_u64().unwrap(),
+                );
+                (h, i) > (hash.as_str(), *index)
+            }
+        })
+        .take(1000)
+        .cloned()
+        .collect();
+    axum::Json(Value::Array(page)).into_response()
+}
+
+async fn epoch_params(State(fake): State<Shared>, RawQuery(query): RawQuery) -> Response {
+    if let Some(refused) = asked(&fake, "epoch_params", query) {
+        return refused;
+    }
+    axum::Json(Value::Array(fake.lock().unwrap().params.clone())).into_response()
+}
+
+/// A contract row as Koios gives it: `n` names its transaction.
+fn row(n: u32, assets: Value) -> Value {
+    json!({
+        "tx_hash": format!("{n:064x}"), "tx_index": 0, "address": ADDRESS, "value": "5000000",
+        "inline_datum": { "bytes": "d8799f4100ff", "value": {} }, "asset_list": assets,
+        "reference_script": null, "block_time": 1_797_400_000
+    })
+}
+
+fn seedelf(name: &str) -> Value {
+    json!([{ "policy_id": POLICY, "asset_name": name, "quantity": "1", "decimals": 0, "fingerprint": "asset1" }])
+}
+
+fn name(n: u32) -> String {
+    format!("5eed0e1f{n:056x}")
+}
+
+fn pay(koios: &Koios, times: Times, budget: u32) -> Router {
+    let state = Arc::new(AppState::new(
+        Chain::connect("postgresql://nobody@127.0.0.1:1/nothing").unwrap(),
+    ));
+    let preprod = Preprod::with(&koios.url, times, budget).unwrap();
+    seedelf_data_api::pay::routes().with_state(Arc::new(Pay::new(state, preprod)))
+}
+
+async fn read(app: &Router, path: &str) -> (StatusCode, Value) {
+    let request = Request::get(path).body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 64 << 20).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+const KEEP: Times = Times {
+    names: Duration::from_secs(3600),
+    params: Duration::from_secs(3600),
+    stale: Duration::from_secs(3600),
+};
+
+const NEVER_KEPT: Times = Times {
+    names: Duration::ZERO,
+    params: Duration::ZERO,
+    stale: Duration::from_secs(3600),
+};
+
+#[tokio::test]
+async fn preprods_names_are_the_contracts_rows_that_hold_a_seedelf() {
+    let mut script = row(5, seedelf(&name(5)));
+    script["reference_script"] =
+        json!({ "hash": "00", "size": 1, "type": "plutusV3", "bytes": "00" });
+    let mut two_tokens = row(6, seedelf(&name(6)));
+    two_tokens["asset_list"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "policy_id": "ab".repeat(28), "asset_name": "", "quantity": "7" }));
+    let mut not_hex = row(7, seedelf(&name(7)));
+    not_hex["inline_datum"] = json!({ "bytes": "zz" });
+    let koios = Koios::start(vec![
+        row(1, seedelf(&name(1))),
+        // ADA alone, and a token that isn't a Seedelf: no name.
+        row(2, json!([])),
+        row(
+            3,
+            json!([{ "policy_id": "ab".repeat(28), "asset_name": "5eed0e1f00", "quantity": "1" }]),
+        ),
+        // The same name again: the first row is the one.
+        row(4, seedelf(&name(1))),
+        script,
+        two_tokens,
+        not_hex,
+    ])
+    .await;
+    let app = pay(&koios, KEEP, 100);
+
+    let (status, answer) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["network"], "preprod");
+    assert_eq!(
+        answer["tip"],
+        json!({ "slot": 141_733_873, "hash": TIP_HASH, "time": 1_797_417_073 })
+    );
+    let names: Vec<&str> = answer["names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [name(1), name(5), name(6)]);
+    assert_eq!(
+        answer["names"][0]["row"],
+        json!({
+            "ref": format!("{:064x}#0", 1), "address": ADDRESS, "lovelace": "5000000",
+            "assets": [[POLICY, name(1), "1", 0]], "datum": "d8799f4100ff",
+            "created": { "slot": 141_716_800, "time": 1_797_400_000 }
+        })
+    );
+    assert_eq!(answer["names"][1]["row"]["script"], true);
+    assert_eq!(
+        answer["names"][2]["row"]["assets"][1],
+        json!(["ab".repeat(28), "", "7", 0])
+    );
+
+    // Koios was asked for the tip and one page of the contract, as the wallet asks.
+    let asked = koios.asked();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0], "tip?");
+    assert_eq!(
+        asked[1],
+        "credential_utxos?select=tx_hash,tx_index,address,value,inline_datum,asset_list,reference_script,block_time\
+         &order=tx_hash.asc,tx_index.asc&limit=1000"
+    );
+    assert_eq!(
+        koios.fake.lock().unwrap().bodies[0],
+        json!({ "_payment_credentials": [CONTRACT], "_extended": true })
+    );
+}
+
+#[tokio::test]
+async fn the_contract_is_read_a_page_at_a_time_each_after_the_last_row() {
+    let rows: Vec<Value> = (1..=1500)
+        .map(|n| {
+            row(
+                n,
+                if n % 500 == 0 {
+                    seedelf(&name(n))
+                } else {
+                    json!([])
+                },
+            )
+        })
+        .collect();
+    let koios = Koios::start(rows).await;
+    let app = pay(&koios, KEEP, 100);
+    let (status, answer) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::OK);
+    let names: Vec<&str> = answer["names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [name(500), name(1000), name(1500)]);
+    let asked = koios.asked();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    let last = format!("{:064x}", 1000);
+    assert!(
+        asked[2].starts_with(&format!(
+            "credential_utxos?or=(tx_hash.gt.{last},and(tx_hash.eq.{last},tx_index.gt.0))&select="
+        )),
+        "{}",
+        asked[2]
+    );
+}
+
+#[tokio::test]
+async fn an_answer_is_kept_and_koios_asked_once() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, KEEP, 100);
+    let first = read(&app, "/pay/v1/preprod/names").await;
+    let second = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(first, second);
+    read(&app, "/pay/v1/preprod/params").await;
+    read(&app, "/pay/v1/preprod/params").await;
+    assert_eq!(koios.asked().len(), 3, "{:?}", koios.asked());
+}
+
+#[tokio::test]
+async fn while_koios_fails_the_kept_answer_is_sent_until_its_stale() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, NEVER_KEPT, 100);
+    let (status, kept) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::OK);
+    koios.answer(Some((500, None)));
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await,
+        (StatusCode::OK, kept)
+    );
+
+    // Kept no time at all: the page hears it couldn't be read, and can ask again.
+    let stale = Times {
+        stale: Duration::ZERO,
+        ..NEVER_KEPT
+    };
+    let app = pay(&koios, stale, 100);
+    koios.answer(None);
+    assert_eq!(read(&app, "/pay/v1/preprod/names").await.0, StatusCode::OK);
+    koios.answer(Some((500, None)));
+    let (status, answer) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(
+        (status, &answer["error"]),
+        (StatusCode::SERVICE_UNAVAILABLE, &json!("unavailable"))
+    );
+}
+
+#[tokio::test]
+async fn past_the_days_budget_koios_is_asked_nothing_and_kept_answers_are_sent() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    // The tip and one page.
+    let app = pay(&koios, NEVER_KEPT, 2);
+    let (status, kept) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await,
+        (StatusCode::OK, kept)
+    );
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/params").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(koios.asked().len(), 2, "{:?}", koios.asked());
+}
+
+#[tokio::test]
+async fn a_429_leaves_koios_alone() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, NEVER_KEPT, 100);
+    koios.answer(Some((429, Some("120"))));
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    koios.answer(None);
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/params").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(koios.asked(), ["tip?"]);
+}
+
+#[tokio::test]
+async fn preprods_parameters_are_koioss_newest_row() {
+    let koios = Koios::start(vec![]).await;
+    let app = pay(&koios, NEVER_KEPT, 100);
+    let (status, answer) = read(&app, "/pay/v1/preprod/params").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer,
+        json!([{ "epoch_no": 331, "min_fee_a": 44, "min_fee_b": 155381 }])
+    );
+    assert_eq!(koios.asked(), ["epoch_params?limit=1"]);
+
+    // A row that isn't an epoch's parameters isn't passed on.
+    koios.fake.lock().unwrap().params = vec![json!({ "error": "no" })];
+    let app = pay(
+        &koios,
+        Times {
+            stale: Duration::ZERO,
+            ..NEVER_KEPT
+        },
+        100,
+    );
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/params").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn a_query_is_refused_and_asks_nothing() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, KEEP, 100);
+    for path in [
+        "/pay/v1/preprod/names?limit=1",
+        "/pay/v1/preprod/params?x",
+        "/pay/v1/mainnet/names?a=b",
+    ] {
+        assert_eq!(read(&app, path).await.0, StatusCode::BAD_REQUEST, "{path}");
+    }
+    assert!(koios.asked().is_empty());
+}

@@ -12,6 +12,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use seedelf_data_api::chain::Chain;
 use seedelf_data_api::edge::{Edge, Egress};
 use seedelf_data_api::messaging::Relay;
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
 use serde_json::Value;
@@ -30,10 +31,11 @@ fn app(ceiling: Option<u64>) -> Router {
         Egress::new(ceiling, None),
     ));
     seedelf_data_api::app(
-        state,
+        state.clone(),
         submit,
         edge,
         Arc::new(Relay::new(None)),
+        Arc::new(Pay::mainnet_only(state)),
         &[WALLET.to_string()],
     )
 }
@@ -82,6 +84,101 @@ async fn only_the_wallets_origin_may_read() {
             .headers()
             .contains_key("access-control-allow-origin")
     );
+}
+
+/// A CORS fetch the pay page makes, from its own origin.
+fn from_the_pay_page(method: Method, path: &str) -> Request<Body> {
+    let mut request = from("203.0.113.7", method, path);
+    let headers = request.headers_mut();
+    headers.insert(header::ORIGIN, PAY_PAGE.parse().unwrap());
+    headers.insert("sec-fetch-mode", "cors".parse().unwrap());
+    request
+}
+
+const PAY_PAGE: &str = "https://logical-mechanism.github.io";
+
+/// The pay page reads its own routes and nothing else of the server's:
+/// elsewhere it's refused before any work, with no CORS for it to read.
+#[tokio::test]
+async fn the_pay_page_reads_its_routes_alone() {
+    assert_eq!(seedelf_data_api::pay::ORIGINS, [PAY_PAGE]);
+    let app = app(None);
+    for path in ["/pay/v1/mainnet/names", "/pay/v1/mainnet/params"] {
+        // No source is up: a 503 the page can read, and its Retry-After.
+        let response = app
+            .clone()
+            .oneshot(from_the_pay_page(Method::GET, path))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert_eq!(
+            response.headers()["access-control-allow-origin"],
+            PAY_PAGE,
+            "{path}"
+        );
+    }
+    // Preprod's with no budget: a 503 too, and nothing asked.
+    let response = app
+        .clone()
+        .oneshot(from_the_pay_page(Method::GET, "/pay/v1/preprod/names"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["access-control-allow-origin"], PAY_PAGE);
+
+    for path in [
+        "/api/v1/tip",
+        "/seedelf/v1/mainnet/names",
+        "/messaging/v1/mainnet/envelopes",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(from_the_pay_page(Method::GET, path))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        assert!(
+            !response
+                .headers()
+                .contains_key("access-control-allow-origin"),
+            "{path}"
+        );
+    }
+    // A preflight, for its routes alone (its GETs need none).
+    let mut preflight = from_the_pay_page(Method::OPTIONS, "/pay/v1/preprod/params");
+    preflight
+        .headers_mut()
+        .insert("access-control-request-method", "GET".parse().unwrap());
+    let response = app.clone().oneshot(preflight).await.unwrap();
+    assert_eq!(response.headers()["access-control-allow-origin"], PAY_PAGE);
+    let mut preflight = from_the_pay_page(Method::OPTIONS, "/api/v1/credential_utxos");
+    preflight
+        .headers_mut()
+        .insert("access-control-request-method", "POST".parse().unwrap());
+    let response = app.clone().oneshot(preflight).await.unwrap();
+    assert!(
+        !response
+            .headers()
+            .contains_key("access-control-allow-origin")
+    );
+
+    // Another page on github.io reads none of them, and the wallet reads them too.
+    let mut other = from_the_pay_page(Method::GET, "/pay/v1/mainnet/names");
+    other
+        .headers_mut()
+        .insert(header::ORIGIN, "https://someone.github.io".parse().unwrap());
+    let response = app.clone().oneshot(other).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(
+        !response
+            .headers()
+            .contains_key("access-control-allow-origin")
+    );
+    let response = app
+        .oneshot(from("203.0.113.7", Method::GET, "/pay/v1/mainnet/names"))
+        .await
+        .unwrap();
+    assert_eq!(response.headers()["access-control-allow-origin"], WALLET);
 }
 
 #[tokio::test]

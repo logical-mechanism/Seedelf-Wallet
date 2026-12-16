@@ -19,6 +19,7 @@ use seedelf_data_api::edge::{Edge, Egress, IN_FLIGHT_MESSAGING, Part};
 use seedelf_data_api::messaging::price::Prices;
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, Relay};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
 use serde_json::Value;
@@ -68,7 +69,8 @@ async fn server(dir: Option<&std::path::Path>) -> Server {
     let submit = Arc::new(Submit::new(None, None).unwrap());
     let edge = Arc::new(Edge::new(true, vec![], Egress::new(None, None)));
     let relay = Arc::new(Relay::with_pools(dir, &POOL));
-    let app = seedelf_data_api::app(state, submit, edge.clone(), relay.clone(), &[]);
+    let pay = Arc::new(Pay::mainnet_only(state.clone()));
+    let app = seedelf_data_api::app(state, submit, edge.clone(), relay.clone(), pay, &[]);
     let listener = seedelf_data_api::serve::listen("127.0.0.1:0".parse().unwrap()).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
