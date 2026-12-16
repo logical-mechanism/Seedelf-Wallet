@@ -10,6 +10,13 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["bindings"]
+# The JavaScript exports (src/bindings.rs). A crate that calls `api` from
+# Rust, as the pay page's does, depends on this one without them, so none of
+# the wallet's exports end up in its module.
+bindings = []
+
 [dependencies]
 anyhow = "1.0.98"
 blstrs = "0.7.1"
