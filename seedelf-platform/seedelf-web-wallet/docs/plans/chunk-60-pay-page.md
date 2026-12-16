@@ -1,0 +1,229 @@
+# Chunk 60 · Pay a Seedelf from any wallet
+
+**Status: ⬜ not started.** Nothing is built. Written 2026-12-15 at the owner's ask. This plan lands on its own branch, `web-wallet/pay-page-plan` from `main`. Each step gets its own branch, `web-wallet/pay-page-<step>`, and its own PR into `main`.
+
+**What the owner asked (2026-12-15):**
+- The page: "this means we can make it look really nice as the cli is just a thrown together mess to force cli to work. Very simple too but fits our branding and style. It just does a single thing. Allows anyway to connect and pay one or many seedelfs in a single transaction. Honestly most of the code is already written since we have something like that in the web wallet anyway."
+- Why: "a user would not have to load their wallet into seedelf then make that payment. And etrnl and lace are not going to implement this feature at all. But we also do want to encourage users to use our wallet becuase they can do the private payments".
+- Where: GitHub Pages, built from this repository. "It would mean we dont have to cross the no js with js here and have it be built in this repo too." The website stays without JavaScript.
+
+**The frame:**
+- **One page, one job** [choice]. Connect a browser wallet (CIP-30), name one or more Seedelfs with an amount each, review, sign in that wallet, done: one transaction. No account, no history, nothing kept between visits.
+- **The payer is public; the Seedelf paid is not.** The payment is an ordinary transaction from the payer's wallet, so the chain shows who paid and how much, as with any wallet. What it hides is which Seedelf was paid: each output sits under a fresh re-randomization of the Seedelf's register, as a payment from Seedelf Wallet does. Paying with the payer hidden too stays the wallet's own Send privately, and the page says so in one line.
+- **Reuse, not rewrite** [choice]. The transaction is core's `build::account_send_many`, the builder the wallet's Send publicly uses to pay Seedelfs. The register checks, the contract read and the brand are the wallet's. What's new is the glue: reading a browser wallet's UTxOs, a small WebAssembly crate, the page and its deploy.
+- **The CLI's signing page isn't the base** (the owner: "a thrown together mess to force cli to work"). It stays as it is, for the CLI.
+- **Every payment passes the wallet's checks** [code]: the Seedelf sits at the contract's own address, its register is payable (`is_payable`: torsion-free, neither point the identity), and no output is under its minimum.
+
+**The marks:**
+- **[code]:** read in this repository at `e3f418fb` (`main`).
+- **[assumed]:** nothing here proves it.
+- **[choice]:** a call this plan makes, which the owner can overturn.
+
+## What the payer sees
+
+1. **The form:** a Seedelf's name and an amount in ADA, and *Add recipient*. A pay link (below) fills in the first row.
+2. **Connect:** the browser wallets the page finds in `window.cardano`, by their own names and icons. Seedelf Wallet is among them when its Settings let sites connect; the page treats it like any other.
+3. **Review:** each Seedelf by its whole name, with its tag where the name has one, and its amount; the fee; the total; the network. One line: the payment shows your wallet and the amounts, not which Seedelf you paid.
+4. **Pay:** the payer's wallet asks them to sign, and the page submits through that wallet.
+5. **Paid:** the transaction's id, an explorer link, and one line pointing to Seedelf Wallet for paying privately, with the store link.
+
+Screen text stays short: a button and one short line. Details go in the page's README.
+
+## What's already built
+
+[code], at `e3f418fb`. Paths are from `seedelf-platform/` unless they say otherwise.
+
+| What the page needs | Where it is | How the page gets it |
+|---|---|---|
+| A payment from a key account's UTxOs to 1 to 100 Seedelfs, each under a fresh register, change to a given address, the fee priced for every distinct payment key among the inputs | `seedelf-core/src/build.rs`: `account_send_many` (line 861), the signer count at 1101 | Called as it is, with `Staking::none()` and no note |
+| A Seedelf's register from a contract row: a whole name, the row at the contract's own address (never the KEY address carrying the contract's hash), holding that Seedelf | `seedelf-web-wallet/wasm/src/lib.rs`: `recipient_register` (3326), `is_seedelf_name` (3317), `at_wallet_contract` (2538) | Moved into core (60a); the wallet calls them there |
+| At most 100 recipients | `lib.rs`: `MAX_RECIPIENTS` (1562), `check_recipients` (1564) | Moved with them |
+| A browser wallet's witness set added to an unsigned transaction, the body byte for byte | `wasm/src/cip30.rs`: `attach_witnesses` (2385) | Moved into core (60a) |
+| Address bytes as CIP-30 gives them | `cip30.rs`: `address_hex` (496) | Moved into core (60a) |
+| A UTxO as CIP-30's `TransactionUnspentOutput` | `cip30.rs`: `utxo_cbor` (341), which writes the wallet's UTxOs for sites | The page needs the reverse, new in 60a; `utxo_cbor` is its round-trip test |
+| Finding a Seedelf without telling a server which: read every row at the contract, find the name on the device | `extension/src/background/contract-scan.ts`: `readKoiosView` (150); `transfer.ts`: `seedelfUtxo` (194) | The same read, from the page, through Koios |
+| A name's rules: the whole name, its tag, the spaces a page wouldn't draw | `extension/src/shared/seedelf-name.ts` | Imported (see *The look and the words*) |
+| The look: navy `#011833`, teal `#00c4bc`, the dark surfaces, Inter | `extension/src/ui/styles.css`'s `:root` tokens and `@font-face` rules, `extension/public/fonts/`, [brand/](../../brand/README.md) | A shared tokens file (60b) |
+
+What the page can't take as it is [code]:
+- **The wallet's WebAssembly module is 4 MB** (`wasm/pkg/seedelf_wasm_bg.wasm`, 4,047,019 bytes), with Messages, Lovejoin and the script evaluator in it. A crate depending on `seedelf-wasm` would carry every one of its `#[wasm_bindgen]` exports, so the page gets its own small crate over core.
+- **The wallet's translations are about 1 MB** (`extension/src/i18n/translations/`: en 288 KB, es 338 KB, ja 369 KB). `ui/format.ts` and `shared/seedelf-name.ts` import them, through `i18n`. The page has its own short translation files, and imports only modules that don't bring the wallet's.
+- **`i18n/core.ts` touches `chrome` only inside functions, guarded** (`storedLanguage`, `setLanguage`, `follow`), so importing it on a page doesn't throw. `startI18n` is the wallet's and the page doesn't call it.
+- **`Recipients.tsx`, `ReviewTotals.tsx` and `ui/preferences.tsx`** reach the worker (`./background`, `shared/rpc`), and stay the wallet's. The page's form is its own, in the same look.
+
+## Design
+
+### Where it lives
+
+- **`seedelf-platform/seedelf-web-wallet/pay/`** [choice], beside `extension/` and `wasm/`: its own `package.json` (Vite, React, TypeScript, Vitest and Playwright, as the extension's), `src/`, `e2e/` and `README.md`.
+- **`pay/wasm/`, the crate `seedelf-pay-wasm`** (`publish = false`): a workspace member, built with the workspace's `[profile.wasm-release]`. `wasm/build.sh` takes a crate's manifest as an argument, so both builds share its toolchain checks [choice], rather than a second copy of the script.
+- **Its exports, and nothing else:**
+  - `findSeedelfs(rows, network)`: the contract's rows, as Koios's `credential_utxos` gives them, to each Seedelf's name and register. Only rows at the contract's own address count, through the moved `at_wallet_contract` and `recipient_register`.
+  - `readUtxos(cbors, network)`: CIP-30's `getUtxos` answer to rows. It keeps only UTxOs whose payment credential is a key: the page can't witness a native script's or a Byron address's, so those are left out and counted on the review.
+  - `buildPayment(request)`: `account_send_many` over those rows, with the protocol parameters, the change address and `invalid_hereafter`. It returns the unsigned transaction, the fee, each amount paid and each minimum.
+  - `attachWitnesses(tx, witnessSet)`: the moved function.
+
+### Reading the payer's wallet (CIP-30)
+
+- `enable()`, then `getNetworkId()`: 1 is mainnet, and 0 is read as preprod [choice]. A preview wallet then finds nothing on preprod to spend, and its own check refuses to sign; nothing is lost.
+- `getUtxos()` and `getChangeAddress()`. The UTxOs are read in the page's WebAssembly, never looked up on Koios, so Koios never sees the payer's addresses.
+- `signTx(tx, false)`, `attachWitnesses`, then `submitTx`. The page never submits through Koios.
+- **Wallets differ** [assumed until 60d]: what `getUtxos` returns for several addresses or accounts, whether it holds back the collateral UTxO, its optional `paginate`. The page calls `getUtxos()` with no arguments and builds from what it's given.
+
+### Finding a Seedelf
+
+- **The page reads the whole contract and finds the name on the payer's device** [choice], as the wallet does when it reads Koios (`readKoiosView`): `credential_utxos` for the contract's hash, paged as the wallet's own read is. No request names a Seedelf.
+- **Not through the data layer, in this chunk.** Its CORS answers only the wallet's extension ids (`DATA_ORIGINS`), and adding the page would be a server change and a deploy (see *Not in this chunk*).
+- **A Seedelf is paid only by its whole name.** `seedelf-name.ts`: "Tags aren't unique (anyone can mint "alice"), so a seedelf is only ever paid by its full name." The review shows the whole name and the tag, and the module's handling of lookalike spaces (`SHOWN_SPACE`) comes with it.
+- A name that isn't in the contract: "No Seedelf by that name on Mainnet." A row the checks refuse: the check's own words.
+
+### The pay link
+
+- **The link's details go in the fragment** [choice]: `…/#to=5eed0e1f…&ada=25&network=preprod`, every part but `to` optional. A browser never sends the fragment to the server, nor in a `Referer`, so the host's logs never show which Seedelf a visitor came to pay.
+- **One recipient a link** [choice]; more are added on the page. The amount stays editable.
+- **The whole name shows on the review, large.** A link can carry anyone's name, so the payer checks it with the person they're paying.
+
+### The look and the words
+
+- **The wallet's tokens, shared** [choice]. 60b moves `styles.css`'s `:root` tokens and `@font-face` rules into `extension/src/ui/tokens.css`, which `styles.css` imports: a move and nothing else. The page imports it, and its own short CSS uses the same names (`--bg`, `--surface`, `--accent`), the 4 px grid and the pill buttons. Inter is served from the page's own files, as the wallet's is; no font service.
+- **Components it imports as they are** [code: they import nothing of the worker or the wallet's i18n]: `SeedelfMark.tsx` and `MiddleEllipsis.tsx`. The emblem from `extension/public/brand/`.
+- **Its own words** in its own small files, in the browser's language (call 7). A phrase the wallet already says keeps the wallet's wording in each language.
+- **Nothing it imports may bring the wallet's translations.** Where a module it needs does (`seedelf-name.ts` does, for its error text), its pure part is split out as a move first [choice], so the page and the wallet run the same code; a copy held to the same vectors is the fallback.
+- **The name: "Pay a Seedelf"** [choice]. *Seedelf* and *Seedelf Wallet* are written as the wallet writes them, held by a words test as `extension/tests/words.test.ts` holds the wallet's.
+- **The footer:** the source link, the privacy link and the commit the page was built from. No maker line.
+
+### What it asks, and who learns what
+
+**What a payment costs in requests** [code, for today's contract of 74 rows]: three to Koios. The contract (`credential_utxos`, one page today), the protocol parameters (`epoch_params`) and the tip (`tip`, for `invalid_hereafter`). The payer's UTxOs and the submit go through the payer's wallet. Koios's public tier limits by IP: the payer's.
+
+| Who | Learns |
+|---|---|
+| GitHub, the host | The visitor's IP, and that the page was opened. Not the fragment, so not which Seedelf |
+| Koios | That the visitor's IP read the whole contract, the parameters and the tip, as every visitor does. Not which Seedelf, nor the payer's addresses |
+| The payer's wallet | The transaction it signs, as for any site |
+| Anyone reading the chain | The payer's inputs and change, and an amount into the contract under a fresh register. Not which Seedelf |
+| The payer | Which output they made, so they can see when it's spent, as with any payment to a Seedelf ([privacy.md](../privacy.md)) |
+
+The page sets no cookie and keeps nothing in the browser. It isn't the extension, so the privacy policy doesn't cover it today (call 4).
+
+### Safety on the page
+
+- **A Content Security Policy in a meta tag**, since GitHub Pages can't send headers: scripts and WebAssembly from the page's own origin (`'wasm-unsafe-eval'`), `connect-src` Koios's mainnet and preprod hosts alone, `img-src` the page and `data:` (the wallets' icons), no inline script.
+- **It refuses to run inside a frame.** The check is in script, since `frame-ancestors` doesn't work from a meta tag.
+- **One address, linked from the wallet and the website only.** Anyone can copy an open-source page; the defence is that the real one is always reached the same way.
+- **A deploy needs the owner** (60c): run by hand on `main` and approved on the `github-pages` environment, with third-party actions pinned by commit as [web-wallet.yml](../../../../.github/workflows/web-wallet.yml) pins them. The footer shows the deployed commit.
+
+### Hosting and deploy
+
+- **This repository has a Pages site today** [code: GitHub's API, 2026-12-15]: the legacy build from `main`'s root, which renders the root README at `https://logical-mechanism.github.io/Seedelf-Wallet/`. A repository has one Pages site, so the page replaces it (call 8). Nothing in the repository links that address [code]. The switch is the owner's: Settings → Pages → Source → *GitHub Actions*.
+- **The workflow, `.github/workflows/pay-page.yml`:** on a PR touching `pay/`, `seedelf-core/`, `seedelf-crypto/`, `seedelf-koios/`, `wasm/build.sh` or `Cargo.lock`, it builds and tests. On `workflow_dispatch` from `main`, it also deploys, with `actions/upload-pages-artifact` and `actions/deploy-pages`. Vite's `base` follows the address (call 1).
+- **GitHub's rule for Pages** [code: docs.github.com, 2026-12-15]: it "is not intended for or allowed to be used as a free web-hosting service to run your online business, e-commerce site, or any other website that is primarily directed at either facilitating commercial transactions or providing commercial software as a service (SaaS)", and sites "shouldn't be used for sensitive transactions like sending passwords or credit card numbers". The page is a free, open-source tool that charges nothing, and the payer's own wallet signs; it handles no password and no card. If GitHub ever reads it otherwise, the build is static files and moves to any host.
+- **Koios answers a page on another origin** [code: a CORS preflight, 2026-12-15]: `access-control-allow-origin: *`.
+
+## Steps
+
+### 60a ⬜ The Rust (two PRs)
+
+1. **The move** (a light review). `recipient_register`, `is_seedelf_name`, `at_wallet_contract`, `MAX_RECIPIENTS` with `check_recipients`, `attach_witnesses` and `address_hex` go from `seedelf-wasm` into core, with their tests. `seedelf-wasm` calls them there, and nothing else changes. Chunk 59's rules for a move hold, its move check too if 59a has landed.
+2. **The crate.**
+   - The UTxO reader goes into core, returning `seedelf-koios`'s `UtxoResponse`. A test in `seedelf-wasm` writes rows with `utxo_cbor` and reads them back: ADA alone, tokens, an inline datum, a reference script, base and enterprise addresses. A script or Byron payment credential is left out.
+   - `seedelf-pay-wasm`, with the four exports above. Its offline tests pay 1, 3 and 100 Seedelfs from rows at two payment keys, and decode the result. Value is conserved. Each output sits at the contract under a payable register, distinct from the Seedelf's own and from the others. The change goes to the change address. Signed with the two test keys, the fee covers `linear_fee` of the signed size.
+   - `wasm/build.sh` takes the crate's manifest. The module's size goes in this plan.
+   - The seedelf-platform CLAUDE.md's workspace layout gets the crate.
+
+### 60b ⬜ The page (one PR)
+
+- **The move first:** `tokens.css` out of `styles.css`, and `seedelf-name.ts`'s pure part, if it's needed. A test that reads `styles.css`'s text is checked before the move (chunk 59's guard table).
+- **The page:** the form, Connect, the review, Paid; its words in three languages (call 7); the link's fragment; the CSP; the frame check; the words test. Mainnet is off in the build [choice] until 60d.
+- **Vitest:** the link's parser; contract rows to names, a KEY-address row carrying the contract's hash among them; the CIP-30 adapter against a fake wallet.
+- **Playwright, on the built page:** a fake CIP-30 wallet that signs with a test key in Node, and Koios answered from fixtures (the extension's e2e fixtures where they fit). It pays one Seedelf and three, and decodes the transaction the fake was asked to sign. Refusals: an unknown name, under the minimum, more than 100, the wallet declining, the wrong network.
+- New tests are repeated under a 2-CPU taskset before CI.
+
+### 60c ⬜ CI and the first deploy (one PR, then the owner)
+
+- `pay-page.yml`, as above.
+- **The owner:** the Pages source switch, the `github-pages` environment with the owner as its required reviewer, and the first run: preprod only.
+
+### 60d ⬜ Live, preprod then mainnet
+
+- **Claude, on preprod**, in the live harness: Seedelf Wallet's dev build as the connected wallet (its Settings letting sites connect), paying wallet A's and B's Seedelfs from A's public account, then each private balance showing its payment. One recipient and several, and inputs at several addresses.
+- **The owner, on preprod, by hand:** Eternl and Lace [assumed: the owner has them]; a hardware wallet through one of them, if one is at hand.
+- **Then mainnet:** a build with mainnet on, deployed. The first mainnet payment is the owner's; Claude makes none.
+
+### 60e ⬜ The wallet's link, and the docs (one PR)
+
+- **Receive privately links the page** (call 5). Its line now reads "Only someone using Seedelf Wallet can pay this. Anyone else needs your public address." [code: flows.md's *Receive privately*]. It gets a *Copy pay link* beside the name. A changed translated value takes the i18n checks: the tests that read it, the reasons, back-translation.
+- **The docs:** `pay/README.md`; flows.md's *Receive privately*; privacy.md, from the table above; architecture.md (the crate, what moved into core); development.md (the build and the deploy); a line in the root README; SECURITY.md (call 6); the privacy policy, with a dated *Changes* entry (call 4).
+- **The plan moves to the archive**, with what its PRs did.
+
+## Not in this chunk
+
+- **Tokens** (call 2).
+- **Paying an address or an ADA Handle.** The page pays Seedelfs only.
+- **Paying privately.** That's the wallet's Send privately.
+- **The data layer.** Reading the contract there needs the page's origin in `DATA_ORIGINS` and a deploy. Koios is enough at today's size.
+- **A note on the payment (CIP-20).** It's public, and nothing asked for one.
+- **The website.** It's outside this repository. Its "Create a Seedelf and share its name. Anyone can pay it." becomes true once the page is live.
+- **The CLI's signing page.**
+- **`web+cardano` links (CIP-13).** The backlog's line stands.
+
+## What doesn't change
+
+- The contracts and variant 1's hashes, the key derivations and every frozen vector.
+- The wallet's behaviour. 60a's and 60b's moves are moves, with the wallet's tests unchanged; the only change a user sees is 60e's link, if call 5 says so.
+- The extension's manifest, permissions and CSP.
+
+## The owner's calls
+
+Each has a recommendation, which the owner can overturn.
+
+1. ❓ **The address.**
+   - **Recommended: `https://logical-mechanism.github.io/Seedelf-Wallet/` to start.** It needs no setup.
+   - The alternative is a subdomain, such as `pay.logicalmechanism.io`: a DNS `CNAME`, and the domain verified in the organization's settings so no one else can claim it.
+   - **Who loses what:** the github.io address is long in a link and looks like any GitHub user's page, so a payer has less to recognize. A subdomain reads as yours, and relies on the domain staying registered. Moving later keeps old links working, since GitHub sends the github.io address on to a custom domain once one is set [assumed: GitHub's documented behaviour].
+2. ❓ **Tokens.**
+   - **Recommended: ADA only, in this chunk.**
+   - The alternative is ADA and tokens, which the builder already pays.
+   - **Who loses what:** with ADA only, someone billed in a stablecoin can't use the page. Tokens add a picker over the payer's UTxOs, decimals and each output's minimum, roughly doubling the form.
+3. ❓ **When it deploys.**
+   - **Recommended: by hand, on `main`, approved by the owner,** as the data layer deploys.
+   - The alternative is on every merge to `main` that touches it.
+   - **Who loses what:** automatic means a core change merged mid-cycle reaches a page that moves money before a release review has read it. By hand, a fix waits for the owner.
+4. ❓ **The privacy policy.**
+   - **Recommended: a short section for the page in the existing policy,** with a dated *Changes* entry, linked from the footer.
+   - The alternative is the page's own few lines.
+   - **Who loses what:** one policy is one place to read and keep true; a separate note can drift from it.
+5. ❓ **The wallet links the page.**
+   - **Recommended: yes, in 60e:** a *Copy pay link* on Receive privately, once mainnet is on.
+   - The alternative is later, leaving the page to be found from the website.
+   - **Who loses what:** without it, a new user's Seedelf can be paid only by Seedelf Wallet users, the gap this chunk exists to close. With it, one line and one control change, in three languages.
+6. ❓ **The bug bounty.**
+   - **Recommended: in scope, at the commit the live page shows.**
+   - The alternative is out of scope.
+   - **Who loses what:** out of scope, a page that moves money is the one place no report is paid. In scope, a report that it can send a payment astray is paid as one against the wallet is.
+7. ❓ **Languages.**
+   - **Recommended: English, Spanish and Japanese, as the wallet.**
+   - The alternative is English first.
+   - **Who loses what:** English alone leaves out the payers of the wallet's Spanish and Japanese users. Three means every string translated, and the ones that warn back-translated.
+8. ❓ **The README page at github.io goes.**
+   - **Recommended: yes.** The repository's own page on GitHub shows the README.
+   - **Who loses what:** a bookmark or an outside link to that address lands on the pay page instead. Nothing in the repository links it.
+
+## Risks and unknowns
+
+- **Browser wallets read CIP-30 differently** [assumed]. 60d tries Eternl and Lace; others are fixed as they're reported.
+- **The page's module size** isn't known until 60a measures it.
+- **Chunk 59 splits `wasm/src/lib.rs` too.** 60a's move touches the same file: whichever lands second is rebuilt on the first. Check before starting.
+- **GitHub's rule for Pages** (above).
+- **Koios down:** the page can't find a Seedelf, and says so. There's no fallback in this chunk.
+- **A copied page** can carry a changed builder. The defence is the one address.
+- **A hardware wallet behind a browser wallet** signs an output to a script address with an inline datum [assumed: Ledger's and Trezor's Cardano apps do].
+
+## Start here (for each step)
+
+1. `git fetch origin`, then a branch `web-wallet/pay-page-<step>` from `origin/main`. Check the branch and `git status --short` in the same command before every commit: other sessions work in the main folder.
+2. Read this plan and the step. Check the line numbers against the files as they are now: they're from `e3f418fb`.
+3. Check for open work on the files, chunk 59's especially. If there is any, ask the owner.
+4. Build and test on two cores, then open the PR. Update this plan: the step's status, what was decided and what was measured.
+
+When the last step merges, what still holds moves into the design docs, and the plan moves to the archive, as [the plans README](README.md) says.
