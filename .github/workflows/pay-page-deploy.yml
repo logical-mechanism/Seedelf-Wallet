@@ -1,0 +1,105 @@
+name: Pay page deploy
+
+# Publishes the pay page (seedelf-platform/seedelf-web-wallet/pay/) as this
+# repository's GitHub Pages site, by hand only: Actions → Pay page deploy →
+# Run workflow, on main (chunk 60's 60c). The page is built and tested here,
+# and the files tested are the files published. Publishing waits for the
+# owner's approval in the github-pages environment, which takes main alone.
+# Pull requests check the page in web-wallet.yml's pay job.
+#
+# The build pays on preprod alone (VITE_ENABLE_MAINNET unset): a mainnet
+# build comes with its own end-to-end tests, once the page has paid on
+# preprod live (60d).
+on:
+  workflow_dispatch:
+
+# One deploy at a time: a second run waits, never cancels the first.
+concurrency:
+  group: pay-page-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The page as `npm run build` makes it, then its tests on those files. Only
+  # its own packages, and no cache: every deploy builds from scratch.
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: seedelf-platform/seedelf-web-wallet/pay
+    steps:
+      # No token left in .git: the build runs every dependency's build script.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The environment takes main alone too; this stops before the build.
+      - name: From main only
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != refs/heads/main ]; then
+            echo "::error::The pay page deploys from main alone, not $REF."
+            exit 1
+          fi
+
+      # The toolchain seedelf-platform/rust-toolchain.toml pins: keep the two
+      # in step.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: 1.98.1
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Cargo.lock is tracked: the CLI must be the wasm-bindgen it pins.
+      - name: Install wasm-bindgen-cli
+        working-directory: seedelf-platform
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Dependencies
+        run: npm ci
+
+      # build.sh (which prints the Rust and clang it built with), then the
+      # words' check, the typecheck and Vite into dist/.
+      - name: Build
+        run: npm run build
+
+      - name: Unit tests
+        run: npm test
+
+      # dist/ itself, served as Pages serves it.
+      - name: End-to-end (Chromium)
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+
+      # The record: each published file and its hash.
+      - name: Checksums
+        working-directory: seedelf-platform/seedelf-web-wallet/pay/dist
+        run: find . -type f -print0 | sort -z | xargs -0 sha256sum
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: seedelf-platform/seedelf-web-wallet/pay/dist
+
+  # Publishes what build uploaded. It builds nothing: the only job here whose
+  # token can write, and only to Pages.
+  pages:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

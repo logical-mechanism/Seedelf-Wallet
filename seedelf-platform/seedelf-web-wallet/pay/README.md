@@ -40,6 +40,7 @@ npm run i18n         # rewrite src/i18n/bundles after changing src/i18n/own or w
 
 - **`build.sh` holds the module to [`wasm/exports.txt`](wasm/exports.txt):** the page's three exports and wasm-bindgen's two. Nothing of the wallet's may appear in it.
 - **`npm run build:page`** stops if `src/i18n/bundles` is out of date.
+- **CI:** pull requests run all of this in [`web-wallet.yml`](../../../.github/workflows/web-wallet.yml)'s `pay` job. The page is published only through [`pay-page-deploy.yml`](../../../.github/workflows/pay-page-deploy.yml), run by hand from `main`, with the owner's approval. It builds and tests the files it publishes.
 - **The e2e runs with no network:**
   - A fake browser wallet ([`e2e/support.ts`](e2e/support.ts)) holds the test phrase's recorded preprod UTxOs.
   - Koios is answered from [`e2e/fixtures/`](e2e/fixtures/), written by [`e2e/fixtures/make.mjs`](e2e/fixtures/make.mjs) from the wallet's recorded data.

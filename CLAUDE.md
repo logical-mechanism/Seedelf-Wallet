@@ -66,6 +66,8 @@ npm run e2e         # Playwright, on the built dist/, over a fake wallet and Koi
 npm run i18n        # after changing its words, or what it imports from the extension
 ```
 
+Pull requests check it in `web-wallet.yml`'s `pay` job. It's published, as this repository's GitHub Pages site, through [.github/workflows/pay-page-deploy.yml](.github/workflows/pay-page-deploy.yml) alone: run by hand on `main`, and the owner approves each run.
+
 ### Data layer ([seedelf-data/](seedelf-data/))
 
 ```bash
