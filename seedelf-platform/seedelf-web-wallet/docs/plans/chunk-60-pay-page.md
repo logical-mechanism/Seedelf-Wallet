@@ -126,7 +126,9 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
 ### Hosting and deploy
 
 - **This repository has a Pages site today** [code: GitHub's API, 2026-12-15]: the legacy build from `main`'s root, which renders the root README at `https://logical-mechanism.github.io/Seedelf-Wallet/`. A repository has one Pages site, so the page replaces it (call 8). Nothing in the repository links that address [code]. The switch is the owner's: Settings → Pages → Source → *GitHub Actions*.
-- **The workflow, `.github/workflows/pay-page.yml`:** on a PR touching `pay/`, `seedelf-core/`, `seedelf-crypto/`, `seedelf-koios/`, `wasm/build.sh` or `Cargo.lock`, it builds and tests. On `workflow_dispatch` from `main`, it also deploys, with `actions/upload-pages-artifact` and `actions/deploy-pages`. Vite's `base` is relative (`./`) [choice], so the same build serves the github.io address and a custom one (call 1).
+- **The check and the deploy** (60c changed this from one path-filtered workflow):
+  - **Pull requests:** a `pay` job in `web-wallet.yml`, part of *Web Wallet required*. It runs whenever that check runs.
+  - **The deploy:** `.github/workflows/pay-page-deploy.yml`, by hand from `main`, with `actions/upload-pages-artifact` and `actions/deploy-pages`. Vite's `base` is relative (`./`) [choice], so the same build serves the github.io address and a custom one (call 1).
 - **GitHub's rule for Pages** [code: docs.github.com, 2026-12-15]: it "is not intended for or allowed to be used as a free web-hosting service to run your online business, e-commerce site, or any other website that is primarily directed at either facilitating commercial transactions or providing commercial software as a service (SaaS)", and sites "shouldn't be used for sensitive transactions like sending passwords or credit card numbers". The page is a free, open-source tool that charges nothing, and the payer's own wallet signs; it handles no password and no card. If GitHub ever reads it otherwise, the build is static files and moves to any host.
 - **Koios answers a page on another origin** [code: a CORS preflight, 2026-12-15]: `access-control-allow-origin: *`.
 
@@ -171,16 +173,30 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
   - All 7 passed four times each on two CPUs (`taskset -c 0,1 … --repeat-each=4`).
 - **Looked at,** each screen at 420 px wide: the form, a pay link with a wallet to connect, connected with a token, the review, paid. One change from looking: an empty token box shows what's held, not a warning; the warning comes once something wrong is typed.
 
-### 60c ⬜ CI and the first deploy (one PR, then the owner)
+### 60c ✅ CI and the first deploy (one PR, then the owner; branch `web-wallet/pay-page-ci`, on #469)
 
-- `pay-page.yml`, as above.
-- **The owner:** the Pages source switch, the `github-pages` environment with the owner as its required reviewer, and the first run: preprod only.
+- **The pull request check is a job in `web-wallet.yml`, not a workflow of its own.** The plan's path list missed what the page is built from: the wallet's modules in `extension/src`, their words, `styles.css`, and seedelf-wasm's own code. A workflow that a path filter skips never reports, so it can't be required (that file's header). The `pay` job:
+  - runs whenever the check does, beside the other five jobs, and *Web Wallet required* waits for it;
+  - runs `npm ci`, `npm run build` (the module held to `exports.txt`, the words' check, the typecheck, Vite), `npm test`, then the e2e on `dist/`.
+  - The `rust` job's clippy covers `seedelf-pay-wasm` too.
+- **The deploy, `pay-page-deploy.yml`, follows `data-layer-deploy.yml`:**
+  - It runs by hand from `main` alone. Its first step fails on any other branch.
+  - It builds from scratch with no cache and runs the unit and e2e tests on the very `dist/` it uploads. It logs each file's SHA-256 as the record.
+  - A second job publishes it with `deploy-pages`, in the `github-pages` environment. That job builds nothing and is the only one whose token can write (`pages`, `id-token`), as `workflows.test.ts` requires; adding a build step to it fails that test.
+  - It builds for preprod alone, with no switch yet (60d).
+- **Measured, 2026-12-16:**
+  - **A clean worktree,** with only the page's own `npm ci` and no `extension/node_modules`, as CI has it: the build, Vitest 18/18 and Playwright 7/7 all pass. So nothing the wallet's modules import resolves only through the extension's packages.
+  - **The rules:** `workflows.test.ts` passes 22/22, and clippy is clean with the pay crate added.
+- **The owner, once it merges:**
+  1. Settings → Pages → Source: *GitHub Actions*. This takes down the README page at the github.io address.
+  2. Settings → Environments → `github-pages`: the owner as its required reviewer, with deployments from `main` alone. Make it if it isn't there: a run that names an environment that doesn't exist makes one with no reviewer, so this comes before the first run.
+  3. Actions → *Pay page deploy* → Run workflow, on `main`, then approve the publish.
 
 ### 60d ⬜ Live, preprod then mainnet
 
 - **Claude, on preprod**, in the live harness: Seedelf Wallet's dev build as the connected wallet (its Settings letting sites connect), paying wallet A's and B's Seedelfs from A's public account, then each private balance showing its payment. One recipient and several, and inputs at several addresses.
 - **The owner, on preprod, by hand:** Eternl and Lace [assumed: the owner has them]; a hardware wallet through one of them, if one is at hand.
-- **Then mainnet:** a build with mainnet on, deployed. The first mainnet payment is the owner's; Claude makes none.
+- **Then mainnet:** a build with mainnet on, deployed. That needs a switch in `pay-page-deploy.yml`, and e2e for that build: one test now expects the preprod-only build, turning a mainnet wallet away. The first mainnet payment is the owner's; Claude makes none.
 
 ### 60e ⬜ The wallet's link, and the docs (one PR)
 

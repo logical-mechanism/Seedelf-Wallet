@@ -27,9 +27,9 @@ concurrency:
 permissions:
   contents: read
 
-# The check is five jobs side by side, where it was one taking 40 minutes:
-# rust, and wasm, whose build the extension's unit, e2e and store jobs
-# download.
+# The check is six jobs side by side, where it was one taking 40 minutes:
+# rust; wasm, whose build the extension's unit, e2e and store jobs download;
+# and pay, the pay page's own.
 jobs:
   # Whether the pull request touches what the check covers: every workflow,
   # this one included (workflows.test.ts reads them all), the Lovejoin
@@ -115,9 +115,10 @@ jobs:
       # --locked everywhere: the crates are the ones Cargo.lock records, the
       # same graph the shipped WebAssembly is built from, or the step fails.
       # seedelf-messaging is linted with them: the wallet will build it into
-      # the module.
+      # the module. So is the pay page's crate, whose module is built from
+      # seedelf-wasm's code.
       - name: Clippy (web wallet crates and messaging)
-        run: cargo clippy --locked -p seedelf-crypto -p seedelf-wasm -p seedelf-messaging --all-targets -- -D warnings
+        run: cargo clippy --locked -p seedelf-crypto -p seedelf-wasm -p seedelf-pay-wasm -p seedelf-messaging --all-targets -- -D warnings
 
       - name: Rust tests
         run: cargo test --workspace --locked
@@ -301,6 +302,62 @@ jobs:
           node scripts/package.mjs mainnet
           npm run e2e
 
+  # The pay page (seedelf-web-wallet/pay/), as its README builds it: its own
+  # WebAssembly, held to its exports.txt; its words against the wallet's
+  # (scripts/i18n.mjs --check), the typecheck and Vite; its unit tests; then
+  # the built page in Chromium, over a fake wallet and Koios. It's built from
+  # the wallet's own modules in extension/src, their words and styles.css,
+  # and seedelf-wasm's code, so it runs whenever the check does: a path list
+  # of its own would miss a file it's built from, and a workflow a path filter
+  # skips can't be required (above). Only the page's own packages are
+  # installed, as pay-page-deploy.yml installs them.
+  pay:
+    needs: changes
+    if: needs.changes.outputs.platform == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: seedelf-platform/seedelf-web-wallet/pay
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: 1.98.1
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (v2.9.3)
+        with:
+          workspaces: seedelf-platform
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: seedelf-platform/seedelf-web-wallet/pay/package-lock.json
+
+      - name: Install wasm-bindgen-cli
+        working-directory: seedelf-platform
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Pay page dependencies
+        run: npm ci
+
+      - name: Pay page build
+        run: npm run build
+
+      - name: Pay page unit tests
+        run: npm test
+
+      - name: Pay page end-to-end (Chromium)
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+
   # The one check for main's branch protection to require, *Web Wallet
   # required* (data-layer.yml has a job called `check`, so not a name like
   # that). main's ruleset requires it, with no bypass (1.7.0's item 2).
@@ -310,17 +367,17 @@ jobs:
   # it needs failed.
   required:
     name: Web Wallet required
-    needs: [changes, rust, wasm, unit, e2e, store]
+    needs: [changes, rust, wasm, unit, e2e, store, pay]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
           CHANGES: ${{ needs.changes.result }}
           PLATFORM: ${{ needs.changes.outputs.platform }}
-          JOBS: ${{ needs.rust.result }} ${{ needs.wasm.result }} ${{ needs.unit.result }} ${{ needs.e2e.result }} ${{ needs.store.result }}
+          JOBS: ${{ needs.rust.result }} ${{ needs.wasm.result }} ${{ needs.unit.result }} ${{ needs.e2e.result }} ${{ needs.store.result }} ${{ needs.pay.result }}
         run: |
-          echo "changes: $CHANGES, touches what the check covers: $PLATFORM, rust wasm unit e2e store: $JOBS"
+          echo "changes: $CHANGES, touches what the check covers: $PLATFORM, rust wasm unit e2e store pay: $JOBS"
           if [ "$CHANGES" != success ]; then exit 1; fi
-          if [ "$JOBS" = "success success success success success" ]; then exit 0; fi
-          if [ "$JOBS" = "skipped skipped skipped skipped skipped" ] && [ "$PLATFORM" = false ]; then exit 0; fi
+          if [ "$JOBS" = "success success success success success success" ]; then exit 0; fi
+          if [ "$JOBS" = "skipped skipped skipped skipped skipped skipped" ] && [ "$PLATFORM" = false ]; then exit 0; fi
           exit 1
