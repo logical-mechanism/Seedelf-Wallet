@@ -45,11 +45,11 @@ Screen text stays short: a button and one short line. Details go in the page's R
 | A UTxO as CIP-30's `TransactionUnspentOutput` | `cip30.rs`: `utxo_cbor` (341), which writes the wallet's UTxOs for sites | The page needs the reverse, new in 60a; `utxo_cbor` is its round-trip test |
 | Finding a Seedelf without telling a server which: read every row at the contract, find the name on the device | `extension/src/background/contract-scan.ts`: `readKoiosView` (150); `transfer.ts`: `seedelfUtxo` (194) | The same read, from the page, through Koios |
 | A name's rules: the whole name, its tag, the spaces a page wouldn't draw | `extension/src/shared/seedelf-name.ts` | Imported (see *The look and the words*) |
-| The look: navy `#011833`, teal `#00c4bc`, the dark surfaces, Inter | `extension/src/ui/styles.css`'s `:root` tokens and `@font-face` rules, `extension/public/fonts/`, [brand/](../../brand/README.md) | A shared tokens file (60b) |
+| The look: navy `#011833`, teal `#00c4bc`, the dark surfaces, Inter | `extension/src/ui/styles.css`'s `:root` tokens and `@font-face` rules, `extension/public/fonts/`, [brand/](../../brand/README.md) | Read from `styles.css` at the page's build (60b) |
 
 What the page can't take as it is [code]:
 - **The wallet's WebAssembly module is 4 MB** (`wasm/pkg/seedelf_wasm_bg.wasm`, 4,047,019 bytes), with Messages, Lovejoin and the script evaluator in it. A module exports every `#[wasm_bindgen]` item it links, a dependency's too, so 60a put the wallet's exports behind a `bindings` feature, on by default, and the page's own small crate depends on `seedelf-wasm` without it.
-- **The wallet's translations are about 1 MB** (`extension/src/i18n/translations/`: en 288 KB, es 338 KB, ja 369 KB). `ui/format.ts` and `shared/seedelf-name.ts` import them, through `i18n`. The page has its own short translation files, and imports only modules that don't bring the wallet's.
+- **The wallet's translations are about 1 MB** (`extension/src/i18n/translations/`: en 288 KB, es 338 KB, ja 369 KB). `ui/format.ts` and `shared/seedelf-name.ts` import them, through `i18n`. The page's build swaps them for its own small bundles (*The look and the words*).
 - **`i18n/core.ts` touches `chrome` only inside functions, guarded** (`storedLanguage`, `setLanguage`, `follow`), so importing it on a page doesn't throw. `startI18n` is the wallet's and the page doesn't call it.
 - **`Recipients.tsx`, `ReviewTotals.tsx`, `TokenAmounts.tsx`, `TokenList.tsx` and `ui/preferences.tsx`** reach the worker or the wallet's preferences (`./background`, `shared/rpc`, `useAmounts`), and stay the wallet's. The page's form and token picker are its own, in the same look.
 
@@ -87,12 +87,19 @@ What the page can't take as it is [code]:
 
 ### The look and the words
 
-- **The wallet's tokens, shared** [choice]. 60b moves `styles.css`'s `:root` tokens and `@font-face` rules into `extension/src/ui/tokens.css`, which `styles.css` imports: a move and nothing else. The page imports it, and its own short CSS uses the same names (`--bg`, `--surface`, `--accent`), the 4 px grid and the pill buttons. Inter is served from the page's own files, as the wallet's is; no font service.
-- **Components it imports as they are** [code: they import nothing of the worker or the wallet's i18n]: `SeedelfMark.tsx` and `MiddleEllipsis.tsx`. The emblem from `extension/public/brand/`.
-- **Its own words** in its own small files, in the browser's language (call 7). A phrase the wallet already says keeps the wallet's wording in each language.
-- **Nothing it imports may bring the wallet's translations.** Where a module it needs does (`seedelf-name.ts`, `ui/tokens.ts` and `ui/format.ts` do, for some of their text), its pure part is split out as a move first [choice], with the old module re-exporting it, so the page and the wallet run the same code; a copy held to the same vectors is the fallback.
-- **The token picker is the page's own**, in the wallet's look: the payer's holdings from the connected wallet's UTxOs, named and scaled by the imported registry lookups, with the wallet's marks on a token posing as a listed one.
-- **The name: "Pay a Seedelf"** [choice]. *Seedelf* and *Seedelf Wallet* are written as the wallet writes them, held by a words test as `extension/tests/words.test.ts` holds the wallet's.
+60b changed two of this plan's first calls, so that the page changes nothing in the extension [choice, 60b]:
+
+- **The wallet's look, read where it is.** The page's `vite.config.ts` reads `styles.css`'s `:root` block (its colours, type, radii and spacing) from the file at build time, as a stylesheet of its own (`virtual:wallet-tokens.css`).
+  - The first call was to move the block into a `tokens.css`. Five of the extension's tests read `styles.css`'s text (`review-layout.test.ts`, `messages-screen.test.ts`), so the move was riskier than reading it.
+  - The page's own short CSS uses the wallet's names (`--bg`, `--surface`, `--accent`, the 4 px grid, pill buttons) and styles the wallet components' classes (`amount-box`, `callout`). Inter is served from the page's own files, emitted from `extension/public/fonts`; no font service.
+- **The wallet's words, swapped at build time.** The wallet's i18n (`i18n/core.ts`, `index.tsx`) runs on the page as it is: it touches `chrome` only inside guarded functions. The page's build hands its translations module `src/i18n/bundles/<language>.json` in place of the wallet's 1 MB.
+  - `scripts/i18n.mjs` writes those bundles. It follows the page's imports into the extension, and copies every key of the wallet's that the page's code or those modules names, with its plural forms, from the wallet's own files; then it adds the page's own (`src/i18n/own/`, keys `pay.*`).
+  - In all, 155 of the wallet's keys, from the 25 wallet modules the page reaches; none of the worker. The build stops if the bundles are stale, and a test checks it too.
+  - The first call was to split `seedelf-name.ts`, `ui/tokens.ts` and `ui/format.ts` into pure parts; `format.ts` alone calls `t()` 32 times, so that would have meant real changes to the extension.
+- **What it runs of the wallet's, as it is:** the name rule (`seedelfName`, `SEEDELF_NAME_RULE`, `seedelfLabel`), `AdaInput` with its minimum notes and `amountText`, `AmountField`, `tokenRules` and `tokenChoices` (`TokenAmounts.tsx`, whose screen the page doesn't draw), `viewToken` and `tokenAmountText` with the registry and the marks on a token posing as a listed one, `Callout`, the icons, `explorerUrl`, and `networks.ts`. The emblem and favicon come from `extension/public/`.
+- **The token picker is the page's own** (`Recipient.tsx`), in the wallet's look: the payer's holdings, from the connected wallet's UTxOs, as a list to pick from.
+- **Its own words** in English, Spanish and Japanese (call 7), in the browser's language: `startI18n` finds nothing stored and takes the system's.
+- **The name: "Pay a Seedelf"** [choice]. *Seedelf* and *Seedelf Wallet* are written as the wallet writes them, held by the page's own words test.
 - **The footer:** the source link, the privacy link and the commit the page was built from. No maker line.
 
 ### What it asks, and who learns what
@@ -139,13 +146,30 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
    - **`wasm/build.sh` takes a crate's `Cargo.toml`,** builds it alone and holds it to its `exports.txt` if it has one. Measured, 2026-12-15 [code]: the page's module is **900 KB, 280 KB gzipped**, with exactly its 5 exports; the wallet's, rebuilt through the same script with no argument, is 3.9 MB, 1,146 KB gzipped, with the same 106 exports it had before the move, and its 95 Node tests pass.
    - Both CLAUDE.md files name the crate, the feature and how to build it.
 
-### 60b ⬜ The page (one PR)
+### 60b ✅ The page (one PR; branch `web-wallet/pay-page-ui`, on #468)
 
-- **The move first:** `tokens.css` out of `styles.css`, and the pure parts of `seedelf-name.ts`, `ui/tokens.ts` and `ui/format.ts` the page needs. A test that reads `styles.css`'s text is checked before the move (chunk 59's guard table).
-- **The page:** the form, Connect, the token picker, the review, Paid; its words in three languages (call 7); the link's fragment; the CSP; the frame check; the words test. Mainnet is off in the build [choice] until 60d.
-- **Vitest:** the link's parser; contract rows to names, a KEY-address row carrying the contract's hash among them; the CIP-30 adapter against a fake wallet.
-- **Playwright, on the built page:** a fake CIP-30 wallet that signs with a test key in Node, and Koios answered from fixtures (the extension's e2e fixtures where they fit). It pays one Seedelf and three, one with tokens, and decodes the transaction the fake was asked to sign. Refusals: an unknown name, under the minimum, more of a token than the wallet holds, more than 100, the wallet declining, the wrong network.
-- New tests are repeated under a 2-CPU taskset before CI.
+- **Built** in `pay/`: `src/App.tsx` (the form, the wallet, the review, paid), `src/components/` (`Recipient`, `WalletPanel`, `Review`, `Paid`), `src/form.ts` (each row checked with the wallet's rules; holdings; tokens over what's held across rows), `src/lib/` (`koios.ts`, `cip30.ts`, `link.ts`, `seedelfs.ts`, `contract.ts`, `wasm.ts`), `src/i18n/`, `vite.config.ts`, `scripts/i18n.mjs`, `README.md`. Nothing in the extension changed.
+- **One Rust change:** `pay_seedelfs` takes the change address as CIP-30 gives it, the address's bytes in hex, or bech32 (a seventh test in `pay_seedelfs_test.rs`).
+- **The flow:**
+  - A pay link fills in the first Seedelf.
+  - A whole name is looked up among the contract's rows, read once, and shows its tag.
+  - Connecting reads the wallet's network and UTxOs, and tokens can be added from what it holds.
+  - Review reads the wallet's UTxOs again and builds the payment. Pay asks the wallet to sign, adds its witnesses and submits through it. Paid shows the id and the Cardanoscan link, and points to Seedelf Wallet for paying privately.
+  - Mainnet is off in the build (`VITE_ENABLE_MAINNET`): a mainnet wallet is told the page pays on Preprod only, for now.
+- **The CSP** is added to the built page only, since Vite's dev server injects inline scripts. It must allow `connect-src 'self'`: wasm-bindgen fetches the module. Found when the first e2e run refused it.
+- **Measured, 2026-12-15:** the page's JavaScript is 364 KB (118 KB gzipped), its WebAssembly 921 KB (291 KB gzipped), its CSS 8 KB; the fonts and emblem 206 KB.
+- **Tests:**
+  - **Vitest, 18:** the link; wallet discovery (once each, `data:` icons only, long names cut); the form's rows (the wallet's name rule; an empty amount with tokens; a token over what's held; two rows over it together); the contract's hashes against the worker's and core's; the bundles current; every key in every language with the same placeholders; the words test; the tokens read from `styles.css`; a name in eights.
+  - **Playwright, 7, on the built page** with no network (`e2e/support.ts`: a fake CIP-30 wallet holding the test phrase's recorded preprod UTxOs, written by the wallet's own encoder; Koios answered from `e2e/fixtures/`):
+    - A pay link paid end to end: no request to Koios carries the name.
+    - Two Seedelfs, one with a token, in one transaction.
+    - A half name, and a name not on the network.
+    - The wallet declining: nothing is submitted.
+    - A mainnet wallet turned away.
+    - Koios down, then read again.
+    - Nothing drawn inside another site's frame; that test fails with the frame check removed.
+  - All 7 passed four times each on two CPUs (`taskset -c 0,1 … --repeat-each=4`).
+- **Looked at,** each screen at 420 px wide: the form, a pay link with a wallet to connect, connected with a token, the review, paid. One change from looking: an empty token box shows what's held, not a warning; the warning comes once something wrong is typed.
 
 ### 60c ⬜ CI and the first deploy (one PR, then the owner)
 

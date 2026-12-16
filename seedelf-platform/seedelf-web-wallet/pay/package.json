@@ -1,0 +1,37 @@
+{
+  "name": "seedelf-pay",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Pay a Seedelf: anyone pays Seedelfs from their own browser wallet (CIP-30), in one transaction",
+  "scripts": {
+    "wasm": "bash ../wasm/build.sh wasm/Cargo.toml",
+    "build": "npm run wasm && npm run build:page",
+    "build:page": "node scripts/i18n.mjs --check && tsc --noEmit -p . && vite build",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p .",
+    "i18n": "node scripts/i18n.mjs --write",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.4.0",
+    "i18next": "^26.4.2",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.3",
+    "vitest": "^5.0.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,51 @@
+# Pay a Seedelf
+
+A single web page where anyone pays one Seedelf or several from their own browser wallet (CIP-30: Lace, Eternl and the others), in one transaction. Without it, only Seedelf Wallet and the CLI can pay a Seedelf.
+
+The payer's wallet signs. The page holds no key and keeps nothing between visits.
+
+## What a payment shows
+
+- **The chain:** the payer's wallet and the amounts, as any payment does. Each Seedelf is paid under a fresh copy of its key, so nobody reading the chain can tell which Seedelf was paid.
+- **Koios:** the page reads the whole contract, the protocol parameters and the tip, the same requests for every visitor. A Seedelf is looked up among the contract's UTxOs on the payer's device, so no request names one. The payer's UTxOs come from their wallet, so Koios never sees the payer's addresses.
+- **The host:** a pay link keeps its details after the `#` (`…/#to=5eed0e1f…&ada=25&network=preprod`). A browser never sends that part to the server, so the host never learns which Seedelf a visitor came to pay.
+- **Paying privately,** so the payer's wallet doesn't show either, is Seedelf Wallet's Send privately. The page says so once a payment is sent.
+
+## How it's built
+
+- **The transaction is the wallet's own.** [`wasm/`](wasm/) is the crate `seedelf-pay-wasm`, three exports over `seedelf-wasm`'s code, taken without that crate's own exports:
+  - `readUtxos`: the payer's UTxOs, read from the bytes their wallet hands over;
+  - `buildPayment`: the payment, built as Seedelf Wallet's Send builds one to a Seedelf, with the same checks on each Seedelf and each amount;
+  - `attachWitnesses`: the wallet's signature, added to the transaction.
+- **The screens run the wallet's own modules** from [`../extension/src`](../extension/src): the name rule, the amount fields, the token registry and its marks, the minimum notes and the notes' look. [`vite.config.ts`](vite.config.ts) supplies two things at build time:
+  - **The words.** The wallet's i18n reads [`src/i18n/bundles/`](src/i18n/bundles/) in place of the wallet's 1 MB of bundles. [`scripts/i18n.mjs`](scripts/i18n.mjs) writes them: the page's own words ([`src/i18n/own/`](src/i18n/own/), keys `pay.*`), plus every key of the wallet's that the wallet modules the page imports can ask for, copied from the wallet's files. A phrase the wallet says reads the same here.
+  - **The look.** The wallet's colours, type and spacing are its `styles.css`'s `:root` block, read from that file when the page is built.
+- **The page is static.** `dist/` is all of it, built with a relative base, so it works at any address.
+- **Content Security Policy:** a meta tag in the built page. Scripts and WebAssembly come from the page alone; the page connects only to itself and Koios; images are its own or a wallet's `data:` icon. The page shows nothing inside another site's frame.
+- **Networks:** mainnet stays off until the page's live run. `VITE_ENABLE_MAINNET=true` turns it on.
+
+## Build and test
+
+From this folder (it needs the toolchain [`../wasm/build.sh`](../wasm/build.sh) asks for):
+
+```bash
+npm ci
+npm run build        # the WebAssembly (../wasm/build.sh wasm/Cargo.toml), then the page into dist/
+npm run dev          # a dev server, with no Content Security Policy
+npm run typecheck
+npm test             # Vitest
+npm run e2e          # Playwright, on the built dist/
+npm run i18n         # rewrite src/i18n/bundles after changing src/i18n/own or what the page imports
+```
+
+- **`build.sh` holds the module to [`wasm/exports.txt`](wasm/exports.txt):** the page's three exports and wasm-bindgen's two. Nothing of the wallet's may appear in it.
+- **`npm run build:page`** stops if `src/i18n/bundles` is out of date.
+- **The e2e runs with no network:**
+  - A fake browser wallet ([`e2e/support.ts`](e2e/support.ts)) holds the test phrase's recorded preprod UTxOs.
+  - Koios is answered from [`e2e/fixtures/`](e2e/fixtures/), written by [`e2e/fixtures/make.mjs`](e2e/fixtures/make.mjs) from the wallet's recorded data.
+
+## Writing the page's words
+
+- Screen text stays short.
+- A note about what the payment shows is named `pay.privacy.*`, and a warning `pay.warn.*`, as the wallet names them.
+- English, Spanish and Japanese each have every key, with the same placeholders. [`tests/i18n.test.ts`](tests/i18n.test.ts) holds them to it, and to writing *Seedelf* and *Seedelf Wallet* as the wallet does.

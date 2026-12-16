@@ -53,6 +53,19 @@ npm run e2e         # Playwright, on the built dist/
 
 `wasm/build.sh` needs the toolchain [seedelf-platform/rust-toolchain.toml](seedelf-platform/rust-toolchain.toml) pins (with `wasm32-unknown-unknown`), `clang` with a wasm32 backend, `llvm-ar`, and `wasm-bindgen-cli` at `Cargo.lock`'s version; it says what's missing. CI is [.github/workflows/web-wallet.yml](.github/workflows/web-wallet.yml). There's no prettier config: don't run a formatter. Everything else — the store package, live runs, the docs — starts at [docs/development.md](seedelf-platform/seedelf-web-wallet/docs/development.md).
 
+### Pay page ([seedelf-platform/seedelf-web-wallet/pay/](seedelf-platform/seedelf-web-wallet/pay/))
+
+A static page, where anyone pays Seedelfs from their own browser wallet, running the wallet's own modules from `extension/src` with its words and look swapped in at build time; its [README](seedelf-platform/seedelf-web-wallet/pay/README.md) says how.
+
+```bash
+cd seedelf-platform/seedelf-web-wallet/pay
+npm ci
+npm run build       # ../wasm/build.sh wasm/Cargo.toml, then Vite into dist/
+npm test            # Vitest
+npm run e2e         # Playwright, on the built dist/, over a fake wallet and Koios
+npm run i18n        # after changing its words, or what it imports from the extension
+```
+
 ### Data layer ([seedelf-data/](seedelf-data/))
 
 ```bash
