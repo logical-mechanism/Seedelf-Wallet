@@ -24,6 +24,7 @@ use seedelf_core::constants::{VARIANT, get_config};
 use seedelf_core::staking::{drep_id, pool_id};
 use seedelf_crypto::cardano::{CardanoAccount, Role};
 use seedelf_crypto::register::Register;
+use seedelf_koios::koios::UtxoResponse;
 use serde::{Deserialize, Serialize};
 
 /// Where one of the account's keys sits: 0 the receive chain, 1 change, and
@@ -462,6 +463,196 @@ pub fn utxos_cbor(rows: &[KoiosRow]) -> Result<Vec<Vec<u8>>> {
         .filter(|row| script_ref(row).is_ok())
         .map(utxo_cbor)
         .collect()
+}
+
+/// A UTxO a browser wallet hands a site (CIP-30's `getUtxos`): its
+/// `TransactionUnspentOutput`, `[input, output]` in hex, as the row the
+/// account builders take. The reverse of [`utxo_cbor`], read as the ledger
+/// reads an output: the legacy array or the map, either length.
+///
+/// `None` for a UTxO the payer's key can't spend alone, at a script's
+/// payment credential or a Byron address: the pay page leaves it out (chunk
+/// 60). An error for bytes that aren't one such item, or for an address on
+/// another network. Only what the builders read is filled in: the block, the
+/// epoch, a token's decimals and fingerprint aren't in the bytes, and nothing
+/// that builds a payment reads them.
+pub fn utxo_row(cbor_hex: &str, network_flag: bool) -> Result<Option<UtxoResponse>> {
+    let bytes =
+        hex::decode(cbor_hex.trim()).map_err(|_| anyhow!("a UTxO from the wallet isn't hex"))?;
+    check_nesting(&bytes)?;
+    let unreadable = |e: minicbor::decode::Error| anyhow!("a UTxO from the wallet isn't one: {e}");
+    let mut d = Decoder::new(&bytes);
+
+    let pair = d.array().map_err(unreadable)?;
+    let input = d.array().map_err(unreadable)?;
+    let tx_hash = d.bytes().map_err(unreadable)?;
+    if tx_hash.len() != 32 {
+        bail!("a UTxO from the wallet has a malformed transaction hash");
+    }
+    let tx_hash = hex::encode(tx_hash);
+    let tx_index = d.u64().map_err(unreadable)?;
+    if !at_end(&mut d, input, 2)? {
+        bail!("a UTxO from the wallet has a malformed input");
+    }
+
+    let mut address = None;
+    let mut amount = None;
+    let mut datum_hash = None;
+    let mut inline_datum = None;
+    let mut reference_script = None;
+    match d.datatype().map_err(unreadable)? {
+        // [address, amount, ? datum_hash]
+        Type::Array | Type::ArrayIndef => {
+            let n = d.array().map_err(unreadable)?;
+            address = Some(d.bytes().map_err(unreadable)?);
+            amount = Some(raw_item(&mut d)?);
+            if !at_end(&mut d, n, 2)? {
+                datum_hash = Some(hex::encode(d.bytes().map_err(unreadable)?));
+                if !at_end(&mut d, n, 3)? {
+                    bail!("a UTxO from the wallet has a malformed output");
+                }
+            }
+        }
+        // {0: address, 1: amount, ? 2: datum_option, ? 3: script_ref}
+        Type::Map | Type::MapIndef => {
+            let n = d.map().map_err(unreadable)?;
+            let mut read = 0;
+            let mut seen = BTreeSet::new();
+            while !at_end(&mut d, n, read)? {
+                let key = d.u8().map_err(unreadable)?;
+                if !seen.insert(key) {
+                    bail!("a UTxO from the wallet names a field of its output twice");
+                }
+                match key {
+                    0 => address = Some(d.bytes().map_err(unreadable)?),
+                    1 => amount = Some(raw_item(&mut d)?),
+                    2 => {
+                        let option = d.array().map_err(unreadable)?;
+                        match d.u8().map_err(unreadable)? {
+                            0 => datum_hash = Some(hex::encode(d.bytes().map_err(unreadable)?)),
+                            1 => {
+                                embedded(&mut d)?;
+                                let datum = d.bytes().map_err(unreadable)?;
+                                inline_datum = Some(seedelf_koios::koios::InlineDatum {
+                                    bytes: hex::encode(datum),
+                                    value: serde_json::Value::Null,
+                                });
+                            }
+                            _ => bail!("a UTxO from the wallet has a datum of no known kind"),
+                        }
+                        if !at_end(&mut d, option, 2)? {
+                            bail!("a UTxO from the wallet has a malformed datum");
+                        }
+                    }
+                    3 => {
+                        embedded(&mut d)?;
+                        reference_script = Some(script_of_bytes(d.bytes().map_err(unreadable)?)?);
+                    }
+                    _ => bail!("a UTxO from the wallet has an output field of no known kind"),
+                }
+                read += 1;
+            }
+        }
+        _ => bail!("a UTxO from the wallet has no output"),
+    }
+    if !at_end(&mut d, pair, 2)? || d.position() != bytes.len() {
+        bail!("a UTxO from the wallet has bytes after its end");
+    }
+    let (Some(address), Some(amount)) = (address, amount) else {
+        bail!("a UTxO from the wallet has no address or no amount");
+    };
+
+    let address = Address::from_bytes(address)
+        .map_err(|e| anyhow!("a UTxO from the wallet has an unreadable address: {e}"))?;
+    let Address::Shelley(shelley) = &address else {
+        return Ok(None);
+    };
+    let network = if network_flag {
+        AddressNetwork::Testnet
+    } else {
+        AddressNetwork::Mainnet
+    };
+    if shelley.network() != network {
+        bail!("the wallet's UTxOs are on another network");
+    }
+    let ShelleyPaymentPart::Key(key) = shelley.payment() else {
+        return Ok(None);
+    };
+
+    let (lovelace, tokens) = read_value(&hex::encode(amount))?;
+    Ok(Some(UtxoResponse {
+        tx_hash,
+        tx_index,
+        address: address.to_bech32().map_err(|e| anyhow!("{e}"))?,
+        value: lovelace.to_string(),
+        stake_address: None,
+        payment_cred: hex::encode(key),
+        epoch_no: 0,
+        block_height: 0,
+        block_time: 0,
+        datum_hash,
+        inline_datum,
+        reference_script,
+        asset_list: Some(
+            tokens
+                .into_iter()
+                .map(|t| seedelf_koios::koios::Asset {
+                    decimals: 0,
+                    quantity: t.quantity,
+                    policy_id: t.policy_id,
+                    asset_name: t.asset_name,
+                    fingerprint: String::new(),
+                })
+                .collect(),
+        ),
+        is_spent: false,
+    }))
+}
+
+/// The tag an output's inline datum and reference script are wrapped in,
+/// `#6.24`: CBOR embedded in a byte string.
+fn embedded(d: &mut Decoder) -> Result<()> {
+    let tag = d
+        .tag()
+        .map_err(|e| anyhow!("a UTxO from the wallet isn't one: {e}"))?;
+    if tag != minicbor::data::Tag::new(24) {
+        bail!("a UTxO from the wallet wraps its datum or script in the wrong tag");
+    }
+    Ok(())
+}
+
+/// A reference script as an output holds it, `[kind, script]` ([`script_ref`]),
+/// as the row a builder prices: a native script's CBOR, or a Plutus script's
+/// own bytes, with its size and hash.
+fn script_of_bytes(held: &[u8]) -> Result<seedelf_koios::koios::ReferenceScript> {
+    let cant = |e: minicbor::decode::Error| {
+        anyhow!("a UTxO from the wallet holds an unreadable reference script: {e}")
+    };
+    let mut d = Decoder::new(held);
+    let n = d.array().map_err(cant)?;
+    let kind = d.u8().map_err(cant)?;
+    let bytes = match kind {
+        0 => raw_item(&mut d)?.to_vec(),
+        1..=3 => d.bytes().map_err(cant)?.to_vec(),
+        _ => bail!("a UTxO from the wallet holds a reference script of no known kind"),
+    };
+    if !at_end(&mut d, n, 2)? || d.position() != held.len() || bytes.is_empty() {
+        bail!("a UTxO from the wallet holds a malformed reference script");
+    }
+    Ok(seedelf_koios::koios::ReferenceScript {
+        hash: Some(hex::encode(Hasher::<224>::hash_tagged(&bytes, kind))),
+        size: Some(bytes.len() as u64),
+        kind: Some(
+            match kind {
+                0 => "timelock",
+                1 => "plutusV1",
+                2 => "plutusV2",
+                _ => "plutusV3",
+            }
+            .to_string(),
+        ),
+        bytes: Some(hex::encode(bytes)),
+    })
 }
 
 /// A balance as CIP-30's `Value`. The worker sums each token exactly, and a

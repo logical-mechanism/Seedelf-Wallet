@@ -105,6 +105,8 @@ fn the_store_module_checks_overflow_in_core_crypto_and_koios() {
         Vec::<&str>::new()
     );
     // The profile the store's module is built with, and the module it makes.
+    // The script builds the pay page's module the same way, given its crate:
+    // `$lib` is the crate's library, seedelf_wasm by default.
     let build = include_str!("../../seedelf-web-wallet/wasm/build.sh");
     assert!(
         build
@@ -112,7 +114,7 @@ fn the_store_module_checks_overflow_in_core_crypto_and_koios() {
             .any(|l| l.starts_with("cargo build ") && l.contains(" --profile wasm-release")),
         "build.sh doesn't build the module with wasm-release"
     );
-    assert!(build.contains("wasm32-unknown-unknown/wasm-release/seedelf_wasm.wasm"));
+    assert!(build.contains("wasm32-unknown-unknown/wasm-release/$lib.wasm"));
 }
 
 #[test]

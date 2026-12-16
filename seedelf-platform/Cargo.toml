@@ -8,6 +8,7 @@ members = [
     "seedelf-koios",
     "seedelf-messaging",
     "seedelf-web-wallet/wasm",
+    "seedelf-web-wallet/pay/wasm",
 ]
 
 

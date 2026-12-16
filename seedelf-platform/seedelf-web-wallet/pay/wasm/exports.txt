@@ -1,0 +1,8 @@
+# Every export of the pay page's module, which build.sh holds it to: the
+# page's own three, and the two wasm-bindgen adds to every module. Nothing of
+# the wallet's (its keys, its spends) may appear here.
+attachWitnesses
+buildPayment
+readUtxos
+initSync
+__wbg_reset_state
