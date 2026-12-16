@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Build the seedelf-wasm crate into an ES module under ./pkg.
+# Build the seedelf-wasm crate into an ES module under ./pkg; or, given its
+# Cargo.toml, another crate of the workspace into one under its own pkg/: the
+# pay page's (../pay/wasm/Cargo.toml). Each builds alone, so Cargo settles its
+# features alone: the pay page's crate takes seedelf-wasm without its exports.
 #
 # Needs: the Rust toolchain seedelf-platform/rust-toolchain.toml pins, with
 # its wasm32-unknown-unknown target, clang with a wasm32 backend (blst is C
@@ -15,6 +18,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 workspace="$(cd "$here/../.." && pwd)"
+crate="$(cd "$(dirname "${1:-$here/Cargo.toml}")" && pwd)"
+lib="$(sed -n 's/^name = "\(.*\)"$/\1/p' "$crate/Cargo.toml" | head -1 | tr - _)"
 target="${CARGO_TARGET_DIR:-$workspace/target}"
 
 if [[ ! -f "$workspace/Cargo.lock" ]]; then
@@ -58,20 +63,30 @@ CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${remap[*]}")"
 export CARGO_ENCODED_RUSTFLAGS
 
 # wasm-release (the workspace Cargo.toml) is release built for size.
-cargo build --locked --manifest-path "$here/Cargo.toml" --target wasm32-unknown-unknown --profile wasm-release
+cargo build --locked --manifest-path "$crate/Cargo.toml" --target wasm32-unknown-unknown --profile wasm-release
 # The reset function lets the extension replace an instance that trapped
 # (extension/src/background/wasm.ts).
-wasm-bindgen --target web --experimental-reset-state-function --out-dir "$here/pkg" \
-  "$target/wasm32-unknown-unknown/wasm-release/seedelf_wasm.wasm"
+wasm-bindgen --target web --experimental-reset-state-function --out-dir "$crate/pkg" \
+  "$target/wasm32-unknown-unknown/wasm-release/$lib.wasm"
 
-wasm="$here/pkg/seedelf_wasm_bg.wasm"
+wasm="$crate/pkg/${lib}_bg.wasm"
 # The check the remapping is for: nothing under a home folder.
 if grep -aq -e "$HOME/" -e "/home/" "$wasm"; then
   echo "The module still carries a local path:" >&2
   grep -ao -e "$HOME/[[:print:]]*" -e "/home/[[:print:]]*" "$wasm" | sort -u | head -5 >&2
   exit 1
 fi
-echo "Built $(du -h "$wasm" | cut -f1) ($(gzip -9 -c "$wasm" | wc -c | awk '{printf "%d KB", $1 / 1024}') gzipped) -> $here/pkg"
+# A crate that lists its exports (exports.txt) exports those and nothing
+# else: none of the wallet's reach the pay page's module.
+if [[ -f "$crate/exports.txt" ]]; then
+  built="$(grep -oE '^export (function|class) [A-Za-z0-9_]+' "$crate/pkg/$lib.d.ts" | awk '{print $3}' | sort)"
+  if [[ "$built" != "$(grep -v '^#' "$crate/exports.txt" | sort)" ]]; then
+    echo "The module's exports aren't the ones $crate/exports.txt lists:" >&2
+    diff <(grep -v '^#' "$crate/exports.txt" | sort) <(echo "$built") >&2 || true
+    exit 1
+  fi
+fi
+echo "Built $(du -h "$wasm" | cut -f1) ($(gzip -9 -c "$wasm" | wc -c | awk '{printf "%d KB", $1 / 1024}') gzipped) -> $crate/pkg"
 # The Rust cargo ran: rust-toolchain.toml pins it, but a RUSTUP_TOOLCHAIN or
 # RUSTC left in the shell overrides the pin (chunk 51, b1#2). Its release and
 # commit, from rustc -vV, for the release record too.

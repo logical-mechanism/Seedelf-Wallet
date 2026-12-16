@@ -6968,4 +6968,8 @@ pub mod api {
             );
         }
     }
+
+    // The pay page's payment (chunk 60), in a file of its own.
+    mod pay;
+    pub use pay::*;
 }

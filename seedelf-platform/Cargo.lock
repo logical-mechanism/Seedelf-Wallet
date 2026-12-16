@@ -2493,6 +2493,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "seedelf-pay-wasm"
+version = "0.9.0"
+dependencies = [
+ "hex",
+ "seedelf-crypto",
+ "seedelf-koios",
+ "seedelf-wasm",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "seedelf-wasm"
 version = "0.9.0"
 dependencies = [

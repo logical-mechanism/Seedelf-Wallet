@@ -1,0 +1,24 @@
+[package]
+name = "seedelf-pay-wasm"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+description = "WebAssembly for the pay page: Seedelfs paid from any browser wallet"
+repository = "https://github.com/logical-mechanism/Seedelf-Wallet"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The wallet's own code, without its exports: only what this crate calls
+# reaches the page's module (seedelf-wasm's `bindings` feature).
+seedelf-wasm = { path = "../../wasm", default-features = false }
+seedelf-koios = { workspace = true }
+serde = { version = "1.0.215", features = ["derive"] }
+serde_json = "1.0.133"
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
+hex = "0.4.3"
+seedelf-crypto = { workspace = true }
