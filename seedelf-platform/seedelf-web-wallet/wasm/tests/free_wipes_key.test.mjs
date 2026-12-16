@@ -10,14 +10,14 @@
 //   dropping it, so a key held in the cell itself was released as it was: the
 //   1.10.0 gate's review read the Seedelf key back from the freed cell. Each
 //   object now keeps its key in an allocation of its own that is overwritten
-//   in place (src/lib.rs, `Wiped`). The first tests look there: before free()
+//   in place (src/bindings.rs, `Wiped`). The first tests look there: before free()
 //   the key's bytes are where the object keeps them, and after it no 8 of
 //   them in a row are left. A MessagingKey is held to the same (55d): it keeps
 //   x_m the way SeedelfKey keeps x.
 // - scrubStack(): a call leaves copies of what it worked with on the stack,
 //   which no free() reaches: after an unlock, the keys, the BIP39 seed and
 //   the master key they came from. The scrub overwrites the stack's top half
-//   (src/lib.rs, `scrub_stack`). Five tests lock after a run each and then
+//   (src/bindings.rs, `scrub_stack`). Five tests lock after a run each and then
 //   look through the whole memory, for the keys, the keys they derive and
 //   what they came from.
 // - The scrub after an unlock: a call that builds something can copy bytes an
@@ -219,7 +219,7 @@ for (const [name, make, secret] of [
 
 // The stack: the first mebibyte of the module's memory, growing down from its
 // top (rust-lld's layout for wasm32-unknown-unknown), and how much of it the
-// scrub overwrites (src/lib.rs, `SCRUB_DEPTH`).
+// scrub overwrites (src/bindings.rs, `SCRUB_DEPTH`).
 const STACK = 0x100000;
 const SCRUB_DEPTH = 512 * 1024;
 

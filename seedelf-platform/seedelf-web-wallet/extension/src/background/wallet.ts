@@ -288,7 +288,7 @@ export function phrasePin(phrase?: string): PhrasePin {
 /**
  * The module's scrub of its own stack, as a wallet's `scrub` (the worker wires it, sw.ts): `scrubStack` overwrites the
  * top 512 KiB of WebAssembly's stack, where calls leave copies of the keys they worked with and of what the keys were
- * derived from (wasm/src/lib.rs `scrub_stack`). A module built before it has none, and then this does nothing.
+ * derived from (wasm/src/bindings.rs `scrub_stack`). A module built before it has none, and then this does nothing.
  */
 export function stackScrub(wasm: typeof Wasm): () => void {
   return () => (wasm as { scrubStack?: () => void }).scrubStack?.();
@@ -925,7 +925,7 @@ export class Wallet {
 /**
  * Frees each of `objects` in its own try: free() overwrites each key where
  * WebAssembly keeps it, in an allocation of its own, before releasing it
- * (wasm/src/lib.rs, `Wiped`), and an instance that trapped refuses it, for
+ * (wasm/src/bindings.rs, `Wiped`), and an instance that trapped refuses it, for
  * one object or for all. A copy a call left on WebAssembly's stack isn't
  * reached by free(): a lock scrubs the stack's top 512 KiB after it
  * (`stackScrub`), and until a lock such a copy stays until later calls

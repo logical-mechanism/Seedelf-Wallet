@@ -36,19 +36,19 @@ Screen text stays short: a button and one short line. Details go in the page's R
 | What the page needs | Where it is | How the page gets it |
 |---|---|---|
 | A payment from a key account's UTxOs to 1 to 100 Seedelfs, each under a fresh register, change to a given address, the fee priced for every distinct payment key among the inputs | `seedelf-core/src/build.rs`: `account_send_many` (line 861), the signer count at 1101 | Called as it is, with `Staking::none()` and no note |
-| A Seedelf's register from a contract row: a whole name, the row at the contract's own address (never the KEY address carrying the contract's hash), holding that Seedelf | `seedelf-web-wallet/wasm/src/lib.rs`: `recipient_register` (3326), `is_seedelf_name` (3317), `at_wallet_contract` (2538) | Moved into core (60a); the wallet calls them there |
-| At most 100 recipients | `lib.rs`: `MAX_RECIPIENTS` (1562), `check_recipients` (1564) | Moved with them |
-| Each recipient's ADA and tokens, the ADA raised to the least that output needs | `lib.rs`: `account_amount` (260), `picked_of` (242), `lovelace_of` (195), `assets_of` (206), `TokenAmount` (126) | Moved with them |
+| A Seedelf's register from a contract row: a whole name, the row at the contract's own address (never the KEY address carrying the contract's hash), holding that Seedelf | `seedelf-web-wallet/wasm/src/lib.rs`: `recipient_register` (3326), `is_seedelf_name` (3317), `at_wallet_contract` (2538) | Called in `seedelf-wasm`'s `api`, which the page's crate uses without the wallet's exports (60a) |
+| At most 100 recipients | `lib.rs`: `MAX_RECIPIENTS` (1562), `check_recipients` (1564) | The same |
+| Each recipient's ADA and tokens, the ADA raised to the least that output needs | `lib.rs`: `account_amount` (260), `picked_of` (242), `lovelace_of` (195), `assets_of` (206), `TokenAmount` (126) | The same |
 | Tokens' names and decimals, and the marks for one posing as a listed token | `extension/src/ui/tokens.ts`, over `extension/src/tokens/registry.mainnet.json` (158 KB) and `registry.preprod.json`, refreshed each release by `npm run tokens` | Imported, after the split in *The look and the words* |
-| A browser wallet's witness set added to an unsigned transaction, the body byte for byte | `wasm/src/cip30.rs`: `attach_witnesses` (2385) | Moved into core (60a) |
-| Address bytes as CIP-30 gives them | `cip30.rs`: `address_hex` (496) | Moved into core (60a) |
+| A browser wallet's witness set added to an unsigned transaction, the body byte for byte | `wasm/src/cip30.rs`: `attach_witnesses` (2385) | Called in `seedelf-wasm`'s `cip30` |
+| Address bytes as CIP-30 gives them | `cip30.rs`: `address_hex` (496) | The same |
 | A UTxO as CIP-30's `TransactionUnspentOutput` | `cip30.rs`: `utxo_cbor` (341), which writes the wallet's UTxOs for sites | The page needs the reverse, new in 60a; `utxo_cbor` is its round-trip test |
 | Finding a Seedelf without telling a server which: read every row at the contract, find the name on the device | `extension/src/background/contract-scan.ts`: `readKoiosView` (150); `transfer.ts`: `seedelfUtxo` (194) | The same read, from the page, through Koios |
 | A name's rules: the whole name, its tag, the spaces a page wouldn't draw | `extension/src/shared/seedelf-name.ts` | Imported (see *The look and the words*) |
 | The look: navy `#011833`, teal `#00c4bc`, the dark surfaces, Inter | `extension/src/ui/styles.css`'s `:root` tokens and `@font-face` rules, `extension/public/fonts/`, [brand/](../../brand/README.md) | A shared tokens file (60b) |
 
 What the page can't take as it is [code]:
-- **The wallet's WebAssembly module is 4 MB** (`wasm/pkg/seedelf_wasm_bg.wasm`, 4,047,019 bytes), with Messages, Lovejoin and the script evaluator in it. A crate depending on `seedelf-wasm` would carry every one of its `#[wasm_bindgen]` exports, so the page gets its own small crate over core.
+- **The wallet's WebAssembly module is 4 MB** (`wasm/pkg/seedelf_wasm_bg.wasm`, 4,047,019 bytes), with Messages, Lovejoin and the script evaluator in it. A module exports every `#[wasm_bindgen]` item it links, a dependency's too, so 60a put the wallet's exports behind a `bindings` feature, on by default, and the page's own small crate depends on `seedelf-wasm` without it.
 - **The wallet's translations are about 1 MB** (`extension/src/i18n/translations/`: en 288 KB, es 338 KB, ja 369 KB). `ui/format.ts` and `shared/seedelf-name.ts` import them, through `i18n`. The page has its own short translation files, and imports only modules that don't bring the wallet's.
 - **`i18n/core.ts` touches `chrome` only inside functions, guarded** (`storedLanguage`, `setLanguage`, `follow`), so importing it on a page doesn't throw. `startI18n` is the wallet's and the page doesn't call it.
 - **`Recipients.tsx`, `ReviewTotals.tsx`, `TokenAmounts.tsx`, `TokenList.tsx` and `ui/preferences.tsx`** reach the worker or the wallet's preferences (`./background`, `shared/rpc`, `useAmounts`), and stay the wallet's. The page's form and token picker are its own, in the same look.
@@ -60,10 +60,10 @@ What the page can't take as it is [code]:
 - **`seedelf-platform/seedelf-web-wallet/pay/`** [choice], beside `extension/` and `wasm/`: its own `package.json` (Vite, React, TypeScript, Vitest and Playwright, as the extension's), `src/`, `e2e/` and `README.md`.
 - **`pay/wasm/`, the crate `seedelf-pay-wasm`** (`publish = false`): a workspace member, built with the workspace's `[profile.wasm-release]`. `wasm/build.sh` takes a crate's manifest as an argument, so both builds share its toolchain checks [choice], rather than a second copy of the script.
 - **Its exports, and nothing else:**
-  - `findSeedelfs(rows, network)`: the contract's rows, as Koios's `credential_utxos` gives them, to each Seedelf's name and register. Only rows at the contract's own address count, through the moved `at_wallet_contract` and `recipient_register`.
+  - `findSeedelfs(rows, network)`: the contract's rows, as Koios's `credential_utxos` gives them, to each Seedelf's name and register. Only rows at the contract's own address count, through `api`'s `at_wallet_contract` and `recipient_register`.
   - `readUtxos(cbors, network)`: CIP-30's `getUtxos` answer to rows. It keeps only UTxOs whose payment credential is a key: the page can't witness a native script's or a Byron address's, so those are left out and counted on the review.
-  - `buildPayment(request)`: `account_send_many` over those rows, with the protocol parameters, the change address and `invalid_hereafter`. Each recipient's ADA and tokens go through the moved `account_amount`, as the wallet's Send does. It returns the unsigned transaction, the fee, each amount paid and each minimum.
-  - `attachWitnesses(tx, witnessSet)`: the moved function.
+  - `buildPayment(request)`: `account_send_many` over those rows, with the protocol parameters, the change address and `invalid_hereafter`. Each recipient's ADA and tokens go through `api`'s `account_amount`, as the wallet's Send does. It returns the unsigned transaction, the fee, each amount paid and each minimum.
+  - `attachWitnesses(tx, witnessSet)`: `cip30`'s.
 
 ### Reading the payer's wallet (CIP-30)
 
@@ -125,14 +125,19 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
 
 ## Steps
 
-### 60a ⬜ The Rust (two PRs)
+### 60a 🚧 The Rust (two PRs)
 
-1. **The move** (a light review). `recipient_register`, `is_seedelf_name`, `at_wallet_contract`, `MAX_RECIPIENTS` with `check_recipients`, `account_amount` with `picked_of`, `lovelace_of`, `assets_of` and `TokenAmount`, `attach_witnesses` and `address_hex` go from `seedelf-wasm` into core, with their tests. `seedelf-wasm` calls them there, and nothing else changes. Chunk 59's rules for a move hold, its move check too if 59a has landed.
-2. **The crate.**
-   - The UTxO reader goes into core, returning `seedelf-koios`'s `UtxoResponse`. A test in `seedelf-wasm` writes rows with `utxo_cbor` and reads them back: ADA alone, tokens, an inline datum, a reference script, base and enterprise addresses. A script or Byron payment credential is left out.
-   - `seedelf-pay-wasm`, with the four exports above. Its offline tests pay 1, 3 and 100 Seedelfs from rows at two payment keys, one of them tokens of two policies, and decode the result. Value is conserved. Each output sits at the contract under a payable register, distinct from the Seedelf's own and from the others. The change goes to the change address. Signed with the two test keys, the fee covers `linear_fee` of the signed size.
-   - `wasm/build.sh` takes the crate's manifest. The module's size goes in this plan.
-   - The seedelf-platform CLAUDE.md's workspace layout gets the crate.
+1. 🚧 **The wallet's exports behind a feature** (a light review; branch `web-wallet/pay-page-move`).
+   - `lib.rs`'s export layer moved whole, in order, to `src/bindings.rs`: its lines 6973 to 8718, the start function and the imports only they used. `lib.rs` declares it behind `bindings`, a feature on by default, and re-exports it (`pub use bindings::*`), so every path the tests and the extension use stays. `pub mod api` stays on lines 35 to 6971, so no cite into it moves.
+   - [joint-security.md](../../../seedelf-messaging/docs/joint-security.md)'s cites into the exports now name `bindings.rs`, each checked to land on the same line of code (an old line N is now N − 6951). So do the comments and docs that put `Wiped`, `scrub_stack`, `SCRUB_DEPTH`, `messaging_network` or the start function in `lib.rs`, and chunk 59's map of the crate.
+   - **Why not the move into core this plan first chose** [code]: `attach_witnesses` brings its CBOR helpers, some of which the wallet's other readers share (`raw_item`, `at_end`, `raw_map`, `raw_vkeys`, `uses_set_tags`), and `recipient_register` takes the wallet's own `Chain`. Behind a feature, the page runs the wallet's own code, and nothing moves between crates.
+   - Checked: the crate builds, and passes clippy with `-D warnings`, with the feature and without it, native and for wasm32; `cargo fmt` is clean.
+2. ⬜ **The crate.**
+   - The UTxO reader goes into `seedelf-wasm`'s `cip30.rs`, beside `utxo_cbor`, and returns `seedelf-koios`'s `UtxoResponse`. A test writes rows with `utxo_cbor` and reads them back: ADA alone, tokens, an inline datum, a reference script, base and enterprise addresses. A script or Byron payment credential is left out.
+   - The `api` helpers the page calls become `pub` where they aren't (`account_amount`, `picked_of`, `check_recipients`).
+   - `seedelf-pay-wasm`, depending on `seedelf-wasm` with `default-features = false`, with the four exports above. Its offline tests pay 1, 3 and 100 Seedelfs from rows at two payment keys, one of them tokens of two policies, and decode the result. Value is conserved. Each output sits at the contract under a payable register, distinct from the Seedelf's own and from the others. The change goes to the change address. Signed with the two test keys, the fee covers `linear_fee` of the signed size.
+   - `wasm/build.sh` takes the crate's manifest and builds it alone, since Cargo unites features across what one command builds. A test reads the built module's `.d.ts`: the page's exports and nothing of the wallet's. The module's size goes in this plan.
+   - The seedelf-platform CLAUDE.md's workspace layout gets the crate and the feature.
 
 ### 60b ⬜ The page (one PR)
 
@@ -156,7 +161,7 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
 ### 60e ⬜ The wallet's link, and the docs (one PR)
 
 - **Receive privately links the page** (call 5). Its line now reads "Only someone using Seedelf Wallet can pay this. Anyone else needs your public address." [code: flows.md's *Receive privately*]. It gets a *Copy pay link* beside the name. A changed translated value takes the i18n checks: the tests that read it, the reasons, back-translation.
-- **The docs:** `pay/README.md`; flows.md's *Receive privately*; privacy.md, from the table above; architecture.md (the crate, what moved into core); development.md (the build and the deploy); a line in the root README; SECURITY.md (call 6); the privacy policy, with a dated *Changes* entry (call 4).
+- **The docs:** `pay/README.md`; flows.md's *Receive privately*; privacy.md, from the table above; architecture.md (the crate, and the `bindings` feature); development.md (the build and the deploy); a line in the root README; SECURITY.md (call 6); the privacy policy, with a dated *Changes* entry (call 4).
 - **The plan moves to the archive**, with what its PRs did.
 
 ## Not in this chunk
@@ -194,7 +199,7 @@ All answered by the owner on 2026-12-15, in their words where quoted.
 
 - **Browser wallets read CIP-30 differently** [assumed]. 60d tries Eternl and Lace; others are fixed as they're reported.
 - **The page's module size** isn't known until 60a measures it.
-- **Chunk 59 splits `wasm/src/lib.rs` too.** 60a's move touches the same file: whichever lands second is rebuilt on the first. Check before starting.
+- **Chunk 59 splits the wasm crate too.** 60a's first step moved the exports to `bindings.rs` and updated chunk 59's map to match: 59c now splits `bindings.rs`, under the same feature.
 - **GitHub's rule for Pages** (above).
 - **Koios down:** the page can't find a Seedelf, and says so. There's no fallback in this chunk.
 - **A copied page** can carry a changed builder. The defence is the one address.
