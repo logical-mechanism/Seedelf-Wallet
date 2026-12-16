@@ -8,5 +8,4 @@ members = ["api"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-authors = ["Logical Mechanism LLC <support@logicalmechanism.io>"]
 repository = "https://github.com/logical-mechanism/Seedelf-Wallet"
