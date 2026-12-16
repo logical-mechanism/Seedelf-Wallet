@@ -15,7 +15,7 @@ import { viewToken } from "../../../extension/src/ui/tokens";
 import type { Row, RowCheck } from "../form";
 import { usePt } from "../i18n";
 
-/** What the contract says of a whole name: still reading, there, not there, or unread (Koios didn't answer). */
+/** What the contract says of a whole name: still reading, there, not there, or unread (the server didn't answer). */
 export type Lookup = "reading" | "found" | "missing" | "unread";
 
 export function Recipient({

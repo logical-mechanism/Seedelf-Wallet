@@ -165,8 +165,14 @@ pub async fn epoch_params(
     let mut q = Query::parse(raw.as_deref())?;
     q.exactly("limit", "1")?;
     q.end()?;
+    Ok(json(params_answer(&state).await?))
+}
+
+/// `epoch_params`' answer, kept for a block: the route's, and the pay page's
+/// on mainnet (`pay.rs`).
+pub(crate) async fn params_answer(state: &AppState) -> Result<Bytes, ApiError> {
     let tip = state.fresh_tip()?;
-    let answer = state
+    state
         .cached_bytes(&tip, "epoch_params", || async {
             let client = state.chain.public().await?;
             let row = client
@@ -183,8 +189,7 @@ pub async fn epoch_params(
             params["era"] = crate::chain::era(major, minor).into();
             array(&[params])
         })
-        .await?;
-    Ok(json(answer))
+        .await
 }
 
 #[derive(Serialize)]

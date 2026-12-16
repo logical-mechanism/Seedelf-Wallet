@@ -68,14 +68,14 @@ What the page can't take as it is [code]:
 ### Reading the payer's wallet (CIP-30)
 
 - `enable()`, then `getNetworkId()`: 1 is mainnet, and 0 is read as preprod [choice]. A preview wallet then finds nothing on preprod to spend, and its own check refuses to sign; nothing is lost.
-- `getUtxos()` and `getChangeAddress()`. The UTxOs are read in the page's WebAssembly, never looked up on Koios, so Koios never sees the payer's addresses.
-- `signTx(tx, false)`, `attachWitnesses`, then `submitTx`. The page never submits through Koios.
+- `getUtxos()` and `getChangeAddress()`. The UTxOs are read in the page's WebAssembly, never looked up on a server, so no server sees the payer's addresses.
+- `signTx(tx, false)`, `attachWitnesses`, then `submitTx`. The page never submits through a server of its own.
 - **Wallets differ** [assumed until 60d]: what `getUtxos` returns for several addresses or accounts, whether it holds back the collateral UTxO, its optional `paginate`. The page calls `getUtxos()` with no arguments and builds from what it's given.
 
 ### Finding a Seedelf
 
-- **The page reads the whole contract and finds the name on the payer's device** [choice], as the wallet does when it reads Koios (`readKoiosView`): `credential_utxos` for the contract's hash, paged as the wallet's own read is. No request names a Seedelf.
-- **Not through the data layer, in this chunk.** Its CORS answers only the wallet's extension ids (`DATA_ORIGINS`), and adding the page would be a server change and a deploy (see *Not in this chunk*).
+- **The page reads every Seedelf at once and finds the name on the payer's device** [choice], as the wallet does: the data layer's `GET /pay/v1/{network}/names`, every Seedelf name unspent at the contract with the row that holds it (mainnet's names answer; preprod's made by the server from Koios). No request names a Seedelf.
+- **Through the data layer, since 60d's first change** (2026-12-16). The plan first read Koios from the page, but Koios's public tier sends a page on another site no CORS header (*Hosting and deploy*). The server lets the page's origin read `/pay/v1/` and nothing else.
 - **A Seedelf is paid only by its whole name.** `seedelf-name.ts`: "Tags aren't unique (anyone can mint "alice"), so a seedelf is only ever paid by its full name." The review shows the whole name and the tag, and the module's handling of lookalike spaces (`SHOWN_SPACE`) comes with it.
 - A name that isn't in the contract: "No Seedelf by that name on Mainnet." A row the checks refuse: the check's own words.
 
@@ -104,12 +104,13 @@ What the page can't take as it is [code]:
 
 ### What it asks, and who learns what
 
-**What a payment costs in requests** [code, for today's contract of 74 rows]: three to Koios. The contract (`credential_utxos`, one page today), the protocol parameters (`epoch_params`) and the tip (`tip`, for `invalid_hereafter`). The payer's UTxOs and the submit go through the payer's wallet, and tokens' names and decimals are in the page. Koios's public tier limits by IP: the payer's.
+**What a payment costs in requests** [code]: three GETs to the data layer, which need no preflight. The names once a whole name is typed, then the names and the protocol parameters again at review (the names carry the tip, for `invalid_hereafter`). The payer's UTxOs and the submit go through the payer's wallet, and tokens' names and decimals are in the page. On mainnet the server answers from its own index, kept a block; on preprod it reads Koios itself, its answers kept (names 2 minutes, parameters 10) within 600 Koios requests a day (seedelf-data's README, *The pay page's reads*).
 
 | Who | Learns |
 |---|---|
 | GitHub, the host | The visitor's IP, and that the page was opened. Not the fragment, so not which Seedelf |
-| Koios | That the visitor's IP read the whole contract, the parameters and the tip, as every visitor does. Not which Seedelf, nor the payer's addresses |
+| The data layer (Seedelf Wallet's own server) | That the visitor's IP read the names and the parameters, as every visitor does. Not which Seedelf, nor the payer's addresses |
+| Koios, on preprod | That the data layer read the contract. Nothing of the visitor |
 | The payer's wallet | The transaction it signs, as for any site |
 | Anyone reading the chain | The payer's inputs and change, and an amount into the contract under a fresh register. Not which Seedelf |
 | The payer | Which output they made, so they can see when it's spent, as with any payment to a Seedelf ([privacy.md](../privacy.md)) |
@@ -118,7 +119,7 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
 
 ### Safety on the page
 
-- **A Content Security Policy in a meta tag**, since GitHub Pages can't send headers: scripts and WebAssembly from the page's own origin (`'wasm-unsafe-eval'`), `connect-src` Koios's mainnet and preprod hosts alone, `img-src` the page and `data:` (the wallets' icons), no inline script.
+- **A Content Security Policy in a meta tag**, since GitHub Pages can't send headers: scripts and WebAssembly from the page's own origin (`'wasm-unsafe-eval'`), `connect-src` the data layer's server alone, `img-src` the page and `data:` (the wallets' icons), no inline script.
 - **It refuses to run inside a frame.** The check is in script, since `frame-ancestors` doesn't work from a meta tag.
 - **One address, linked from the wallet and the website only.** Anyone can copy an open-source page; the defence is that the real one is always reached the same way.
 - **A deploy needs the owner** (60c): run by hand on `main` and approved on the `github-pages` environment, with third-party actions pinned by commit as [web-wallet.yml](../../../../.github/workflows/web-wallet.yml) pins them. The footer shows the deployed commit.
@@ -130,7 +131,7 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
   - **Pull requests:** a `pay` job in `web-wallet.yml`, part of *Web Wallet required*. It runs whenever that check runs.
   - **The deploy:** `.github/workflows/pay-page-deploy.yml`, by hand from `main`, with `actions/upload-pages-artifact` and `actions/deploy-pages`. Vite's `base` is relative (`./`) [choice], so the same build serves the github.io address and a custom one (call 1).
 - **GitHub's rule for Pages** [code: docs.github.com, 2026-12-15]: it "is not intended for or allowed to be used as a free web-hosting service to run your online business, e-commerce site, or any other website that is primarily directed at either facilitating commercial transactions or providing commercial software as a service (SaaS)", and sites "shouldn't be used for sensitive transactions like sending passwords or credit card numbers". The page is a free, open-source tool that charges nothing, and the payer's own wallet signs; it handles no password and no card. If GitHub ever reads it otherwise, the build is static files and moves to any host.
-- **Koios answers a page on another origin** [code: a CORS preflight, 2026-12-15]: `access-control-allow-origin: *`.
+- **Koios doesn't answer a page on another site** [code: a GET and a POST with the page's `Origin`, both networks, 2026-12-16; Koios's tiers page lists CORS as restricted without a key, as the wallet found on 2026-09-25]. Its preflight says `access-control-allow-origin: *`, but its answers carry none, so the browser refuses them. The plan's first check (2026-12-15) looked at the preflight alone, and the e2e's fake Koios added the header, so the first live run found it: "Koios didn't answer". The page reads the data layer instead (60d).
 
 ## Steps
 
@@ -194,6 +195,12 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
 
 ### 60d ⬜ Live, preprod then mainnet
 
+- **First, the page reads through the data layer** (one PR; branch `web-wallet/pay-page-data`). The deployed page couldn't read Koios (*Hosting and deploy*). What changed:
+  - **seedelf-data:** `api/src/pay.rs`, two GET routes on each network, `/pay/v1/{network}/names` and `/params`. Mainnet's are the index's names answer and `epoch_params`' own. Preprod's are made from Koios's `tip`, `credential_utxos` and `epoch_params`: kept, sent up to 30 minutes old while Koios can't be read, within 600 requests a day (the relay keeps 4,000 of the public tier's 5,000), and resting after a 429. CORS (`edge::cors`) and the edge's refusal of a web page's requests let `https://logical-mechanism.github.io` read `/pay/v1/` and nothing else.
+  - **The page:** `src/lib/data.ts` in place of `koios.ts`. A names answer's row is made into Koios's shape as the worker's `utxoOf` makes one, and `tests/data.test.ts` holds it to that. The CSP's `connect-src` names the server alone. The words say "Couldn't reach the server", and Try again shows it's reading for at least 0.7 s, where one that failed at once looked dead. The e2e's fake server answers CORS on `/pay/v1/` alone, as the real one does.
+  - **Checked:** seedelf-data's clippy and its tests: the edge's (11), the library's (246) and a new `tests/pay.rs` (8, against a Koios on loopback). Both CORS rules fail their tests when loosened. The page: Vitest 22/22, Playwright 7/7 and 28/28 at four repeats on two CPUs.
+  - **Deploy order, the owner's:** *Data layer deploy* first, then *Pay page deploy*. A page deployed first reads routes that don't exist yet.
+
 - **Claude, on preprod**, in the live harness: Seedelf Wallet's dev build as the connected wallet (its Settings letting sites connect), paying wallet A's and B's Seedelfs from A's public account, then each private balance showing its payment. One recipient and several, and inputs at several addresses.
 - **The owner, on preprod, by hand:** Eternl and Lace [assumed: the owner has them]; a hardware wallet through one of them, if one is at hand.
 - **Then mainnet:** a build with mainnet on, deployed. That needs a switch in `pay-page-deploy.yml`, and e2e for that build: one test now expects the preprod-only build, turning a mainnet wallet away. The first mainnet payment is the owner's; Claude makes none.
@@ -201,14 +208,13 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
 ### 60e ⬜ The wallet's link, and the docs (one PR)
 
 - **Receive privately links the page** (call 5). Its line now reads "Only someone using Seedelf Wallet can pay this. Anyone else needs your public address." [code: flows.md's *Receive privately*]. It gets a *Copy pay link* beside the name. A changed translated value takes the i18n checks: the tests that read it, the reasons, back-translation.
-- **The docs:** `pay/README.md`; flows.md's *Receive privately*; privacy.md, from the table above; architecture.md (the crate, and the `bindings` feature); development.md (the build and the deploy); a line in the root README; SECURITY.md (call 6); the privacy policy, with a dated *Changes* entry (call 4).
+- **The docs:** `pay/README.md`; flows.md's *Receive privately*; privacy.md, from the table above; architecture.md (the crate, and the `bindings` feature); development.md (the build and the deploy); a line in the root README; SECURITY.md (call 6); the privacy policy, with a dated *Changes* entry (call 4), saying the data layer answers the page and sees a visitor's IP.
 - **The plan moves to the archive**, with what its PRs did.
 
 ## Not in this chunk
 
 - **Paying an address or an ADA Handle.** The page pays Seedelfs only.
 - **Paying privately.** That's the wallet's Send privately.
-- **The data layer.** Reading the contract there needs the page's origin in `DATA_ORIGINS` and a deploy. Koios is enough at today's size.
 - **A note on the payment (CIP-20).** It's public, and nothing asked for one.
 - **The website.** It's outside this repository. Its "Create a Seedelf and share its name. Anyone can pay it." becomes true once the page is live.
 - **The CLI's signing page.**
@@ -241,7 +247,7 @@ All answered by the owner on 2026-12-15, in their words where quoted.
 - **The page's module size** is 280 KB gzipped (60a). The extension's is 1,146 KB; architecture.md still says 982 KB, for 60e to correct.
 - **Chunk 59 splits the wasm crate too.** 60a's first step moved the exports to `bindings.rs` and updated chunk 59's map to match: 59c now splits `bindings.rs`, under the same feature.
 - **GitHub's rule for Pages** (above).
-- **Koios down:** the page can't find a Seedelf, and says so. There's no fallback in this chunk.
+- **The data layer down:** the page can't find a Seedelf, and says so; on preprod, an answer up to 30 minutes old is sent while Koios can't be read. There's no fallback to Koios: a page can't read it.
 - **A copied page** can carry a changed builder. The defence is the one address.
 - **A hardware wallet behind a browser wallet** signs an output to a script address with an inline datum [assumed: Ledger's and Trezor's Cardano apps do].
 

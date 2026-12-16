@@ -27,6 +27,7 @@ use seedelf_data_api::messaging::price::Prices;
 use seedelf_data_api::messaging::view::{Post, Register, View};
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, POOLS, Relay};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::source::Source;
 use seedelf_data_api::state::{AppState, watch_kupo, watch_tip};
 use seedelf_data_api::submit::Submit;
@@ -233,7 +234,15 @@ async fn a_made_up_register_under_a_real_name_is_refused_by_the_chain_check() {
             .with_messaging_egress(Egress::with_share_today(10_000_000)),
     );
     let relay = Arc::new(relay);
-    let app = seedelf_data_api::app(state, submit, edge, relay.clone(), &[WALLET.to_string()]);
+    let pay = Arc::new(Pay::mainnet_only(state.clone()));
+    let app = seedelf_data_api::app(
+        state,
+        submit,
+        edge,
+        relay.clone(),
+        pay,
+        &[WALLET.to_string()],
+    );
     let made_up = Made::mainnet(&name, 2, 3);
     assert_ne!(made_up.register(), register.to_vec());
     let mut nobody = vec![0x5e, 0xed, 0x0e, 0x1f];

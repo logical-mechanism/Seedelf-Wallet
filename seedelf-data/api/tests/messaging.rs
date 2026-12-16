@@ -20,6 +20,7 @@ use seedelf_data_api::messaging::price::Prices;
 use seedelf_data_api::messaging::reading::Reading;
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, Relay};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
 use serde_json::Value;
@@ -70,10 +71,11 @@ fn relayed_stopped(relay: Relay, share: u64, stopped: Stopped) -> Relayed {
     );
     let relay = Arc::new(relay);
     let app = seedelf_data_api::app(
-        state,
+        state.clone(),
         submit,
         edge.clone(),
         relay.clone(),
+        Arc::new(Pay::mainnet_only(state)),
         &[WALLET.to_string()],
     );
     Relayed { app, edge, relay }

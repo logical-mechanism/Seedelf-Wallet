@@ -1,4 +1,4 @@
-import type { ContractRow } from "./koios";
+import type { ContractRow } from "./data";
 import { SEEDELF_POLICY_ID } from "./contract";
 
 /**

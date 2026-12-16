@@ -35,6 +35,7 @@ use seedelf_data_api::messaging::view::{
 };
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, POOLS, Relay, Round};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
 use serde_json::{Value, json};
@@ -131,7 +132,14 @@ fn app_with(relay: Relay, state: Arc<AppState>) -> (Router, Arc<Relay>) {
             .with_messaging_egress(Egress::with_share_today(10_000_000)),
     );
     let relay = Arc::new(relay);
-    let router = seedelf_data_api::app(state, submit, edge, relay.clone(), &[WALLET.to_string()]);
+    let router = seedelf_data_api::app(
+        state.clone(),
+        submit,
+        edge,
+        relay.clone(),
+        Arc::new(Pay::mainnet_only(state)),
+        &[WALLET.to_string()],
+    );
     (router, relay)
 }
 

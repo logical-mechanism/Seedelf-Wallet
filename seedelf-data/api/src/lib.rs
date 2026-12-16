@@ -4,6 +4,8 @@
 //! part. Beside them, Seedelf Messaging's relay (chunk 54's 54c), whose
 //! envelopes need no chain, and whose list of certificates (chunk 55's 55c)
 //! is checked against the private index on mainnet and Koios on preprod.
+//! And the pay page's two reads on each network (web wallet chunk 60), the
+//! only routes a page on another site may read (`pay`).
 //! See `seedelf-data/README.md`.
 
 pub mod chain;
@@ -17,6 +19,7 @@ pub mod ids;
 pub mod kupo;
 pub mod lovejoin;
 pub mod messaging;
+pub mod pay;
 pub mod private;
 pub mod public;
 pub mod row;
@@ -38,6 +41,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::edge::Edge;
 use crate::messaging::Relay;
+use crate::pay::Pay;
 use crate::state::{AppState, age, block_age, slot_age};
 use crate::submit::Submit;
 
@@ -58,6 +62,7 @@ pub fn app(
     submit: Arc<Submit>,
     edge: Arc<Edge>,
     relay: Arc<Relay>,
+    pay: Arc<Pay>,
     origins: &[String],
 ) -> Router {
     let routes = Router::new()
@@ -66,7 +71,8 @@ pub fn app(
         .merge(private::routes().with_state(state.clone()))
         .merge(public::routes().with_state(state))
         .merge(submit::routes().with_state(submit))
-        .merge(messaging::routes().with_state(relay));
+        .merge(messaging::routes().with_state(relay))
+        .merge(pay::routes().with_state(pay));
     layered(routes, edge, origins)
 }
 

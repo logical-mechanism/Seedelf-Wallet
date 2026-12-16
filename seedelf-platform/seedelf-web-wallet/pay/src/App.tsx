@@ -13,7 +13,7 @@ import { WalletPanel } from "./components/WalletPanel";
 import { checkRow, holdings, overAll, type Row } from "./form";
 import { usePt } from "./i18n";
 import { browserWallets, declined, networkOf, walletWords, type BrowserWallet, type Cip30Api } from "./lib/cip30";
-import { contractRows, KoiosDown, protocolParams, tipSlot, VALID_FOR_SECONDS, type ContractRow } from "./lib/koios";
+import { protocolParams, seedelfNames, ServerDown, VALID_FOR_SECONDS, type ContractRow } from "./lib/data";
 import { readLink } from "./lib/link";
 import { seedelfRow } from "./lib/seedelfs";
 import { attachWitnesses, loaded, payment, walletUtxos, type PayResult, type Utxos } from "./lib/wasm";
@@ -42,6 +42,9 @@ type Contract = { network: NetworkName; rows?: ContractRow[]; down?: boolean };
 
 /** When the page looks again for wallets, which put themselves in `window.cardano` as they load. */
 const LOOK_AGAIN_MS = [300, 1000, 2500];
+
+/** The least a read of the names shows it's reading, so a Try again that fails at once is still seen to try. */
+const SHOW_READING_MS = 700;
 
 let lastId = 0;
 const emptyRow = (): Row => ({ id: ++lastId, name: "", ada: "", tokens: {} });
@@ -82,9 +85,14 @@ export function App() {
 
   const readContract = useCallback((on: NetworkName) => {
     setContract({ network: on });
-    contractRows(on).then(
-      (rows) => setContract((now) => (now?.network === on ? { network: on, rows } : now)),
-      () => setContract((now) => (now?.network === on ? { network: on, down: true } : now)),
+    const started = Date.now();
+    const settle = (next: Contract) => {
+      const show = () => setContract((now) => (now?.network === on && !now.rows && !now.down ? next : now));
+      window.setTimeout(show, Math.max(0, SHOW_READING_MS - (Date.now() - started)));
+    };
+    seedelfNames(on).then(
+      ({ rows }) => settle({ network: on, rows }),
+      () => settle({ network: on, down: true }),
     );
   }, []);
 
@@ -133,10 +141,18 @@ export function App() {
     setFormProblem(undefined);
     try {
       await loaded();
-      // The wallet's UTxOs again, as they are now: one spent since connecting would fail the payment.
-      const [params, tip, cbors] = await Promise.all([protocolParams(network), tipSlot(network), connected.api.getUtxos()]);
+      // The names, the wallet's UTxOs and the parameters again, as they are now: a Seedelf moved, or one of the
+      // wallet's UTxOs spent since, would fail the payment, and the tip sets how long it stays valid.
+      const [names, params, cbors] = await Promise.all([seedelfNames(network), protocolParams(network), connected.api.getUtxos()]);
       const utxos = walletUtxos(cbors ?? [], network);
       setConnected({ ...connected, utxos });
+      setContract({ network, rows: names.rows });
+      const recipients = checks.map((c) => seedelfRow(names.rows, c.name!));
+      // One no longer on the network: back to the form, which says which.
+      if (recipients.some((r) => !r)) {
+        setStage({ kind: "form" });
+        return;
+      }
       const asked = checks.map((c) => c.lovelace ?? "0");
       const result = payment({
         network,
@@ -144,17 +160,17 @@ export function App() {
         utxos: utxos.rows,
         payments: checks.map((c, i) => ({
           to: c.name!,
-          recipient: seedelfRow(contract?.rows ?? [], c.name!)!,
+          recipient: recipients[i]!,
           lovelace: asked[i]!,
           tokens: c.tokens.map((t) => ({ policyId: t.policyId, assetName: t.assetName, quantity: t.quantity })),
         })),
         changeAddress: connected.change,
-        invalidHereafter: tip + VALID_FOR_SECONDS,
+        invalidHereafter: names.tipSlot + VALID_FOR_SECONDS,
       });
       setStage({ kind: "review", result, asked });
     } catch (e) {
       setStage({ kind: "form" });
-      setFormProblem(e instanceof KoiosDown ? pt("pay.koiosDown") : messageOf(e));
+      setFormProblem(e instanceof ServerDown ? pt("pay.serverDown") : messageOf(e));
     }
   };
 
@@ -249,7 +265,7 @@ export function App() {
             </button>
             {contract?.network === network && contract.down && (
               <p className="field-note field-note--warn" role="alert">
-                {pt("pay.koiosDown")}{" "}
+                {pt("pay.serverDown")}{" "}
                 <button type="button" className="text-button" onClick={() => readContract(network)}>
                   {pt("pay.tryAgain")}
                 </button>

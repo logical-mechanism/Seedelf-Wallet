@@ -755,7 +755,9 @@ impl Edge {
     /// an origin that isn't the wallet's. The browser would hide the answer
     /// from the page, but it would still be sent: any site's visitors could
     /// spend the month's traffic. The wallet's own fetches are CORS, from its
-    /// origin; a request with neither header (curl, a monitor) passes.
+    /// origin; a request with neither header (curl, a monitor) passes. So
+    /// does the pay page's CORS fetch of its own routes (`pay::ORIGINS`,
+    /// `pay::PREFIX`), and nothing else of its.
     fn made_by_a_page(&self, request: &Request) -> bool {
         let header = |name: &str| {
             request
@@ -763,9 +765,15 @@ impl Edge {
                 .get(name)
                 .and_then(|value| value.to_str().ok())
         };
+        let pay_page = |origin: &str| {
+            crate::pay::ORIGINS.contains(&origin)
+                && request.uri().path().starts_with(crate::pay::PREFIX)
+        };
         let not_cors = header("sec-fetch-mode").is_some_and(|mode| mode != "cors");
         let elsewhere = !self.origins.is_empty()
-            && header("origin").is_some_and(|origin| !self.origins.iter().any(|o| o == origin));
+            && header("origin").is_some_and(|origin| {
+                !self.origins.iter().any(|o| o == origin) && !pay_page(origin)
+            });
         not_cors || elsewhere
     }
 }
@@ -1291,14 +1299,22 @@ fn refuse(status: StatusCode, error: &'static str, retry_after: u64) -> Response
 /// CORS for the wallet's own origins (`chrome-extension://<id>`), so it reads
 /// the API with no host permission: no install warning, and nothing new in
 /// the store's host-permission box. `Retry-After` is exposed: the wallet
-/// waits as long as a 429 or 503 says.
+/// waits as long as a 429 or 503 says. The pay page's origins
+/// (`pay::ORIGINS`) read the pay page's routes alone (`pay::PREFIX`).
 pub fn cors(origins: &[String]) -> CorsLayer {
-    let origins: Vec<HeaderValue> = origins
+    let wallet: Vec<HeaderValue> = origins
         .iter()
         .filter_map(|origin| HeaderValue::from_str(origin).ok())
         .collect();
+    let page: Vec<HeaderValue> = crate::pay::ORIGINS
+        .iter()
+        .map(|origin| HeaderValue::from_static(origin))
+        .collect();
     CorsLayer::new()
-        .allow_origin(AllowOrigin::list(origins))
+        .allow_origin(AllowOrigin::predicate(move |origin, request| {
+            wallet.contains(origin)
+                || (page.contains(origin) && request.uri.path().starts_with(crate::pay::PREFIX))
+        }))
         .allow_methods([Method::GET, Method::POST])
         .allow_headers([header::CONTENT_TYPE])
         .expose_headers([header::RETRY_AFTER])
@@ -2054,6 +2070,29 @@ mod tests {
             ("sec-fetch-mode", "cors"),
             ("origin", "https://example.com")
         ]));
+
+        // The pay page's CORS fetch of its own routes, and nothing else of its.
+        let page = crate::pay::ORIGINS[0];
+        let at = |path: &str, headers: &[(&str, &str)]| {
+            let mut request = request(peer, headers);
+            *request.uri_mut() = path.parse().unwrap();
+            edge.made_by_a_page(&request)
+        };
+        let cors = [("sec-fetch-mode", "cors"), ("origin", page)];
+        assert!(!at("/pay/v1/preprod/names", &cors));
+        assert!(!at("/pay/v1/mainnet/params", &cors));
+        assert!(at("/api/v1/tip", &cors));
+        assert!(at("/seedelf/v1/mainnet/names", &cors));
+        assert!(at("/messaging/v1/mainnet/envelopes", &cors));
+        assert!(at(
+            "/pay/v1/preprod/names",
+            &[("sec-fetch-mode", "no-cors"), ("origin", page)]
+        ));
+        let other = [
+            ("sec-fetch-mode", "cors"),
+            ("origin", "https://example.github.io"),
+        ];
+        assert!(at("/pay/v1/preprod/names", &other));
     }
 
     #[test]

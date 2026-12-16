@@ -22,6 +22,7 @@ use seedelf_data_api::messaging::price::Prices;
 use seedelf_data_api::messaging::view::{Koios, View};
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, Listing, POOLS, Relay};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
 use serde_json::{Value, json};
@@ -131,7 +132,14 @@ fn relayed_as(relay: Relay, off: bool) -> Relayed {
             .with_view("mainnet", view(&chains[0]))
             .with_view("preprod", view(&chains[1])),
     );
-    let app = seedelf_data_api::app(state, submit, edge, relay.clone(), &[WALLET.to_string()]);
+    let app = seedelf_data_api::app(
+        state.clone(),
+        submit,
+        edge,
+        relay.clone(),
+        Arc::new(Pay::mainnet_only(state)),
+        &[WALLET.to_string()],
+    );
     Relayed { app, relay, chains }
 }
 

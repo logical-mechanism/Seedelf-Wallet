@@ -3,7 +3,7 @@
 // Send builds one to a Seedelf, and the wallet's signature added to it.
 
 import init, { attachWitnesses, buildPayment, readUtxos } from "../../wasm/pkg/seedelf_pay_wasm.js";
-import type { ContractRow } from "./koios";
+import type { ContractRow } from "./data";
 
 let ready: Promise<unknown> | undefined;
 

@@ -1,5 +1,6 @@
 // The pay page's e2e fakes: a CIP-30 wallet in `window.cardano` holding the
-// test phrase's preprod UTxOs, and Koios answering from e2e/fixtures.
+// test phrase's preprod UTxOs, and the data layer's server answering the
+// page's routes from e2e/fixtures.
 
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
@@ -7,13 +8,13 @@ import type { Page } from "@playwright/test";
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 
 export const UTXOS = fixture("wallet-utxos.json") as string[];
-export const CONTRACT = fixture("contract.json") as Array<{ asset_list: Array<{ asset_name: string }> }>;
+export const NAMES = fixture("names.json") as { names: Array<{ name: string }> };
 export const PARAMS = fixture("params.json") as unknown[];
 export const CHANGE = fixture("change.json") as string;
 
 /** The recorded preprod Seedelf ("This is a test.") and the fixture's "alice". */
-export const TEST_NAME = CONTRACT[0]!.asset_list[0]!.asset_name;
-export const ALICE = CONTRACT[1]!.asset_list[0]!.asset_name;
+export const TEST_NAME = NAMES.names[0]!.name;
+export const ALICE = NAMES.names[1]!.name;
 
 /** A witness set holding one made-up vkey witness: well formed, signing nothing. */
 export const WITNESSES = `a10081825820${"11".repeat(32)}5840${"22".repeat(64)}`;
@@ -55,25 +56,36 @@ export async function fakeWallet(page: Page, wallet: FakeWallet = {}): Promise<v
   );
 }
 
-export interface FakeKoios {
-  /** Every request Koios was sent, as `METHOD path?query`. */
+export interface FakeServer {
+  /** Every request the server was sent, as `METHOD path?query`. */
   calls: string[];
-  /** Every request's URL and body together: what Koios learned. */
+  /** Every request's URL and body together: what the server learned. */
   sent: string[];
   down: boolean;
 }
 
-/** Preprod's Koios, answered from the fixtures. */
-export async function fakeKoios(page: Page): Promise<FakeKoios> {
-  const koios: FakeKoios = { calls: [], sent: [], down: false };
-  await page.route("https://preprod.koios.rest/api/v1/**", async (route) => {
-    const url = new URL(route.request().url());
-    const path = url.pathname.replace("/api/v1/", "");
-    koios.calls.push(`${route.request().method()} ${path}${url.search}`);
-    koios.sent.push(`${route.request().url()} ${route.request().postData() ?? ""}`);
-    if (koios.down) return route.fulfill({ status: 503, body: "down" });
-    const body = path === "credential_utxos" ? CONTRACT : path === "epoch_params" ? PARAMS : path === "tip" ? [{ abs_slot: 100_000_000 }] : [];
-    return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+/**
+ * The data layer's server (src/lib/data.ts `SERVER`), answering preprod's names and parameters from the fixtures. As
+ * the real one, it lets the page read `/pay/v1/` alone (seedelf-data's `edge::cors`), so a read anywhere else fails
+ * as it would. Nothing else is answered: Koios, which sends a page no CORS, isn't faked, and a read of it fails.
+ */
+export async function fakeServer(page: Page): Promise<FakeServer> {
+  const server: FakeServer = { calls: [], sent: [], down: false };
+  await page.route("https://mainnet.seedelf.logicalmechanism.io/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    server.calls.push(`${request.method()} ${url.pathname}${url.search}`);
+    server.sent.push(`${request.url()} ${request.postData() ?? ""}`);
+    const origin = (await request.headerValue("origin")) ?? "";
+    const cors: Record<string, string> = url.pathname.startsWith("/pay/v1/") && origin ? { "access-control-allow-origin": origin } : {};
+    const json = (status: number, body: unknown) =>
+      route.fulfill({ status, contentType: "application/json", headers: cors, body: JSON.stringify(body) });
+    if (server.down) return json(503, { error: "unavailable" });
+    if (url.search) return json(400, { error: "no query here" });
+    if (url.pathname === "/pay/v1/preprod/names") return json(200, NAMES);
+    if (url.pathname === "/pay/v1/preprod/params") return json(200, PARAMS);
+    return json(404, { error: "not found" });
   });
-  return koios;
+  await page.route(/koios\.rest/, (route) => route.abort());
+  return server;
 }

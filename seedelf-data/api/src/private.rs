@@ -92,6 +92,14 @@ pub(crate) struct TipView {
     time: i64,
 }
 
+impl TipView {
+    /// A tip read elsewhere than this server's own chain: preprod's, from
+    /// Koios (the pay page's names, `pay.rs`).
+    pub(crate) fn at(slot: i64, hash: String, time: i64) -> Self {
+        TipView { slot, hash, time }
+    }
+}
+
 impl From<&Block> for TipView {
     fn from(tip: &Block) -> Self {
         TipView {
@@ -309,22 +317,33 @@ async fn names(State(state): State<Arc<AppState>>) -> Result<Response, ApiError>
 pub(crate) async fn names_answer(state: &AppState) -> Result<Bytes, ApiError> {
     from_sources(state, "names", |source, tip| async move {
         let rows = source.unspent_now(Watched::Contract.cred(), false).await?;
-        let mut seen = std::collections::HashSet::new();
-        let names = rows
+        let rows = rows
             .into_iter()
-            .filter_map(|row| {
-                let name = row.seedelf_name()?.to_string();
-                seen.insert(name.clone()).then_some(Name {
-                    name,
-                    row: row.with_decimals(&state.decimals),
-                })
-            })
-            .collect();
-        to_json(&Names {
-            network: "mainnet",
-            tip: (&tip).into(),
-            names,
-        })
+            .map(|row| row.with_decimals(&state.decimals));
+        names_json("mainnet", (&tip).into(), rows)
     })
     .await
+}
+
+/// The names answer of `network` at `tip`: each Seedelf name among `rows`
+/// with the row that holds it, the first if two do. Mainnet's from the
+/// private index, preprod's from Koios's rows (the pay page's, `pay.rs`).
+pub(crate) fn names_json(
+    network: &'static str,
+    tip: TipView,
+    rows: impl IntoIterator<Item = Row>,
+) -> Result<Bytes, ApiError> {
+    let mut seen = std::collections::HashSet::new();
+    let names = rows
+        .into_iter()
+        .filter_map(|row| {
+            let name = row.seedelf_name()?.to_string();
+            seen.insert(name.clone()).then_some(Name { name, row })
+        })
+        .collect();
+    to_json(&Names {
+        network,
+        tip,
+        names,
+    })
 }

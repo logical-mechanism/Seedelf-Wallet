@@ -1,6 +1,6 @@
 // The pay page's e2e: the built page (dist/, `npm run build:page`), served
-// as GitHub Pages serves it, with a fake browser wallet and Koios answered
-// from e2e/fixtures (e2e/support.ts). Nothing reaches a real network.
+// as GitHub Pages serves it, with a fake browser wallet and the data layer's
+// server answered from e2e/fixtures (e2e/support.ts). Nothing reaches a real network.
 
 import { defineConfig } from "@playwright/test";
 

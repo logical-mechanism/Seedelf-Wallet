@@ -7,7 +7,7 @@ The payer's wallet signs. The page holds no key and keeps nothing between visits
 ## What a payment shows
 
 - **The chain:** the payer's wallet and the amounts, as any payment does. Each Seedelf is paid under a fresh copy of its key, so nobody reading the chain can tell which Seedelf was paid.
-- **Koios:** the page reads the whole contract, the protocol parameters and the tip, the same requests for every visitor. A Seedelf is looked up among the contract's UTxOs on the payer's device, so no request names one. The payer's UTxOs come from their wallet, so Koios never sees the payer's addresses.
+- **The wallet's data layer:** the page reads every Seedelf with the UTxO that holds it, and the protocol parameters, from Seedelf Wallet's own server ([`seedelf-data`](../../../seedelf-data/README.md#the-pay-pages-reads)): the same two requests for every visitor, naming only the network. A Seedelf is looked up among them on the payer's device, so no request names one. The payer's UTxOs come from their wallet, so the server never sees the payer's addresses; it sees their IP address, as any server does. Not Koios: its public tier sends a page on another site no CORS header, so a browser can't read it from here. On preprod the server reads Koios itself.
 - **The host:** a pay link keeps its details after the `#` (`…/#to=5eed0e1f…&ada=25&network=preprod`). A browser never sends that part to the server, so the host never learns which Seedelf a visitor came to pay.
 - **Paying privately,** so the payer's wallet doesn't show either, is Seedelf Wallet's Send privately. The page says so once a payment is sent.
 
@@ -21,7 +21,7 @@ The payer's wallet signs. The page holds no key and keeps nothing between visits
   - **The words.** The wallet's i18n reads [`src/i18n/bundles/`](src/i18n/bundles/) in place of the wallet's 1 MB of bundles. [`scripts/i18n.mjs`](scripts/i18n.mjs) writes them: the page's own words ([`src/i18n/own/`](src/i18n/own/), keys `pay.*`), plus every key of the wallet's that the wallet modules the page imports can ask for, copied from the wallet's files. A phrase the wallet says reads the same here.
   - **The look.** The wallet's colours, type and spacing are its `styles.css`'s `:root` block, read from that file when the page is built.
 - **The page is static.** `dist/` is all of it, built with a relative base, so it works at any address.
-- **Content Security Policy:** a meta tag in the built page. Scripts and WebAssembly come from the page alone; the page connects only to itself and Koios; images are its own or a wallet's `data:` icon. The page shows nothing inside another site's frame.
+- **Content Security Policy:** a meta tag in the built page. Scripts and WebAssembly come from the page alone; the page connects only to itself and the data layer's server; images are its own or a wallet's `data:` icon. The page shows nothing inside another site's frame.
 - **Networks:** mainnet stays off until the page's live run. `VITE_ENABLE_MAINNET=true` turns it on.
 
 ## Build and test
@@ -43,7 +43,7 @@ npm run i18n         # rewrite src/i18n/bundles after changing src/i18n/own or w
 - **CI:** pull requests run all of this in [`web-wallet.yml`](../../../.github/workflows/web-wallet.yml)'s `pay` job. The page is published only through [`pay-page-deploy.yml`](../../../.github/workflows/pay-page-deploy.yml), run by hand from `main`, with the owner's approval. It builds and tests the files it publishes.
 - **The e2e runs with no network:**
   - A fake browser wallet ([`e2e/support.ts`](e2e/support.ts)) holds the test phrase's recorded preprod UTxOs.
-  - Koios is answered from [`e2e/fixtures/`](e2e/fixtures/), written by [`e2e/fixtures/make.mjs`](e2e/fixtures/make.mjs) from the wallet's recorded data.
+  - The data layer's server is answered from [`e2e/fixtures/`](e2e/fixtures/), written by [`e2e/fixtures/make.mjs`](e2e/fixtures/make.mjs) from the wallet's recorded data, with CORS on the page's routes alone, as the real one. Koios isn't answered: a read of it fails, as it would from the page.
 
 ## Writing the page's words
 

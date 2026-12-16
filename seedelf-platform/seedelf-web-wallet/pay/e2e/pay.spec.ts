@@ -1,13 +1,16 @@
-// The pay page, built, over a fake browser wallet and Koios (support.ts).
+// The pay page, built, over a fake browser wallet and the data layer's server (support.ts).
+
+import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
-import { ALICE, fakeKoios, fakeWallet, TEST_NAME, WITNESSES } from "./support";
+import { ALICE, fakeServer, fakeWallet, TEST_NAME, WITNESSES } from "./support";
 
+const LOOKING = JSON.parse(readFileSync(new URL("../src/i18n/own/en.json", import.meta.url), "utf8"))["pay.recipient.looking"] as string;
 const inEights = (name: string) => name.match(/.{8}/g)!.join(" ");
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __wallet: { signed: string[]; submitted: string[] } }).__wallet);
 
-test("pays a Seedelf from a pay link, and Koios never learns which", async ({ page }) => {
-  const koios = await fakeKoios(page);
+test("pays a Seedelf from a pay link, and the server never learns which", async ({ page }) => {
+  const server = await fakeServer(page);
   await fakeWallet(page);
   await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
 
@@ -32,15 +35,16 @@ test("pays a Seedelf from a pay link, and Koios never learns which", async ({ pa
   expect(wallet.submitted[0]).toContain(WITNESSES.slice(8));
   await expect(page.getByTestId("paid-tx")).toHaveText(/^[0-9a-f]{64}$/);
 
-  expect(koios.calls.map((c) => c.split("?")[0])).toEqual(expect.arrayContaining(["POST credential_utxos", "GET epoch_params", "GET tip"]));
-  for (const request of koios.sent) {
+  // The names once a name is typed, then the names and the parameters again at review: a network, never a name.
+  expect(server.calls).toEqual(["GET /pay/v1/preprod/names", "GET /pay/v1/preprod/names", "GET /pay/v1/preprod/params"]);
+  for (const request of server.sent) {
     expect(request).not.toContain(TEST_NAME);
     expect(request).not.toContain(TEST_NAME.slice(8, 30));
   }
 });
 
 test("pays two Seedelfs in one transaction, one with a token", async ({ page }) => {
-  await fakeKoios(page);
+  await fakeServer(page);
   await fakeWallet(page);
   await page.goto("./");
   await page.getByTestId("name-0").fill(TEST_NAME);
@@ -64,7 +68,7 @@ test("pays two Seedelfs in one transaction, one with a token", async ({ page }) 
 });
 
 test("says when a name isn't a whole one, or isn't on the network, and waits", async ({ page }) => {
-  await fakeKoios(page);
+  await fakeServer(page);
   await fakeWallet(page);
   await page.goto("./");
   await page.getByTestId("connect-demo").click();
@@ -78,7 +82,7 @@ test("says when a name isn't a whole one, or isn't on the network, and waits", a
 });
 
 test("sends nothing when the wallet doesn't sign", async ({ page }) => {
-  await fakeKoios(page);
+  await fakeServer(page);
   await fakeWallet(page, { signError: { code: 2, info: "user declined" } });
   await page.goto(`./#to=${TEST_NAME}&ada=2`);
   await page.getByTestId("connect-demo").click();
@@ -89,7 +93,7 @@ test("sends nothing when the wallet doesn't sign", async ({ page }) => {
 });
 
 test("turns a mainnet wallet away while the page pays on preprod alone", async ({ page }) => {
-  await fakeKoios(page);
+  await fakeServer(page);
   await fakeWallet(page, { networkId: 1 });
   await page.goto(`./#to=${TEST_NAME}&ada=2`);
   await page.getByTestId("connect-demo").click();
@@ -97,12 +101,17 @@ test("turns a mainnet wallet away while the page pays on preprod alone", async (
   await expect(page.getByTestId("review-button")).toBeDisabled();
 });
 
-test("says when Koios doesn't answer, and reads it again", async ({ page }) => {
-  const koios = await fakeKoios(page);
-  koios.down = true;
+test("says when the server doesn't answer, and reads it again", async ({ page }) => {
+  const server = await fakeServer(page);
+  server.down = true;
   await page.goto(`./#to=${TEST_NAME}&ada=2`);
-  await expect(page.getByRole("alert")).toContainText("Koios didn't answer.");
-  koios.down = false;
+  await expect(page.getByRole("alert")).toContainText("Couldn't reach the server.");
+  // Still down: Try again is seen to try, then says so again.
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("name-0-lookup")).toHaveText(LOOKING);
+  await expect(page.getByRole("alert")).toContainText("Couldn't reach the server.");
+  expect(server.calls).toEqual(["GET /pay/v1/preprod/names", "GET /pay/v1/preprod/names"]);
+  server.down = false;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByTestId("name-0-lookup")).toHaveText("Found on Preprod: This is a test.");
 });

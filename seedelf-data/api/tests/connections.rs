@@ -31,6 +31,7 @@ use seedelf_data_api::edge::{Caps, Edge, Egress, Part};
 use seedelf_data_api::messaging::price::Prices;
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, Relay};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::serve::{self, USER_TIMEOUT};
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
@@ -174,10 +175,11 @@ async fn start(name: &str, setup: Setup) -> Server {
             ));
             let submit = Arc::new(Submit::new(None, None).unwrap());
             seedelf_data_api::app(
-                state,
+                state.clone(),
                 submit,
                 edge.clone(),
                 Arc::new(relay),
+                Arc::new(Pay::mainnet_only(state)),
                 &[WALLET.to_string()],
             )
         }

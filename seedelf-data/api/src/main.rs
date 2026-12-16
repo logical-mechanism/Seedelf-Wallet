@@ -8,6 +8,7 @@ use seedelf_data_api::edge::{self, Edge, Egress};
 use seedelf_data_api::kupo::Kupo;
 use seedelf_data_api::messaging::view::View;
 use seedelf_data_api::messaging::{self, Relay};
+use seedelf_data_api::pay::{Pay, Preprod};
 use seedelf_data_api::public::history;
 use seedelf_data_api::state::{AppState, watch_kupo, watch_tip};
 use seedelf_data_api::submit::{Submit, watch_node};
@@ -124,11 +125,29 @@ async fn main() -> anyhow::Result<()> {
         "the messaging relay"
     );
 
+    // The pay page's reads: mainnet's from the index, preprod's from Koios.
+    let pay = Arc::new(Pay::new(
+        state.clone(),
+        Preprod::new(&config.koios_preprod_url)?,
+    ));
+    info!(
+        origins = seedelf_data_api::pay::ORIGINS.len(),
+        koios_budget = seedelf_data_api::pay::KOIOS_BUDGET,
+        "the pay page's reads"
+    );
+
     // Each connection with the kernel's deadline on what it sends and a
     // small send buffer (serve.rs).
     let listener = seedelf_data_api::serve::listen(config.listen)?;
     info!(listen = %config.listen, "seedelf-data-api is listening");
-    let app = seedelf_data_api::app(state, submit, edge.clone(), relay.clone(), &config.origins);
+    let app = seedelf_data_api::app(
+        state,
+        submit,
+        edge.clone(),
+        relay.clone(),
+        pay,
+        &config.origins,
+    );
     // Until the signal, and then for at most the stop's deadline: what's
     // still open after it is dropped (serve.rs).
     seedelf_data_api::serve::serve_with(listener, app, shutdown(), config.connections).await?;

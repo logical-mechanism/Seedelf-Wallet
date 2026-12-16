@@ -43,7 +43,7 @@
   "pay.signing": "Fírmalo en {{name}}.",
   "pay.declined": "{{name}} no lo firmó, así que no se envió nada.",
   "pay.failed": "No se envió: {{why}}",
-  "pay.koiosDown": "Koios no respondió. Vuelve a intentarlo en un momento.",
+  "pay.serverDown": "No se pudo conectar con el servidor. Vuelve a intentarlo en un momento.",
   "pay.paid.heading": "Pagado",
   "pay.paid.sent": "Enviado. Cada Seedelf lo tiene en cuanto está en un bloque, normalmente en menos de un minuto.",
   "pay.paid.transaction": "Transacción",

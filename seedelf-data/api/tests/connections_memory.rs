@@ -23,6 +23,7 @@ use axum::routing::get;
 use seedelf_data_api::chain::Chain;
 use seedelf_data_api::edge::{Edge, Egress, Part};
 use seedelf_data_api::messaging::Relay;
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::serve;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
@@ -187,7 +188,8 @@ async fn the_kernels_deadline_frees_what_stalled_pages_held() {
         Chain::connect("postgresql://nobody@127.0.0.1:1/nothing").unwrap(),
     ));
     let submit = Arc::new(Submit::new(None, None).unwrap());
-    let app = seedelf_data_api::app(state, submit, edge.clone(), relay, &[]);
+    let pay = Arc::new(Pay::mainnet_only(state.clone()));
+    let app = seedelf_data_api::app(state, submit, edge.clone(), relay, pay, &[]);
     let (addr, served) = spawn(app, Duration::from_secs(3));
     // One read whole first, so what's made once isn't counted.
     let mut warm = connect(addr, None).await;

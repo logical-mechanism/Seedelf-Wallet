@@ -23,6 +23,7 @@ use seedelf_data_api::messaging::check::{stamp_bits, stamp_digest};
 use seedelf_data_api::messaging::price::Prices;
 use seedelf_data_api::messaging::window::Limits;
 use seedelf_data_api::messaging::{Config, Relay};
+use seedelf_data_api::pay::Pay;
 use seedelf_data_api::state::AppState;
 use seedelf_data_api::submit::Submit;
 use serde_json::Value;
@@ -147,7 +148,14 @@ async fn the_relay_under_load() {
     }
     let view = View::Koios(Koios::with(&koios.url, KOIOS_DEADLINE, KOIOS_KEPT).unwrap());
     let relay = Arc::new(Relay::with_pools(None, &POOL).with_view("preprod", view));
-    let app = seedelf_data_api::app(state, submit, edge, relay.clone(), &[WALLET.to_string()]);
+    let app = seedelf_data_api::app(
+        state.clone(),
+        submit,
+        edge,
+        relay.clone(),
+        Arc::new(Pay::mainnet_only(state)),
+        &[WALLET.to_string()],
+    );
     // Served as main.rs serves it: its listener's socket options, its caps
     // on connections, and its record of each (serve.rs).
     let listener = seedelf_data_api::serve::listen("127.0.0.1:0".parse().unwrap()).unwrap();
