@@ -1,0 +1,116 @@
+// The pay page, built, over a fake browser wallet and Koios (support.ts).
+
+import { expect, test, type Page } from "@playwright/test";
+import { ALICE, fakeKoios, fakeWallet, TEST_NAME, WITNESSES } from "./support";
+
+const inEights = (name: string) => name.match(/.{8}/g)!.join(" ");
+const seen = (page: Page) => page.evaluate(() => (window as unknown as { __wallet: { signed: string[]; submitted: string[] } }).__wallet);
+
+test("pays a Seedelf from a pay link, and Koios never learns which", async ({ page }) => {
+  const koios = await fakeKoios(page);
+  await fakeWallet(page);
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+
+  await expect(page.getByTestId("name-0")).toHaveValue(TEST_NAME);
+  await expect(page.getByTestId("name-0-lookup")).toHaveText("Found on Preprod: This is a test.");
+  await page.getByTestId("connect-demo").click();
+  await expect(page.getByTestId("wallet-connected")).toHaveText("Demo on Preprod");
+  await page.getByTestId("review-button").click();
+
+  const review = page.getByTestId("review");
+  await expect(review.getByTestId("review-0-name")).toHaveText(inEights(TEST_NAME));
+  await expect(review).toContainText("2 ₳");
+  await expect(review.getByTestId("privacy-what-shows")).toBeVisible();
+  await expect(review.getByTestId("warn-check-name")).toBeVisible();
+  await page.getByTestId("pay").click();
+
+  await expect(page.getByTestId("paid")).toBeVisible();
+  const wallet = await seen(page);
+  expect(wallet.signed).toHaveLength(1);
+  expect(wallet.submitted).toHaveLength(1);
+  // Submitted: the transaction it was asked to sign, with the wallet's witness added to it.
+  expect(wallet.submitted[0]).toContain(WITNESSES.slice(8));
+  await expect(page.getByTestId("paid-tx")).toHaveText(/^[0-9a-f]{64}$/);
+
+  expect(koios.calls.map((c) => c.split("?")[0])).toEqual(expect.arrayContaining(["POST credential_utxos", "GET epoch_params", "GET tip"]));
+  for (const request of koios.sent) {
+    expect(request).not.toContain(TEST_NAME);
+    expect(request).not.toContain(TEST_NAME.slice(8, 30));
+  }
+});
+
+test("pays two Seedelfs in one transaction, one with a token", async ({ page }) => {
+  await fakeKoios(page);
+  await fakeWallet(page);
+  await page.goto("./");
+  await page.getByTestId("name-0").fill(TEST_NAME);
+  await page.getByTestId("recipient-0").getByRole("textbox", { name: "Amount" }).fill("2");
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("add-token-0").selectOption({ index: 1 });
+  await page.locator('[data-testid^="token-0-"] input').fill("1");
+  await page.getByTestId("add-recipient").click();
+  await page.getByTestId("name-1").fill(ALICE);
+  await expect(page.getByTestId("name-1-lookup")).toHaveText("Found on Preprod: alice");
+  await page.getByTestId("recipient-1").getByRole("textbox", { name: "Amount" }).fill("3");
+  await page.getByTestId("review-button").click();
+
+  await expect(page.getByTestId("review-0-name")).toHaveText(inEights(TEST_NAME));
+  await expect(page.getByTestId("review-1-name")).toHaveText(inEights(ALICE));
+  await expect(page.getByTestId("review-0")).toContainText(/^.*1 \S+/);
+  await expect(page.getByTestId("review-1")).toContainText("3 ₳");
+  await page.getByTestId("pay").click();
+  await expect(page.getByTestId("paid")).toBeVisible();
+  expect((await seen(page)).submitted).toHaveLength(1);
+});
+
+test("says when a name isn't a whole one, or isn't on the network, and waits", async ({ page }) => {
+  await fakeKoios(page);
+  await fakeWallet(page);
+  await page.goto("./");
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("recipient-0").getByRole("textbox", { name: "Amount" }).fill("2");
+
+  await page.getByTestId("name-0").fill("hello");
+  await expect(page.getByTestId("name-0-note")).toContainText("starts 5eed0e1f");
+  await page.getByTestId("name-0").fill(`5eed0e1f${"0".repeat(56)}`);
+  await expect(page.getByTestId("name-0-lookup")).toHaveText("No Seedelf by that name on Preprod.");
+  await expect(page.getByTestId("review-button")).toBeDisabled();
+});
+
+test("sends nothing when the wallet doesn't sign", async ({ page }) => {
+  await fakeKoios(page);
+  await fakeWallet(page, { signError: { code: 2, info: "user declined" } });
+  await page.goto(`./#to=${TEST_NAME}&ada=2`);
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("pay").click();
+  await expect(page.getByTestId("pay-problem")).toHaveText("Demo didn't sign, so nothing was sent.");
+  expect((await seen(page)).submitted).toEqual([]);
+});
+
+test("turns a mainnet wallet away while the page pays on preprod alone", async ({ page }) => {
+  await fakeKoios(page);
+  await fakeWallet(page, { networkId: 1 });
+  await page.goto(`./#to=${TEST_NAME}&ada=2`);
+  await page.getByTestId("connect-demo").click();
+  await expect(page.getByTestId("wallet-problem")).toHaveText("Demo is on Mainnet. This page pays on Preprod only, for now.");
+  await expect(page.getByTestId("review-button")).toBeDisabled();
+});
+
+test("says when Koios doesn't answer, and reads it again", async ({ page }) => {
+  const koios = await fakeKoios(page);
+  koios.down = true;
+  await page.goto(`./#to=${TEST_NAME}&ada=2`);
+  await expect(page.getByRole("alert")).toContainText("Koios didn't answer.");
+  koios.down = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("name-0-lookup")).toHaveText("Found on Preprod: This is a test.");
+});
+
+test("shows nothing inside another site's frame", async ({ page, baseURL }) => {
+  await page.setContent(`<iframe src="${baseURL}" width="400" height="400"></iframe>`);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#root")).toBeAttached();
+  await page.waitForTimeout(500);
+  await expect(frame.locator("#root")).toBeEmpty();
+});

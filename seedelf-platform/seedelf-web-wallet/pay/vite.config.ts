@@ -1,0 +1,121 @@
+// The pay page (chunk 60): one static page, built into dist/ and served by
+// GitHub Pages. It runs the wallet's own modules from ../extension/src, with
+// two things handed over at build time:
+//
+// - the wallet's words: its i18n reads src/i18n/bundles/<language>.json, the
+//   keys the page can ask for (scripts/i18n.mjs), in place of the wallet's
+//   1 MB of bundles;
+// - the wallet's look: styles.css's `:root` block (its colours, type and
+//   spacing), read from the file at build time, so nothing is copied.
+
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import { defineConfig, loadEnv, type Plugin } from "vite";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const extension = resolve(here, "../extension");
+const translations = resolve(extension, "src/i18n/translations");
+
+/** The Koios each network's page reads (`NETWORKS` in ../extension/src/networks.ts). */
+const KOIOS = ["https://api.koios.rest", "https://preprod.koios.rest"];
+
+/** The wallet's i18n, on the page's bundles: each `./<language>.json` its translations module imports. */
+function walletWords(): Plugin {
+  return {
+    name: "seedelf-pay:wallet-words",
+    enforce: "pre",
+    resolveId(source, importer) {
+      const language = /^\.\/(en|es|ja)\.json$/.exec(source)?.[1];
+      if (!language || !importer || dirname(importer.split("?")[0]!) !== translations) return null;
+      return resolve(here, "src/i18n/bundles", `${language}.json`);
+    },
+  };
+}
+
+export const WALLET_TOKENS = "virtual:wallet-tokens.css";
+
+/** The `:root { … }` block of the wallet's styles.css, whole. */
+export function walletTokens(css: string): string {
+  const start = css.indexOf(":root {");
+  if (start < 0) throw new Error("styles.css has no :root block");
+  let depth = 0;
+  for (let i = css.indexOf("{", start); i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    if (css[i] === "}" && --depth === 0) return css.slice(start, i + 1);
+  }
+  throw new Error("styles.css's :root block doesn't end");
+}
+
+function walletLook(): Plugin {
+  const resolved = "\0wallet-tokens.css";
+  return {
+    name: "seedelf-pay:wallet-look",
+    resolveId: (source) => (source === WALLET_TOKENS ? resolved : null),
+    load(id) {
+      if (id !== resolved) return null;
+      const file = resolve(extension, "src/ui/styles.css");
+      this.addWatchFile(file);
+      return walletTokens(readFileSync(file, "utf8"));
+    },
+  };
+}
+
+/**
+ * The built page's Content Security Policy, as a meta tag: GitHub Pages sends
+ * no headers. Scripts and WebAssembly from the page alone, Koios the only other
+ * host it talks to, no frame (`frame-ancestors` doesn't work from a meta tag, so
+ * main.tsx refuses one itself). Only in the build: Vite's dev server injects
+ * inline scripts.
+ */
+function policy(): Plugin {
+  const csp = [
+    "default-src 'none'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    // The page's own WebAssembly is fetched too.
+    `connect-src 'self' ${KOIOS.join(" ")}`,
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+  return {
+    name: "seedelf-pay:policy",
+    apply: "build",
+    transformIndexHtml: () => [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: csp }, injectTo: "head-prepend" }],
+  };
+}
+
+/** The commit the page is built from, for its footer. */
+function commit(): string {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 8);
+  try {
+    return execSync("git rev-parse --short=8 HEAD", { cwd: here }).toString().trim();
+  } catch {
+    return "unknown";
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, here, "VITE_");
+  return {
+    // Relative: the same build serves the github.io address and a custom one.
+    base: "./",
+    plugins: [walletWords(), walletLook(), react(), policy()],
+    define: {
+      // Mainnet stays off until the page's live run (chunk 60's 60d).
+      __MAINNET_ENABLED__: JSON.stringify(env.VITE_ENABLE_MAINNET === "true"),
+      __COMMIT__: JSON.stringify(commit()),
+    },
+    resolve: {
+      // One copy of each, the page's, for the wallet's modules too.
+      dedupe: ["react", "react-dom", "i18next", "@noble/hashes"],
+    },
+    server: { fs: { allow: [here, extension] } },
+    build: { outDir: "dist", target: "es2022", assetsInlineLimit: 0 },
+    test: { include: ["tests/**/*.test.ts"], environment: "node" },
+  };
+});

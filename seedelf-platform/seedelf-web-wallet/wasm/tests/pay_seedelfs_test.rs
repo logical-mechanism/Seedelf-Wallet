@@ -344,3 +344,17 @@ fn refuses_a_change_address_a_script_holds() {
     let refused = api::pay_seedelfs(req).unwrap_err();
     assert!(refused.to_string().contains("change address"), "{refused}");
 }
+
+#[test]
+fn takes_the_change_address_as_cip30_gives_it_in_hex() {
+    let utxos = wallet_utxos();
+    let (p, own) = payment(0, vec![]);
+    let paid = vec![(p.to.clone(), own)];
+    let mut req = request(vec![p], utxos.clone());
+    let bytes = pallas_addresses::Address::from_bech32(&change())
+        .unwrap()
+        .to_vec();
+    req.change_address = hex::encode(bytes);
+    let result = api::pay_seedelfs(req).unwrap();
+    check(&result, &utxos, &paid);
+}

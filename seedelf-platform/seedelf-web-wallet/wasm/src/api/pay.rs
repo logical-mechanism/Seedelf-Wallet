@@ -21,7 +21,8 @@ pub struct PayRequest {
     /// Who's paid, in order, one to [`MAX_RECIPIENTS`]: each a Seedelf's
     /// whole name with the contract UTxO holding it, and an amount.
     pub payments: Vec<SendPayment>,
-    /// Where the change goes: the wallet's `getChangeAddress`, in bech32.
+    /// Where the change goes: the wallet's `getChangeAddress`, the address's
+    /// bytes in hex as CIP-30 gives them, or its bech32.
     pub change_address: String,
     /// As for a move-in: see [`MoveInRequest::invalid_hereafter`].
     #[serde(default)]
@@ -111,9 +112,20 @@ pub fn pay_seedelfs(request: PayRequest) -> Result<PayResult> {
 
 /// The wallet's change address: an address on this network ([`payable_address`])
 /// whose payment part is a key, as a wallet's own is. A script's would leave
-/// the change for that script's rules to release.
-fn change_address(network_flag: bool, bech32: &str) -> Result<Address> {
-    let address = payable_address(network_flag, bech32)?;
+/// the change for that script's rules to release. CIP-30 gives its bytes in
+/// hex; a bech32 address is never hex (`addr` holds an `r`).
+fn change_address(network_flag: bool, given: &str) -> Result<Address> {
+    let given = given.trim();
+    let bech32 = match hex::decode(given)
+        .ok()
+        .and_then(|bytes| Address::from_bytes(&bytes).ok())
+    {
+        Some(address) => address
+            .to_bech32()
+            .map_err(|_| anyhow!("The wallet's change address isn't a key's address"))?,
+        None => given.to_string(),
+    };
+    let address = payable_address(network_flag, &bech32)?;
     match &address {
         Address::Shelley(s) if matches!(s.payment(), ShelleyPaymentPart::Key(_)) => Ok(address),
         _ => bail!("The wallet's change address isn't a key's address"),
