@@ -20,9 +20,10 @@ The payer's wallet signs. The page holds no key and keeps nothing between visits
 - **The screens run the wallet's own modules** from [`../extension/src`](../extension/src): the name rule, the amount fields, the token registry and its marks, the minimum notes and the notes' look. [`vite.config.ts`](vite.config.ts) supplies two things at build time:
   - **The words.** The wallet's i18n reads [`src/i18n/bundles/`](src/i18n/bundles/) in place of the wallet's 1 MB of bundles. [`scripts/i18n.mjs`](scripts/i18n.mjs) writes them: the page's own words ([`src/i18n/own/`](src/i18n/own/), keys `pay.*`), plus every key of the wallet's that the wallet modules the page imports can ask for, copied from the wallet's files. A phrase the wallet says reads the same here.
   - **The look.** The wallet's colours, type and spacing are its `styles.css`'s `:root` block, read from that file when the page is built.
+  - **The token lists, without their logos,** which the page never shows: mainnet's is 157 KB with them and 4 KB without.
 - **The page is static.** `dist/` is all of it, built with a relative base, so it works at any address.
 - **Content Security Policy:** a meta tag in the built page. Scripts and WebAssembly come from the page alone; the page connects only to itself and the data layer's server; images are its own or a wallet's `data:` icon. The page shows nothing inside another site's frame.
-- **Networks:** mainnet stays off until the page's live run. `VITE_ENABLE_MAINNET=true` turns it on.
+- **Networks:** `VITE_ENABLE_MAINNET=true` builds a page that pays on mainnet and preprod, mainnet first: what the deploy builds unless told otherwise. Unset, as in a local build, it pays on preprod alone and tells a mainnet wallet so.
 
 ## Build and test
 
@@ -40,9 +41,10 @@ npm run i18n         # rewrite src/i18n/bundles after changing src/i18n/own or w
 
 - **`build.sh` holds the module to [`wasm/exports.txt`](wasm/exports.txt):** the page's three exports and wasm-bindgen's two. Nothing of the wallet's may appear in it.
 - **`npm run build:page`** stops if `src/i18n/bundles` is out of date.
-- **CI:** pull requests run all of this in [`web-wallet.yml`](../../../.github/workflows/web-wallet.yml)'s `pay` job. The page is published only through [`pay-page-deploy.yml`](../../../.github/workflows/pay-page-deploy.yml), run by hand from `main`, with the owner's approval. It builds and tests the files it publishes.
+- **CI:** pull requests run all of this in [`web-wallet.yml`](../../../.github/workflows/web-wallet.yml)'s `pay` job, then build the page again with mainnet on and run its e2e on that build too. The page is published only through [`pay-page-deploy.yml`](../../../.github/workflows/pay-page-deploy.yml), run by hand from `main`, with the owner's approval. The run chooses the networks (mainnet and preprod, or preprod only, which takes a live page back off mainnet), and it builds and tests the files it publishes.
+- **Each build has e2e of its own.** The tests read `VITE_ENABLE_MAINNET` as the build did, so test a build with the same setting: `VITE_ENABLE_MAINNET=true npm run build:page && VITE_ENABLE_MAINNET=true npm run e2e`. A build tested as the other fails.
 - **The e2e runs with no network:**
-  - A fake browser wallet ([`e2e/support.ts`](e2e/support.ts)) holds the test phrase's recorded preprod UTxOs.
+  - A fake browser wallet ([`e2e/support.ts`](e2e/support.ts)) holds the test phrase's recorded preprod UTxOs, or the same with every address moved to mainnet.
   - The data layer's server is answered from [`e2e/fixtures/`](e2e/fixtures/), written by [`e2e/fixtures/make.mjs`](e2e/fixtures/make.mjs) from the wallet's recorded data, with CORS on the page's routes alone, as the real one. Koios isn't answered: a read of it fails, as it would from the page.
 
 ## Writing the page's words

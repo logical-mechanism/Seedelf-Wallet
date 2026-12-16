@@ -62,11 +62,11 @@ cd seedelf-platform/seedelf-web-wallet/pay
 npm ci
 npm run build       # ../wasm/build.sh wasm/Cargo.toml, then Vite into dist/
 npm test            # Vitest
-npm run e2e         # Playwright, on the built dist/, over a fake wallet and Koios
+npm run e2e         # Playwright, on the built dist/, over a fake wallet and data layer
 npm run i18n        # after changing its words, or what it imports from the extension
 ```
 
-It reads only the data layer's `/pay/v1/` routes: Koios's public tier sends a page on another site no CORS header, so a page can't read it. Pull requests check it in `web-wallet.yml`'s `pay` job. It's published, as this repository's GitHub Pages site, through [.github/workflows/pay-page-deploy.yml](.github/workflows/pay-page-deploy.yml) alone: run by hand on `main`, and the owner approves each run.
+It reads only the data layer's `/pay/v1/` routes: Koios's public tier sends a page on another site no CORS header, so a page can't read it. A build pays on preprod alone unless `VITE_ENABLE_MAINNET=true`, and each build has e2e of its own, which read the same variable: test a build with the setting it was built with. Pull requests check both builds in `web-wallet.yml`'s `pay` job. It's published, as this repository's GitHub Pages site, through [.github/workflows/pay-page-deploy.yml](.github/workflows/pay-page-deploy.yml) alone: run by hand on `main`, choosing its networks, and the owner approves each run.
 
 ### Data layer ([seedelf-data/](seedelf-data/))
 

@@ -8,7 +8,12 @@
 //   recipient's contract UTxO ("This is a test.") and the same row renamed
 //   "alice", each as the server makes a row from Koios's;
 // - change.json: the wallet's change address, as `getChangeAddress` gives it;
-// - params.json: one epoch_params row.
+// - params.json: one epoch_params row;
+// - wallet-utxos-mainnet.json, change-mainnet.json, names-mainnet.json: the
+//   same, with every address moved to mainnet (its header's network nibble
+//   0 → 1, the same keys and script), for the build with mainnet on. Made
+//   up, but a payment's shape on mainnet: a mainnet wallet at the contract's
+//   mainnet address. params.json serves both networks.
 //
 // Run after building the wallet's module (../../../wasm/build.sh):
 //   node e2e/fixtures/make.mjs
@@ -23,6 +28,55 @@ const json = (path) => JSON.parse(readFileSync(join(web, path), "utf8"));
 
 const wasm = await import(join(web, "wasm/pkg/seedelf_wasm.js"));
 wasm.initSync({ module: readFileSync(join(web, "wasm/pkg/seedelf_wasm_bg.wasm")) });
+
+// BIP-173 bech32, for moving an address to mainnet: Cardano's addresses run past the 90 characters BIP-173 allows.
+const CHARS = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+const polymod = (values) => {
+  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= GEN[i];
+  }
+  return chk;
+};
+const expand = (prefix) => [...[...prefix].map((c) => c.charCodeAt(0) >> 5), 0, ...[...prefix].map((c) => c.charCodeAt(0) & 31)];
+const regroup = (data, from, to, pad) => {
+  const out = [];
+  let acc = 0;
+  let bits = 0;
+  for (const v of data) {
+    acc = (acc << from) | v;
+    bits += from;
+    while (bits >= to) {
+      bits -= to;
+      out.push((acc >> bits) & ((1 << to) - 1));
+    }
+  }
+  if (pad && bits > 0) out.push((acc << (to - bits)) & ((1 << to) - 1));
+  return out;
+};
+function fromBech32(text) {
+  const at = text.lastIndexOf("1");
+  const prefix = text.slice(0, at);
+  const words = [...text.slice(at + 1)].map((c) => CHARS.indexOf(c));
+  if (words.includes(-1) || polymod([...expand(prefix), ...words]) !== 1) throw new Error(`not bech32: ${text}`);
+  return { prefix, bytes: regroup(words.slice(0, -6), 5, 8, false) };
+}
+function toBech32(prefix, bytes) {
+  const words = regroup(bytes, 8, 5, true);
+  const mod = polymod([...expand(prefix), ...words, 0, 0, 0, 0, 0, 0]) ^ 1;
+  const checksum = Array.from({ length: 6 }, (_, i) => (mod >>> (5 * (5 - i))) & 31);
+  return `${prefix}1${[...words, ...checksum].map((w) => CHARS[w]).join("")}`;
+}
+/** A preprod Shelley address (`addr_test1…`) as the same keys' or script's on mainnet (`addr1…`). */
+function onMainnet(address) {
+  const { prefix, bytes } = fromBech32(address);
+  if (prefix !== "addr_test" || (bytes[0] & 0x0f) !== 0) throw new Error(`not a preprod address: ${address}`);
+  bytes[0] = (bytes[0] & 0xf0) | 1;
+  return toBech32("addr", bytes);
+}
 
 const accounts = json("extension/tests/fixtures/koios-preprod.json").accounts;
 const rows = Object.values(accounts).find((a) => a.account_utxos?.length === 6).account_utxos;
@@ -54,6 +108,22 @@ const names = {
 };
 writeFileSync(join(here, "names.json"), `${JSON.stringify(names, null, 2)}\n`);
 
+// Mainnet's: the same rows, every address moved there. A mainnet slot is its time past 1,591,566,291 (Shelley began
+// at slot 4,492,800, 2020-07-29 21:44:51 UTC).
+const mainnetRows = rows.map((utxo) => ({ ...utxo, address: onMainnet(utxo.address) }));
+writeFileSync(join(here, "wallet-utxos-mainnet.json"), `${JSON.stringify(wasm.cip30Utxos(JSON.stringify(mainnetRows)), null, 2)}\n`);
+writeFileSync(join(here, "change-mainnet.json"), `${JSON.stringify(wasm.cip30Address(mainnetRows[0].address))}\n`);
+const mainnetSlotOf = (time) => time - 1_591_566_291;
+const mainnetNames = {
+  network: "mainnet",
+  tip: { slot: mainnetSlotOf(tipTime), hash: "cd".repeat(32), time: tipTime },
+  names: names.names.map(({ name, row: r }) => ({
+    name,
+    row: { ...r, address: onMainnet(r.address), created: { slot: mainnetSlotOf(r.created.time), time: r.created.time } },
+  })),
+};
+writeFileSync(join(here, "names-mainnet.json"), `${JSON.stringify(mainnetNames, null, 2)}\n`);
+
 const params = json("../seedelf-core/tests/fixtures/epoch_params.json");
 writeFileSync(join(here, "params.json"), `${JSON.stringify([params[0]], null, 2)}\n`);
-console.log("wrote wallet-utxos.json, change.json, names.json, params.json");
+console.log("wrote wallet-utxos.json, change.json, names.json, params.json, and the three -mainnet files");

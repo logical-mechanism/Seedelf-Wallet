@@ -289,7 +289,7 @@ select {
   font-weight: 600;
 }
 
-.review__list {
+.summary__list {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -298,7 +298,7 @@ select {
   gap: var(--s3);
 }
 
-.review__item {
+.summary__item {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -306,13 +306,13 @@ select {
   border-bottom: 1px solid var(--border);
 }
 
-.review__who {
+.summary__who {
   color: var(--text-2);
   font-weight: 600;
 }
 
 /* The whole name, large, in eights: what the payer checks with the person they pay. */
-.review__name {
+.summary__name {
   font-family: var(--mono);
   font-size: 15px;
   line-height: 1.6;
@@ -320,34 +320,34 @@ select {
   color: var(--text);
 }
 
-.review__amount {
+.summary__amount {
   font-size: var(--text-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.review__token {
+.summary__token {
   color: var(--text-2);
 }
 
-.review__totals {
+.summary__totals {
   margin: 0;
   display: flex;
   flex-direction: column;
   gap: var(--s1);
 }
 
-.review__totals > div {
+.summary__totals > div {
   display: flex;
   justify-content: space-between;
   gap: var(--s3);
 }
 
-.review__totals dt {
+.summary__totals dt {
   color: var(--muted);
 }
 
-.review__totals dd {
+.summary__totals dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }

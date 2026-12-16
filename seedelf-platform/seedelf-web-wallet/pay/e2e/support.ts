@@ -1,6 +1,6 @@
 // The pay page's e2e fakes: a CIP-30 wallet in `window.cardano` holding the
-// test phrase's preprod UTxOs, and the data layer's server answering the
-// page's routes from e2e/fixtures.
+// test phrase's preprod UTxOs (or the same moved to mainnet), and the data
+// layer's server answering the page's routes from e2e/fixtures.
 
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
@@ -11,6 +11,15 @@ export const UTXOS = fixture("wallet-utxos.json") as string[];
 export const NAMES = fixture("names.json") as { names: Array<{ name: string }> };
 export const PARAMS = fixture("params.json") as unknown[];
 export const CHANGE = fixture("change.json") as string;
+export const MAINNET_UTXOS = fixture("wallet-utxos-mainnet.json") as string[];
+export const MAINNET_NAMES = fixture("names-mainnet.json") as typeof NAMES;
+export const MAINNET_CHANGE = fixture("change-mainnet.json") as string;
+
+/**
+ * Which build is under test, as the build itself was told: the deploy and the pull request check set
+ * VITE_ENABLE_MAINNET for both. Each build has tests of its own, and a build tested as the other fails them.
+ */
+export const MAINNET = process.env.VITE_ENABLE_MAINNET === "true";
 
 /** The recorded preprod Seedelf ("This is a test.") and the fixture's "alice". */
 export const TEST_NAME = NAMES.names[0]!.name;
@@ -21,6 +30,7 @@ export const WITNESSES = `a10081825820${"11".repeat(32)}5840${"22".repeat(64)}`;
 
 export interface FakeWallet {
   name?: string;
+  /** 1 is mainnet: the wallet then holds the mainnet fixtures' UTxOs and change address. */
   networkId?: number;
   utxos?: string[];
   /** CIP-30's `TxSignError`: code 2 is the user declining. */
@@ -52,7 +62,14 @@ export async function fakeWallet(page: Page, wallet: FakeWallet = {}): Promise<v
         demo: { name, icon, apiVersion: "0.1.0", enable: async () => api },
       };
     },
-    { name: wallet.name ?? "Demo", networkId: wallet.networkId ?? 0, utxos: wallet.utxos ?? UTXOS, signError: wallet.signError, witnesses: WITNESSES, change: CHANGE },
+    {
+      name: wallet.name ?? "Demo",
+      networkId: wallet.networkId ?? 0,
+      utxos: wallet.utxos ?? (wallet.networkId === 1 ? MAINNET_UTXOS : UTXOS),
+      signError: wallet.signError,
+      witnesses: WITNESSES,
+      change: wallet.networkId === 1 ? MAINNET_CHANGE : CHANGE,
+    },
   );
 }
 
@@ -65,7 +82,7 @@ export interface FakeServer {
 }
 
 /**
- * The data layer's server (src/lib/data.ts `SERVER`), answering preprod's names and parameters from the fixtures. As
+ * The data layer's server (src/lib/data.ts `SERVER`), answering each network's names and parameters from the fixtures. As
  * the real one, it lets the page read `/pay/v1/` alone (seedelf-data's `edge::cors`), so a read anywhere else fails
  * as it would. Nothing else is answered: Koios, which sends a page no CORS, isn't faked, and a read of it fails.
  */
@@ -84,6 +101,8 @@ export async function fakeServer(page: Page): Promise<FakeServer> {
     if (url.search) return json(400, { error: "no query here" });
     if (url.pathname === "/pay/v1/preprod/names") return json(200, NAMES);
     if (url.pathname === "/pay/v1/preprod/params") return json(200, PARAMS);
+    if (url.pathname === "/pay/v1/mainnet/names") return json(200, MAINNET_NAMES);
+    if (url.pathname === "/pay/v1/mainnet/params") return json(200, PARAMS);
     return json(404, { error: "not found" });
   });
   await page.route(/koios\.rest/, (route) => route.abort());
