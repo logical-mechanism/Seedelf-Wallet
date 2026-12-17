@@ -122,6 +122,10 @@ test("picks tokens in the wallet's picker, and only its Add picks them", async (
   await picker.getByRole("button", { name: "Add 2 tokens" }).click();
   await expect(picker).toBeHidden();
   await expect(picked).toHaveCount(2);
+  // The first added takes the keys at once: the closing dialog left them on nothing, and what was typed went nowhere.
+  await expect(picked.first().locator("input")).toBeFocused();
+  await page.keyboard.type("1");
+  await expect(picked.first().locator("input")).toHaveValue("1");
 
   // It offers the rest alone, and takes them all; then the button offers none.
   await page.getByTestId("add-token-0").click();
@@ -137,6 +141,42 @@ test("picks tokens in the wallet's picker, and only its Add picks them", async (
   await expect(picked).toHaveCount(held - 1);
   await page.getByTestId("add-token-0").click();
   await expect(rows).toHaveCount(1);
+});
+
+// The page dropped what a box refused, and a box left empty said only what's held: Review waited, and nothing said why.
+test("says why a token's box refuses what's typed, and when it's left empty", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page);
+  await page.goto("./");
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("add-token-0").click();
+  const picker = page.getByRole("dialog", { name: "Add tokens" });
+  await picker.getByRole("searchbox").fill("VEGA");
+  await picker.getByTestId("token-picker").getByRole("button").first().click();
+  await picker.getByRole("button", { name: "Add 1 token" }).click();
+  const box = page.locator('[data-testid^="token-0-"] input');
+  const note = page.locator('[data-testid^="note-0-"]');
+  await expect(note).toHaveText("1,000,000,000 held");
+
+  // More than it holds: the box keeps what it had, and says why.
+  await page.keyboard.type("5");
+  await expect(box).toHaveValue("5");
+  await page.keyboard.type("000000000000");
+  await expect(box).toHaveValue("500,000,000");
+  await expect(note).toHaveText("That's more than the 1,000,000,000 VEGA you hold.");
+  // Taken back to nothing: the empty box is why Review waits, and it says so.
+  await box.fill("");
+  await expect(note).toHaveText("Enter an amount, or take it off.");
+  await expect(page.getByTestId("review-button")).toBeDisabled();
+  // Left once added, it says so too.
+  await page.getByTestId("add-token-0").click();
+  await picker.getByTestId("token-picker").getByRole("button").first().click();
+  await picker.getByRole("button", { name: "Add 1 token" }).click();
+  const second = page.locator('[data-testid^="token-0-"]').nth(1);
+  await expect(second.locator("input")).toBeFocused();
+  await expect(second.locator(".field-note")).toContainText(" held");
+  await page.getByTestId("name-0").click();
+  await expect(second.locator(".field-note")).toHaveText("Enter an amount, or take it off.");
 });
 
 test("says when a name isn't a whole one, or isn't on the network, and waits", async ({ page }) => {
