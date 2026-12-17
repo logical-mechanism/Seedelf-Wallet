@@ -57,7 +57,52 @@ function steps(lines: string[]): string[][] {
   return found.filter((s) => s.length);
 }
 
+/**
+ * Each line of `lines` holding a key whose value is plain (not quoted, not a `|` or `>` block, not `[` or `{`) and
+ * holds `: `, or ends in `:`: YAML reads a key there, so the file doesn't parse. A block's own lines are its text.
+ */
+function plainColons(lines: string[]): number[] {
+  const found: number[] = [];
+  let block = -1; // the column of the key whose block holds the lines deeper than it
+  lines.forEach((line, i) => {
+    if (block >= 0 && (line.trim() === "" || line.length - line.trimStart().length > block)) return;
+    block = -1;
+    if (line.trimStart().startsWith("#")) return;
+    const key = /^(\s*(?:- )?)[\w.-]+:\s+(.*)$/.exec(line);
+    if (!key) return;
+    const value = key[2]!.replace(/\s+#.*$/, "").trim();
+    if (/^[|>][-+0-9]*$/.test(value)) block = key[1]!.length;
+    else if (!/^["'[{]/.test(value) && (value.includes(": ") || value.endsWith(":"))) found.push(i + 1);
+  });
+  return found;
+}
+
 describe("the workflows", () => {
+  // A plain value ends at `: `, where YAML reads a second key, so `run: echo "Pays on: $NETWORKS"` left
+  // pay-page-deploy.yml unreadable. GitHub then fails the file on every push and drops its Run workflow button, and
+  // nothing else here, reading the workflows as text, caught it.
+  it("hold no plain value with `: ` in it, which YAML reads as a key", () => {
+    // Not vacuous: the scan finds that line (2) and a trailing colon (9), and passes the same words as a block's text
+    // (4, 5), quoted (7) or in a comment (8).
+    const sample = [
+      "      - name: Networks",
+      '        run: echo "Pays on: $NETWORKS" | tee -a "$X"',
+      "      - run: |",
+      '          echo "Pays on: $NETWORKS"',
+      "          key: value",
+      "        env:",
+      '          A: "Pays on: here"',
+      "          B: ${{ inputs.networks }} # read: as text",
+      "      - run: echo trailing:",
+    ];
+    expect(plainColons(sample)).toEqual([2, 9]);
+
+    const found = workflows().flatMap(({ file, lines }) =>
+      plainColons(lines).map((n) => `${file}:${n} ${lines[n - 1]!.trim()}`),
+    );
+    expect(found).toEqual([]);
+  });
+
   // Chunk 51, b1#5. An action a workflow names runs as the job: with its token, beside the secrets its steps use, and
   // before the steps that come after it. A tag or a branch (`@v2`, `@master`) is a pointer its owner, or whoever takes
   // their account, can move to other code at any time; only a full commit SHA names fixed code. release.yml's three
