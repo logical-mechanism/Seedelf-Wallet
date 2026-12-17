@@ -93,10 +93,12 @@ jobs:
           npm run e2e
 
       # The record: what it pays on, then each published file and its hash.
+      # A block, since a plain value ends at `: `, where YAML reads a key.
       - name: Networks
         env:
           NETWORKS: ${{ inputs.networks }}
-        run: echo "Pays on: $NETWORKS (VITE_ENABLE_MAINNET=$VITE_ENABLE_MAINNET)" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "Pays on: $NETWORKS (VITE_ENABLE_MAINNET=$VITE_ENABLE_MAINNET)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Checksums
         working-directory: seedelf-platform/seedelf-web-wallet/pay/dist
