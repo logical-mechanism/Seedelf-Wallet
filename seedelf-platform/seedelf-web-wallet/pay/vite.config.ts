@@ -6,7 +6,9 @@
 //   keys the page can ask for (scripts/i18n.mjs), in place of the wallet's
 //   1 MB of bundles;
 // - the wallet's look: styles.css's `:root` block (its colours, type and
-//   spacing), read from the file at build time, so nothing is copied.
+//   spacing), read from the file at build time, so nothing is copied;
+// - the wallet's token lists, without their logos, which the page never
+//   shows: mainnet's is 157 KB with them and 4 KB without.
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -63,6 +65,26 @@ function walletLook(): Plugin {
   };
 }
 
+const registries = resolve(extension, "src/tokens");
+
+/** A token list (src/tokens/registry.<network>.json) without its logos: each entry but its `logo`. */
+export function withoutLogos(json: string): string {
+  const list = JSON.parse(json) as Record<string, Record<string, unknown>>;
+  return JSON.stringify(Object.fromEntries(Object.entries(list).map(([key, { logo: _logo, ...rest }]) => [key, rest])));
+}
+
+function walletLists(): Plugin {
+  return {
+    name: "seedelf-pay:wallet-lists",
+    enforce: "pre",
+    transform(code, id) {
+      const file = id.split("?")[0]!;
+      if (dirname(file) !== registries || !/^registry\.(mainnet|preprod)\.json$/.test(file.slice(registries.length + 1))) return null;
+      return { code: withoutLogos(code), map: null };
+    },
+  };
+}
+
 /**
  * The built page's Content Security Policy, as a meta tag: GitHub Pages sends
  * no headers. Scripts and WebAssembly from the page alone, the data layer's
@@ -104,9 +126,11 @@ export default defineConfig(({ mode }) => {
   return {
     // Relative: the same build serves the github.io address and a custom one.
     base: "./",
-    plugins: [walletWords(), walletLook(), react(), policy()],
+    plugins: [walletWords(), walletLook(), walletLists(), react(), policy()],
     define: {
-      // Mainnet stays off until the page's live run (chunk 60's 60d).
+      // Mainnet as well as preprod, when the build is told so: the deploy's
+      // choice of networks, and the pull request check's second build. Unset,
+      // as in a local build, the page pays on preprod alone.
       __MAINNET_ENABLED__: JSON.stringify(env.VITE_ENABLE_MAINNET === "true"),
       __COMMIT__: JSON.stringify(commit()),
     },

@@ -7,11 +7,20 @@ name: Pay page deploy
 # owner's approval in the github-pages environment, which takes main alone.
 # Pull requests check the page in web-wallet.yml's pay job.
 #
-# The build pays on preprod alone (VITE_ENABLE_MAINNET unset): a mainnet
-# build comes with its own end-to-end tests, once the page has paid on
-# preprod live (60d).
+# Which networks the page pays on is the run's choice: mainnet and preprod,
+# or preprod alone (VITE_ENABLE_MAINNET), which takes a live page back off
+# mainnet. The end-to-end tests run for the build chosen: each build has
+# tests of its own, and a build tested as the other fails them.
 on:
   workflow_dispatch:
+    inputs:
+      networks:
+        description: Networks the page pays on
+        type: choice
+        options:
+          - mainnet and preprod
+          - preprod only
+        default: mainnet and preprod
 
 # One deploy at a time: a second run waits, never cancels the first.
 concurrency:
@@ -29,6 +38,9 @@ jobs:
     defaults:
       run:
         working-directory: seedelf-platform/seedelf-web-wallet/pay
+    # Read by vite.config.ts (the build) and e2e/support.ts (the tests alike).
+    env:
+      VITE_ENABLE_MAINNET: ${{ inputs.networks == 'mainnet and preprod' }}
     steps:
       # No token left in .git: the build runs every dependency's build script.
       - uses: actions/checkout@v7
@@ -80,7 +92,12 @@ jobs:
           npx playwright install --with-deps chromium
           npm run e2e
 
-      # The record: each published file and its hash.
+      # The record: what it pays on, then each published file and its hash.
+      - name: Networks
+        env:
+          NETWORKS: ${{ inputs.networks }}
+        run: echo "Pays on: $NETWORKS (VITE_ENABLE_MAINNET=$VITE_ENABLE_MAINNET)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Checksums
         working-directory: seedelf-platform/seedelf-web-wallet/pay/dist
         run: find . -type f -print0 | sort -z | xargs -0 sha256sum

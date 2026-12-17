@@ -36,7 +36,7 @@ type Stage =
   | { kind: "form" }
   | { kind: "building" }
   | { kind: "review"; result: PayResult; asked: string[]; signing?: boolean; problem?: string }
-  | { kind: "paid"; txHash: string };
+  | { kind: "paid"; result: PayResult; asked: string[] };
 
 type Contract = { network: NetworkName; rows?: ContractRow[]; down?: boolean };
 
@@ -187,7 +187,7 @@ export function App() {
     }
     try {
       await connected.api.submitTx(attachWitnesses(result.txCbor, witnesses));
-      setStage({ kind: "paid", txHash: result.txHash });
+      setStage({ kind: "paid", result, asked });
     } catch (e) {
       setStage({ kind: "review", result, asked, problem: pt("pay.failed", { why: walletWords(e) }) });
     }
@@ -221,7 +221,8 @@ export function App() {
       <main>
         {stage.kind === "paid" ? (
           <Paid
-            txHash={stage.txHash}
+            result={stage.result}
+            asked={stage.asked}
             network={network}
             onAgain={() => {
               setRows([emptyRow()]);

@@ -201,9 +201,29 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
   - **Checked:** seedelf-data's clippy and its tests: the edge's (11), the library's (246) and a new `tests/pay.rs` (8, against a Koios on loopback). Both CORS rules fail their tests when loosened. The page: Vitest 22/22, Playwright 7/7 and 28/28 at four repeats on two CPUs.
   - **Deploy order, the owner's:** *Data layer deploy* first, then *Pay page deploy*. A page deployed first reads routes that don't exist yet.
 
-- **Claude, on preprod**, in the live harness: Seedelf Wallet's dev build as the connected wallet (its Settings letting sites connect), paying wallet A's and B's Seedelfs from A's public account, then each private balance showing its payment. One recipient and several, and inputs at several addresses.
-- **The owner, on preprod, by hand:** Eternl and Lace [assumed: the owner has them]; a hardware wallet through one of them, if one is at hand.
-- **Then mainnet:** a build with mainnet on, deployed. That needs a switch in `pay-page-deploy.yml`, and e2e for that build: one test now expects the preprod-only build, turning a mainnet wallet away. The first mainnet payment is the owner's; Claude makes none.
+- **Claude, on preprod, 2026-12-16: passed.** The live page, built from `45b19f21`, with Seedelf Wallet 1.11.3's dev build as the connected wallet (Settings → Sites letting sites connect, the public account chosen), paying wallet A's own Seedelfs from A's public account. Each private balance then showed its payment to the lovelace, and the page asked only GitHub Pages and the data layer's `/pay/v1/preprod/` routes:
+  - one Seedelf, 5 ₳: `0e0381e5a42d6cf39c10cca449f858c73b84d5dbd5b7fed3b4f21d9d6f3a1dd5`;
+  - three in one transaction, two of them sharing the tag "live-1" (2, 3 and 4.5 ₳): `23f8c10fb8575de18cde9d6ea7a9f064d33d8fc569fa166239028e9e85aa4fd6`;
+  - tokens: 300 of one and 2 ₳ to one Seedelf, and 200 of another to a second with its ADA left empty, raised to the 1.75417 ₳ minimum with the note saying so: `b6fca54bd60b40523b0521ed1e28bed0b40e01422440f28a1e1c031e565939e8` (the tokens made public first, `a84df185c5eb377b20c116afab500158e5cdde5c28fba09e457b78b036838edc`);
+  - a pay link, `#to=…&ada=1.5&network=preprod`, with none of the page's 11 requests carrying the name: `01066375f0eba42bbe9bfb56d5b2cf4e182f90807ec91dbc1785edff4f44732f`;
+  - the wallet declining: "Seedelf Wallet didn't sign, so nothing was sent."
+  - Not run: inputs at several addresses, since A's public account uses one. A token with no readable name shows its short fingerprint twice in the form, as the wallet's own lists do: left as it is.
+- **The owner, on preprod, 2026-12-16:** Eternl paid a Seedelf and the page showed Paid. Its one note, that the details were in the wallet's window and not on the page, became Paid's summary (below). Lace, and a hardware wallet through one of them, not yet.
+
+- **Then mainnet** (one PR; branch `web-wallet/pay-page-mainnet`). What changed:
+  - **The deploy chooses the networks:** `pay-page-deploy.yml` takes *mainnet and preprod* (the default) or *preprod only*, which takes a live page back off mainnet. It sets `VITE_ENABLE_MAINNET` for the build and the e2e alike, and writes what it chose to the run's summary.
+  - **Each build has e2e of its own.** `e2e/support.ts` reads `VITE_ENABLE_MAINNET` as the build did. The preprod-only build's turns a mainnet wallet away. The mainnet build's pays a Seedelf on mainnet, reading `/pay/v1/mainnet/` alone with a Cardanoscan link on mainnet, and says when a link's network isn't the wallet's. A page with no wallet and no link's network reads the build's first network. Tested as the other build, each fails (checked both ways). The pull request check builds the page a second time, mainnet on, and runs the e2e on it too.
+  - **Mainnet fixtures:** `make.mjs` writes the same recorded UTxOs and rows with every address moved to mainnet (the header's network nibble, the same keys and script): `wallet-utxos-mainnet.json`, `change-mainnet.json`, `names-mainnet.json`. The preprod fixtures came out unchanged.
+  - **Paid keeps the payment's summary:** each Seedelf by its whole name, its amount and tokens, the fee, the total and the network, as the review showed them (`components/Summary.tsx`, which the review uses too), then the transaction's id and link.
+  - **The token lists come without their logos** (`vite.config.ts`'s `walletLists`). The page never shows a logo, and mainnet's list is 157 KB with them and 4 KB without: the mainnet build's script was 522 KB (221 KB gzipped) with them, and is 364 KB (116 KB gzipped).
+- **Checked:**
+  - Vitest 23/23 and the typecheck.
+  - Playwright on each build: 7 passed and 2 skipped preprod-only, 8 passed and 1 skipped mainnet; 28/28 and 32/32 at four repeats on two CPUs.
+  - **Every Seedelf on mainnet, with nothing sent:** the mainnet build, served at its real address, over mainnet's live names answer (13 Seedelfs, 5 at the contract's address with a stake part) and a fake mainnet wallet. Each reached its review (2 ₳, fee 0.178261 ₳).
+- **The owner, once it merges:**
+  1. Actions → *Pay page deploy* → Run workflow on `main`, *mainnet and preprod*, then approve the publish.
+  2. The first mainnet payment, a small one to a Seedelf of the owner's. Claude makes none.
+  3. Lace on preprod, when there's time.
 
 ### 60e ⬜ The wallet's link, and the docs (one PR)
 

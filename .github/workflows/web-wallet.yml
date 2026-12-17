@@ -358,6 +358,15 @@ jobs:
           npx playwright install --with-deps chromium
           npm run e2e
 
+      # The other build the deploy makes, mainnet on, with its own e2e: the
+      # page again (not the module), then the tests for that build.
+      - name: Pay page with mainnet on, end-to-end
+        env:
+          VITE_ENABLE_MAINNET: "true"
+        run: |
+          npm run build:page
+          npm run e2e
+
   # The one check for main's branch protection to require, *Web Wallet
   # required* (data-layer.yml has a job called `check`, so not a name like
   # that). main's ruleset requires it, with no bypass (1.7.0's item 2).

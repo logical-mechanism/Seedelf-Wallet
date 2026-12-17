@@ -1,12 +1,15 @@
-// The pay page, built, over a fake browser wallet and the data layer's server (support.ts).
+// The pay page, built, over a fake browser wallet and the data layer's server (support.ts). Run for the build made:
+// preprod alone (VITE_ENABLE_MAINNET unset), or mainnet and preprod, each with tests of its own (`MAINNET`).
 
 import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
-import { ALICE, fakeServer, fakeWallet, TEST_NAME, WITNESSES } from "./support";
+import { ALICE, fakeServer, fakeWallet, MAINNET, TEST_NAME, WITNESSES } from "./support";
 
 const LOOKING = JSON.parse(readFileSync(new URL("../src/i18n/own/en.json", import.meta.url), "utf8"))["pay.recipient.looking"] as string;
 const inEights = (name: string) => name.match(/.{8}/g)!.join(" ");
+/** The network a page with no wallet and no link's network reads: mainnet, once the build pays there. */
+const HOME = MAINNET ? { name: "mainnet", label: "Mainnet" } : { name: "preprod", label: "Preprod" };
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __wallet: { signed: string[]; submitted: string[] } }).__wallet);
 
 test("pays a Seedelf from a pay link, and the server never learns which", async ({ page }) => {
@@ -25,9 +28,15 @@ test("pays a Seedelf from a pay link, and the server never learns which", async 
   await expect(review).toContainText("2 ₳");
   await expect(review.getByTestId("privacy-what-shows")).toBeVisible();
   await expect(review.getByTestId("warn-check-name")).toBeVisible();
+  const fee = await review.getByTestId("review-fee").innerText();
   await page.getByTestId("pay").click();
 
   await expect(page.getByTestId("paid")).toBeVisible();
+  // Paid keeps what was paid: the whole name, the amount and the fee the review showed.
+  await expect(page.getByTestId("paid-0-name")).toHaveText(inEights(TEST_NAME));
+  await expect(page.getByTestId("paid-0")).toContainText("2 ₳");
+  await expect(page.getByTestId("paid-fee")).toHaveText(fee);
+  await expect(page.getByRole("link", { name: /Cardanoscan/ })).toHaveAttribute("href", /^https:\/\/preprod\.cardanoscan\.io\/transaction\/[0-9a-f]{64}$/);
   const wallet = await seen(page);
   expect(wallet.signed).toHaveLength(1);
   expect(wallet.submitted).toHaveLength(1);
@@ -64,6 +73,9 @@ test("pays two Seedelfs in one transaction, one with a token", async ({ page }) 
   await expect(page.getByTestId("review-1")).toContainText("3 ₳");
   await page.getByTestId("pay").click();
   await expect(page.getByTestId("paid")).toBeVisible();
+  await expect(page.getByTestId("paid-0-name")).toHaveText(inEights(TEST_NAME));
+  await expect(page.getByTestId("paid-1-name")).toHaveText(inEights(ALICE));
+  await expect(page.getByTestId("paid-1")).toContainText("3 ₳");
   expect((await seen(page)).submitted).toHaveLength(1);
 });
 
@@ -93,9 +105,11 @@ test("sends nothing when the wallet doesn't sign", async ({ page }) => {
 });
 
 test("turns a mainnet wallet away while the page pays on preprod alone", async ({ page }) => {
+  test.skip(MAINNET, "the preprod-only build's");
   await fakeServer(page);
   await fakeWallet(page, { networkId: 1 });
   await page.goto(`./#to=${TEST_NAME}&ada=2`);
+  await expect(page.getByText("Preprod only, for now.")).toBeVisible();
   await page.getByTestId("connect-demo").click();
   await expect(page.getByTestId("wallet-problem")).toHaveText("Demo is on Mainnet. This page pays on Preprod only, for now.");
   await expect(page.getByTestId("review-button")).toBeDisabled();
@@ -104,16 +118,57 @@ test("turns a mainnet wallet away while the page pays on preprod alone", async (
 test("says when the server doesn't answer, and reads it again", async ({ page }) => {
   const server = await fakeServer(page);
   server.down = true;
+  // No wallet and no network in the link: the build's first network.
   await page.goto(`./#to=${TEST_NAME}&ada=2`);
+  await expect(page.getByTestId("network")).toHaveText(HOME.label);
   await expect(page.getByRole("alert")).toContainText("Couldn't reach the server.");
   // Still down: Try again is seen to try, then says so again.
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByTestId("name-0-lookup")).toHaveText(LOOKING);
   await expect(page.getByRole("alert")).toContainText("Couldn't reach the server.");
-  expect(server.calls).toEqual(["GET /pay/v1/preprod/names", "GET /pay/v1/preprod/names"]);
+  expect(server.calls).toEqual([`GET /pay/v1/${HOME.name}/names`, `GET /pay/v1/${HOME.name}/names`]);
   server.down = false;
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByTestId("name-0-lookup")).toHaveText("Found on Preprod: This is a test.");
+  await expect(page.getByTestId("name-0-lookup")).toHaveText(`Found on ${HOME.label}: This is a test.`);
+});
+
+test("pays a Seedelf on mainnet, reading mainnet's names alone", async ({ page }) => {
+  test.skip(!MAINNET, "the mainnet build's");
+  const server = await fakeServer(page);
+  await fakeWallet(page, { networkId: 1 });
+  await page.goto(`./#to=${TEST_NAME}&ada=2`);
+
+  await expect(page.getByTestId("network")).toHaveText("Mainnet");
+  await expect(page.getByText("Preprod only, for now.")).toHaveCount(0);
+  await expect(page.getByTestId("name-0-lookup")).toHaveText("Found on Mainnet: This is a test.");
+  await page.getByTestId("connect-demo").click();
+  await expect(page.getByTestId("wallet-connected")).toHaveText("Demo on Mainnet");
+  await expect(page.getByTestId("wallet-problem")).toHaveCount(0);
+  await page.getByTestId("review-button").click();
+
+  const review = page.getByTestId("review");
+  await expect(review.getByTestId("review-0-name")).toHaveText(inEights(TEST_NAME));
+  await expect(review).toContainText("Mainnet");
+  await page.getByTestId("pay").click();
+
+  await expect(page.getByTestId("paid")).toBeVisible();
+  await expect(page.getByTestId("paid-0")).toContainText("2 ₳");
+  await expect(page.getByRole("link", { name: /Cardanoscan/ })).toHaveAttribute("href", /^https:\/\/cardanoscan\.io\/transaction\/[0-9a-f]{64}$/);
+  expect((await seen(page)).submitted).toHaveLength(1);
+  // Mainnet's routes alone, and never a name.
+  expect(server.calls).toEqual(["GET /pay/v1/mainnet/names", "GET /pay/v1/mainnet/names", "GET /pay/v1/mainnet/params"]);
+  for (const request of server.sent) expect(request).not.toContain(TEST_NAME.slice(8, 30));
+});
+
+test("says when a link's network isn't the wallet's", async ({ page }) => {
+  test.skip(!MAINNET, "the mainnet build's");
+  await fakeServer(page);
+  await fakeWallet(page, { networkId: 1 });
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await expect(page.getByTestId("network")).toHaveText("Preprod");
+  await page.getByTestId("connect-demo").click();
+  await expect(page.getByTestId("wallet-problem")).toHaveText("This link is for Preprod, and Demo is on Mainnet.");
+  await expect(page.getByTestId("network")).toHaveText("Mainnet");
 });
 
 test("shows nothing inside another site's frame", async ({ page, baseURL }) => {
