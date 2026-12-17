@@ -178,7 +178,6 @@
   "pay.serverDown": "サーバーに接続できませんでした。しばらくしてからもう一度お試しください。",
   "pay.signing": "{{name}} で署名してください。",
   "pay.title": "Seedelf に支払う",
-  "pay.tokens.add": "トークンを追加",
   "pay.tokens.connectFirst": "トークンも送るには、ウォレットを接続してください。",
   "pay.tokens.held": "保有: {{amount}}",
   "pay.tokens.none": "このウォレットにトークンはありません。",

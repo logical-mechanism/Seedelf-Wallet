@@ -11,9 +11,10 @@
 // - params.json: one epoch_params row;
 // - wallet-utxos-mainnet.json, change-mainnet.json, names-mainnet.json: the
 //   same, with every address moved to mainnet (its header's network nibble
-//   0 → 1, the same keys and script), for the build with mainnet on. Made
-//   up, but a payment's shape on mainnet: a mainnet wallet at the contract's
-//   mainnet address. params.json serves both networks.
+//   0 → 1, the same keys and script), for the build with mainnet on, and
+//   1,000 Snek in the wallet too. Made up, but a payment's shape on mainnet:
+//   a mainnet wallet at the contract's mainnet address. params.json serves
+//   both networks.
 //
 // Run after building the wallet's module (../../../wasm/build.sh):
 //   node e2e/fixtures/make.mjs
@@ -109,8 +110,14 @@ const names = {
 writeFileSync(join(here, "names.json"), `${JSON.stringify(names, null, 2)}\n`);
 
 // Mainnet's: the same rows, every address moved there. A mainnet slot is its time past 1,591,566,291 (Shelley began
-// at slot 4,492,800, 2020-07-29 21:44:51 UTC).
-const mainnetRows = rows.map((utxo) => ({ ...utxo, address: onMainnet(utxo.address) }));
+// at slot 4,492,800, 2020-07-29 21:44:51 UTC). And Snek beside the third's tokens: on mainnet's token list alone, so
+// read on preprod's it's a lookalike, which is how pay.spec.ts sees the picker name tokens on the page's network.
+const SNEK = { policy_id: "279c909f348e533da5808898f87f9a14bb2c3dfbbacccd631d927a3f", asset_name: "534e454b", quantity: "1000", decimals: 0 };
+const mainnetRows = rows.map((utxo, i) => ({
+  ...utxo,
+  address: onMainnet(utxo.address),
+  ...(i === 2 ? { asset_list: [...utxo.asset_list, SNEK] } : {}),
+}));
 writeFileSync(join(here, "wallet-utxos-mainnet.json"), `${JSON.stringify(wasm.cip30Utxos(JSON.stringify(mainnetRows)), null, 2)}\n`);
 writeFileSync(join(here, "change-mainnet.json"), `${JSON.stringify(wasm.cip30Address(mainnetRows[0].address))}\n`);
 const mainnetSlotOf = (time) => time - 1_591_566_291;

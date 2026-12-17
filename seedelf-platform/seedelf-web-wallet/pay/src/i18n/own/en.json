@@ -11,7 +11,6 @@
   "pay.recipient.amount": "Amount",
   "pay.recipient.remove": "Remove",
   "pay.recipient.add": "Add a Seedelf",
-  "pay.tokens.add": "Add a token",
   "pay.tokens.connectFirst": "Connect a wallet to send tokens too.",
   "pay.tokens.none": "This wallet holds no tokens.",
   "pay.tokens.held": "{{amount}} held",

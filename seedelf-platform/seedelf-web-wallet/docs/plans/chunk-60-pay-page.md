@@ -51,7 +51,7 @@ What the page can't take as it is [code]:
 - **The wallet's WebAssembly module is 4 MB** (`wasm/pkg/seedelf_wasm_bg.wasm`, 4,047,019 bytes), with Messages, Lovejoin and the script evaluator in it. A module exports every `#[wasm_bindgen]` item it links, a dependency's too, so 60a put the wallet's exports behind a `bindings` feature, on by default, and the page's own small crate depends on `seedelf-wasm` without it.
 - **The wallet's translations are about 1 MB** (`extension/src/i18n/translations/`: en 288 KB, es 338 KB, ja 369 KB). `ui/format.ts` and `shared/seedelf-name.ts` import them, through `i18n`. The page's build swaps them for its own small bundles (*The look and the words*).
 - **`i18n/core.ts` touches `chrome` only inside functions, guarded** (`storedLanguage`, `setLanguage`, `follow`), so importing it on a page doesn't throw. `startI18n` is the wallet's and the page doesn't call it.
-- **`Recipients.tsx`, `ReviewTotals.tsx`, `TokenAmounts.tsx`, `TokenList.tsx` and `ui/preferences.tsx`** reach the worker or the wallet's preferences (`./background`, `shared/rpc`, `useAmounts`), and stay the wallet's. The page's form and token picker are its own, in the same look.
+- **`Recipients.tsx`, `ReviewTotals.tsx`, `TokenAmounts.tsx`, `TokenList.tsx` and `ui/preferences.tsx`** reach the worker or the wallet's preferences (`./background`, `shared/rpc`, `useAmounts`), and stay the wallet's. The page's form is its own, in the same look. Its token picker is the wallet's `TokenPicker` (`TokenAmounts.tsx`), which calls no worker: it reads the network and the preferences from React's context, which the page gives it (*The look and the words*).
 
 ## Design
 
@@ -97,7 +97,10 @@ What the page can't take as it is [code]:
   - In all, 155 of the wallet's keys, from the 25 wallet modules the page reaches; none of the worker. The build stops if the bundles are stale, and a test checks it too.
   - The first call was to split `seedelf-name.ts`, `ui/tokens.ts` and `ui/format.ts` into pure parts; `format.ts` alone calls `t()` 32 times, so that would have meant real changes to the extension.
 - **What it runs of the wallet's, as it is:** the name rule (`seedelfName`, `SEEDELF_NAME_RULE`, `seedelfLabel`), `AdaInput` with its minimum notes and `amountText`, `AmountField`, `tokenRules` and `tokenChoices` (`TokenAmounts.tsx`, whose screen the page doesn't draw), `viewToken` and `tokenAmountText` with the registry and the marks on a token posing as a listed one, `Callout`, the icons, `explorerUrl`, and `networks.ts`. The emblem and favicon come from `extension/public/`.
-- **The token picker is the page's own** (`Recipient.tsx`), in the wallet's look: the payer's holdings, from the connected wallet's UTxOs, as a list to pick from.
+- **The token picker is the wallet's** (`TokenPicker`, in its `Modal`), over the payer's holdings, from the connected wallet's UTxOs: search, tap the tokens, add them at once.
+  - The page gives it the page's network (`NetworkContext`), so it names tokens by that network's list. It also gives it preferences read with balances shown (`PreferencesContext`): unread, `useAmounts` masks every amount.
+  - Its rules are copied into the page's `styles.css` in the wallet's class names; the page's own picked rows are `picked-token`.
+  - It replaced a `<select>` that listed every token held: a click could pick one by mistake (the owner's report on the live page).
 - **Its own words** in English, Spanish and Japanese (call 7), in the browser's language: `startI18n` finds nothing stored and takes the system's.
 - **The name: "Pay a Seedelf"** [choice]. *Seedelf* and *Seedelf Wallet* are written as the wallet writes them, held by the page's own words test.
 - **The footer:** the source link, the privacy link and the commit the page was built from. No maker line.

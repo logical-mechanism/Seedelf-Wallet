@@ -189,7 +189,6 @@
   "pay.serverDown": "No se pudo conectar con el servidor. Vuelve a intentarlo en un momento.",
   "pay.signing": "Fírmalo en {{name}}.",
   "pay.title": "Paga a un Seedelf",
-  "pay.tokens.add": "Añadir un token",
   "pay.tokens.connectFirst": "Conecta un monedero para enviar también tokens.",
   "pay.tokens.held": "Tienes {{amount}}",
   "pay.tokens.none": "Este monedero no tiene tokens.",

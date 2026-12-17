@@ -11,7 +11,6 @@
   "pay.recipient.amount": "金額",
   "pay.recipient.remove": "削除",
   "pay.recipient.add": "Seedelf を追加",
-  "pay.tokens.add": "トークンを追加",
   "pay.tokens.connectFirst": "トークンも送るには、ウォレットを接続してください。",
   "pay.tokens.none": "このウォレットにトークンはありません。",
   "pay.tokens.held": "保有: {{amount}}",
