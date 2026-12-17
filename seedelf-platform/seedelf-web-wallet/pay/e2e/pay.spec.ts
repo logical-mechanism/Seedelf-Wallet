@@ -59,7 +59,11 @@ test("pays two Seedelfs in one transaction, one with a token", async ({ page }) 
   await page.getByTestId("name-0").fill(TEST_NAME);
   await page.getByTestId("recipient-0").getByRole("textbox", { name: "Amount" }).fill("2");
   await page.getByTestId("connect-demo").click();
-  await page.getByTestId("add-token-0").selectOption({ index: 1 });
+  await page.getByTestId("add-token-0").click();
+  const picker = page.getByRole("dialog", { name: "Add tokens" });
+  await picker.getByTestId("token-picker").getByRole("button").first().click();
+  await picker.getByRole("button", { name: "Add 1 token" }).click();
+  await expect(picker).toBeHidden();
   await page.locator('[data-testid^="token-0-"] input').fill("1");
   await page.getByTestId("add-recipient").click();
   await page.getByTestId("name-1").fill(ALICE);
@@ -77,6 +81,62 @@ test("pays two Seedelfs in one transaction, one with a token", async ({ page }) 
   await expect(page.getByTestId("paid-1-name")).toHaveText(inEights(ALICE));
   await expect(page.getByTestId("paid-1")).toContainText("3 ₳");
   expect((await seen(page)).submitted).toHaveLength(1);
+});
+
+// A <select> listed every token the wallet holds, and a click could land on one: a token picked that wasn't chosen.
+test("picks tokens in the wallet's picker, and only its Add picks them", async ({ page }) => {
+  await fakeServer(page);
+  // On mainnet where the build pays there.
+  await fakeWallet(page, MAINNET ? { networkId: 1 } : {});
+  await page.goto("./");
+  await page.getByTestId("connect-demo").click();
+  const picked = page.locator('[data-testid^="token-0-"]');
+  const picker = page.getByRole("dialog", { name: "Add tokens" });
+  // The wallet's six tokens, and on mainnet Snek too (fixtures/make.mjs).
+  const held = MAINNET ? 7 : 6;
+
+  // A click opens it, and picks nothing; Escape closes it, and picks nothing.
+  await page.getByTestId("add-token-0").click();
+  await expect(picker).toBeVisible();
+  const rows = picker.getByTestId("token-picker").getByRole("button");
+  await expect(rows).toHaveCount(held);
+  await expect(picked).toHaveCount(0);
+  // What the wallet holds, shown: unread, the wallet's settings would mask it.
+  await expect(picker).not.toContainText("••••");
+  // Named and warned of on the page's network, as the page does once they're picked: the picker reads a network of
+  // its own, preprod unless told, where Snek, on mainnet's list alone, is a lookalike.
+  const words = async (label: string, sub: string, at = page.locator("body")) =>
+    [...(await at.locator(label).allTextContents()), ...(await at.locator(sub).allTextContents())].sort();
+  const offered = await words(".token-row__label", ".token-row__sub", picker);
+  expect(offered).toHaveLength(2 * held);
+  if (MAINNET) expect(offered).toEqual(expect.arrayContaining(["SNEK", "Snek"]));
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(picked).toHaveCount(0);
+
+  // Two tapped, then added at once.
+  await page.getByTestId("add-token-0").click();
+  await rows.nth(0).click();
+  await rows.nth(1).click();
+  await expect(picked).toHaveCount(0);
+  await picker.getByRole("button", { name: "Add 2 tokens" }).click();
+  await expect(picker).toBeHidden();
+  await expect(picked).toHaveCount(2);
+
+  // It offers the rest alone, and takes them all; then the button offers none.
+  await page.getByTestId("add-token-0").click();
+  await expect(rows).toHaveCount(held - 2);
+  await picker.getByRole("button", { name: "Select all" }).click();
+  await picker.getByRole("button", { name: `Add ${held - 2} tokens` }).click();
+  await expect(picked).toHaveCount(held);
+  await expect(page.getByTestId("add-token-0")).toHaveCount(0);
+  expect(await words(".picked-token__label", ".picked-token__sub")).toEqual(offered);
+
+  // One taken off comes back to the picker, alone.
+  await picked.first().getByRole("button", { name: /^Remove / }).click();
+  await expect(picked).toHaveCount(held - 1);
+  await page.getByTestId("add-token-0").click();
+  await expect(rows).toHaveCount(1);
 });
 
 test("says when a name isn't a whole one, or isn't on the network, and waits", async ({ page }) => {

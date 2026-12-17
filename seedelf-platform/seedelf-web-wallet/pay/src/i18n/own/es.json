@@ -11,7 +11,6 @@
   "pay.recipient.amount": "Cantidad",
   "pay.recipient.remove": "Quitar",
   "pay.recipient.add": "Añadir un Seedelf",
-  "pay.tokens.add": "Añadir un token",
   "pay.tokens.connectFirst": "Conecta un monedero para enviar también tokens.",
   "pay.tokens.none": "Este monedero no tiene tokens.",
   "pay.tokens.held": "Tienes {{amount}}",

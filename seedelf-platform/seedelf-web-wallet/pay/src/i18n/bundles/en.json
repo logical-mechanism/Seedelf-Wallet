@@ -189,7 +189,6 @@
   "pay.serverDown": "Couldn't reach the server. Try again in a moment.",
   "pay.signing": "Sign it in {{name}}.",
   "pay.title": "Pay a Seedelf",
-  "pay.tokens.add": "Add a token",
   "pay.tokens.connectFirst": "Connect a wallet to send tokens too.",
   "pay.tokens.held": "{{amount}} held",
   "pay.tokens.none": "This wallet holds no tokens.",
