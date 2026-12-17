@@ -1,9 +1,11 @@
 // One Seedelf to pay: its whole name, what the contract says of it, its ADA,
 // and the tokens picked for it from what the connected wallet holds, in the
 // wallet's own picker: search, tap the tokens, add them at once. A <select>
-// listed every token the wallet holds, and a click could land on one.
+// listed every token the wallet holds, and a click could land on one. Once
+// added, the first new token's box takes the keys: the closing dialog left
+// them on nothing, so what was typed next went nowhere.
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { useT } from "../../../extension/src/i18n";
 import { NETWORKS, type NetworkName } from "../../../extension/src/networks";
@@ -56,11 +58,24 @@ export function Recipient({
   const tr = useT();
   const id = useId();
   const [picking, setPicking] = useState(false);
+  // The tokens the picker just added: the first of them, as listed, takes the keys once the picker is gone.
+  const [added, setAdded] = useState<string[]>();
+  // What the last edit of each box changed or refused, and the boxes typed in or left, as the wallet keeps them.
+  const [notes, setNotes] = useState<Record<string, string | undefined>>({});
+  const [touched, setTouched] = useState<Record<string, true>>({});
   const tag = check.name ? seedelfLabel(check.name) : undefined;
   const where = NETWORKS[network].label;
   const views = (held ?? []).map((token) => viewToken(network, token));
   const picked = views.filter((v) => tokenKey(v.token) in row.tokens);
   const unpicked = views.filter((v) => !(tokenKey(v.token) in row.tokens));
+
+  // After the picker's own cleanup, which closes its dialog: focus given before that went back where it was.
+  useEffect(() => {
+    if (!added || picking) return;
+    const first = picked.find((v) => added.includes(tokenKey(v.token)));
+    if (first) document.getElementById(`${id}-${tokenKey(first.token)}`)?.focus();
+    setAdded(undefined);
+  }, [added, picking]);
 
   return (
     <section className="recipient" aria-labelledby={`${id}-heading`} data-testid={`recipient-${index}`}>
@@ -109,8 +124,13 @@ export function Recipient({
       {picked.map((view) => {
         const key = tokenKey(view.token);
         const rules = tokenRules(view.token, view.label, view.decimals);
-        // Left empty, it says what's held: the empty box is why Review waits. A warning only for what's typed.
-        const problem = (row.tokens[key] ?? "").trim() === "" ? undefined : check.tokenProblems[key];
+        // Just added and empty, it says what's held. Typed in, or left, it says what's wrong, Review waiting on it: an
+        // empty box too. What an edit was refused for comes first, as the wallet's boxes say it: the box keeps what it
+        // had, and nothing else says why.
+        const empty = (row.tokens[key] ?? "").trim() === "";
+        const problem = empty && !touched[key] ? undefined : check.tokenProblems[key];
+        const note = notes[key] ?? problem;
+        const touch = () => setTouched((was) => ({ ...was, [key]: true }));
         return (
           <div className="picked-token" key={key} data-testid={`token-${index}-${key}`}>
             <div className="picked-token__name">
@@ -125,7 +145,12 @@ export function Recipient({
                 aria-label={view.label}
                 aria-invalid={problem ? true : undefined}
                 clean={(previous, typed) => sanitizeAmount(previous, typed, rules)}
-                onChange={(value) => onChange({ ...row, tokens: { ...row.tokens, [key]: value } })}
+                onChange={(value, said) => {
+                  setNotes((was) => ({ ...was, [key]: said }));
+                  touch();
+                  onChange({ ...row, tokens: { ...row.tokens, [key]: value } });
+                }}
+                onBlur={touch}
               />
               <button
                 type="button"
@@ -133,13 +158,17 @@ export function Recipient({
                 aria-label={pt("pay.tokens.remove", { label: view.label })}
                 onClick={() => {
                   const { [key]: _gone, ...rest } = row.tokens;
+                  setNotes(({ [key]: _note, ...was }) => was);
+                  setTouched(({ [key]: _touched, ...was }) => was);
                   onChange({ ...row, tokens: rest });
                 }}
               >
                 <CloseIcon size={14} />
               </button>
             </div>
-            <p className={problem ? "field-note field-note--warn" : "field-note"}>{problem ?? pt("pay.tokens.held", { amount: view.amount })}</p>
+            <p className={note ? "field-note field-note--warn" : "field-note"} data-testid={`note-${index}-${key}`}>
+              {note ?? pt("pay.tokens.held", { amount: view.amount })}
+            </p>
           </div>
         );
       })}
@@ -157,6 +186,7 @@ export function Recipient({
               onClose={() => setPicking(false)}
               onPick={(keys) => {
                 setPicking(false);
+                setAdded(keys);
                 onChange({ ...row, tokens: { ...row.tokens, ...Object.fromEntries(keys.map((key) => [key, ""])) } });
               }}
             />
