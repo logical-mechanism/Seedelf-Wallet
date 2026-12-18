@@ -93,7 +93,8 @@ export function App() {
   // Each new form's number: a payment still being built for the form before it is dropped when it arrives.
   const form = useRef(0);
   // Payments the wallet signed and then couldn't confirm it sent: each said on its own review, and kept here so the
-  // form and any later review still say it once Back leaves that one. A payment sent ends them.
+  // form and any later review still say it once Back leaves that one. One ends when it's sent itself, at a later
+  // try: another payment sent says nothing of it.
   const [doubts, setDoubts] = useState<Doubt[]>([]);
 
   const preferred: NetworkName = link.network ?? (__MAINNET_ENABLED__ ? "mainnet" : "preprod");
@@ -135,17 +136,19 @@ export function App() {
     setFormProblem(undefined);
     setStage({ kind: "form" });
   }, []);
-  // But never from under a payment: one the wallet is signing or sending, one that may have gone out, or one just
-  // paid. That screen is the payer's only word of what became of it. The new link is read once it's left: Back, or
-  // Pay again.
-  const showsPayment = stage.kind === "paid" || (stage.kind === "review" && (stage.signing === true || stage.maybeSent === true));
+  // But never from under a payment: one the wallet is signing or sending, one it didn't sign or that may have gone
+  // out, or one just paid. That screen is the payer's only word of what became of it: a wallet's refusal, replaced at
+  // once by the new link's form, left nothing to say the first hadn't been paid. The new link is read once the
+  // screen is left: Back, or Pay again.
+  const showsPayment =
+    stage.kind === "paid" || (stage.kind === "review" && (stage.signing === true || stage.maybeSent === true || stage.problem !== undefined));
   useEffect(() => {
     if (linkChanged && !showsPayment) readNewLink();
   }, [linkChanged, showsPayment, readNewLink]);
 
   // Leaving the page now would lose the only word of a payment: one the wallet is signing or sending, or one that
-  // may have gone out and hasn't been followed by one that did. The browser asks first, in its own words. The page
-  // keeps nothing between visits, so it has no other way to say it again.
+  // may have gone out. The browser asks first, in its own words. The page keeps nothing between visits, so it has
+  // no other way to say it again.
   const unsettled = doubts.length > 0 || (stage.kind === "review" && stage.signing === true);
   useEffect(() => {
     if (!unsettled) return;
@@ -295,15 +298,15 @@ export function App() {
       setStage({ kind: "review", ...built, problem, ...(unsure ? { maybeSent: true } : {}) });
       return;
     }
+    const txHash = built.result.txHash;
     try {
       await connected.api.submitTx(signed);
-      setDoubts([]);
+      setDoubts((were) => were.filter((d) => d.txHash !== txHash));
       setStage({ kind: "paid", ...built });
     } catch (e) {
       // A rejected submit doesn't prove it wasn't sent: a wallet whose server took the transaction and then timed
       // out rejects all the same. Said so, with the id to look up, here and on whatever Back leads to (`doubts`).
       // Each one is kept: a second payment's rejection doesn't settle the first, which may be why it was rejected.
-      const txHash = built.result.txHash;
       setDoubts((were) => [...were.filter((d) => d.txHash !== txHash), { txHash, network }].slice(-DOUBTS));
       setStage({ kind: "review", ...built, problem: pt("pay.warn.maybeSent", { name, why: walletWords(e) }), maybeSent: true });
     }
@@ -337,7 +340,7 @@ export function App() {
   };
 
   return (
-    <div className="page">
+    <div className="page" data-link-waiting={linkChanged || undefined}>
       <header className="header">
         <img className="header__emblem" src={emblem} alt="" width={48} height={48} />
         <div>
