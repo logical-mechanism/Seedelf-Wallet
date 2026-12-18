@@ -473,9 +473,9 @@ pub fn utxos_cbor(rows: &[KoiosRow]) -> Result<Vec<Vec<u8>>> {
 /// `None` for a UTxO the payer's key can't spend alone, at a script's
 /// payment credential or a Byron address: the pay page leaves it out (chunk
 /// 60). An error for bytes that aren't one such item, or for an address on
-/// another network. Only what the builders read is filled in: the block, the
-/// epoch, a token's decimals and fingerprint aren't in the bytes, and nothing
-/// that builds a payment reads them.
+/// another network ([`OtherNetwork`]). Only what the builders read is filled
+/// in: the block, the epoch, a token's decimals and fingerprint aren't in the
+/// bytes, and nothing that builds a payment reads them.
 pub fn utxo_row(cbor_hex: &str, network_flag: bool) -> Result<Option<UtxoResponse>> {
     let bytes =
         hex::decode(cbor_hex.trim()).map_err(|_| anyhow!("a UTxO from the wallet isn't hex"))?;
@@ -573,7 +573,7 @@ pub fn utxo_row(cbor_hex: &str, network_flag: bool) -> Result<Option<UtxoRespons
         AddressNetwork::Mainnet
     };
     if shelley.network() != network {
-        bail!("the wallet's UTxOs are on another network");
+        return Err(OtherNetwork.into());
     }
     let ShelleyPaymentPart::Key(key) = shelley.payment() else {
         return Ok(None);
@@ -608,6 +608,21 @@ pub fn utxo_row(cbor_hex: &str, network_flag: bool) -> Result<Option<UtxoRespons
         is_spent: false,
     }))
 }
+
+/// [`utxo_row`]'s refusal of a UTxO at an address on another network than the
+/// one asked for. It says the wallet itself is on the wrong network, so a
+/// caller reads nothing of its; any other UTxO `utxo_row` can't read is that
+/// UTxO's alone, which anyone can send to any address.
+#[derive(Debug)]
+pub struct OtherNetwork;
+
+impl std::fmt::Display for OtherNetwork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the wallet's UTxOs are on another network")
+    }
+}
+
+impl std::error::Error for OtherNetwork {}
 
 /// The tag an output's inline datum and reference script are wrapped in,
 /// `#6.24`: CBOR embedded in a byte string.

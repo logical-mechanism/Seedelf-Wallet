@@ -69,7 +69,7 @@ The API runs on a VPS, behind Caddy. The services it reads run on a separate mac
 - **cardano-submit-api and Ogmios,** for the submit part. Ogmios's `/health` also says whether the node is synced.
 - **The node behind them is the relay of a stake pool,** on the same machine. A transaction sent through the API reaches the network from it.
 - **Koios preprod,** over the internet from the VPS, for two parts: the relay, where each preprod certificate post asks it where that one Seedelf is ([the list](#the-list-of-certificates)), and the pay page's preprod reads, the contract's rows and the protocol parameters, kept and within a day's budget ([below](#the-pay-pages-reads)). Nothing else of the API reads Koios.
-- **Built in:** the token registry's decimals (`api/data/token-decimals.json`), the wallet's mainnet token list, which says which tokens' Lovejoin pools are shown, and the address ranges of the places it isn't offered in (`api/data/geo-blocked.txt`, [below](#the-edge)).
+- **Built in:** the token registry's decimals (`api/data/token-decimals.json`, which the pay page brings with it too, for the tokens in a payer's wallet: a newer file reaches it at its next deploy), the wallet's mainnet token list, which says which tokens' Lovejoin pools are shown, and the address ranges of the places it isn't offered in (`api/data/geo-blocked.txt`, [below](#the-edge)).
 
 ## What it sees and keeps
 

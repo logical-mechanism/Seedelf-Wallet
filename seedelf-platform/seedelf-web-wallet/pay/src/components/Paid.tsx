@@ -15,12 +15,14 @@ export const STORE = "https://chromewebstore.google.com/detail/seedelf-wallet/dk
 export function Paid({
   result,
   asked,
+  units,
   network,
   onAgain,
 }: {
   /** The payment as built and signed: its id is the transaction's. */
   result: PayResult;
   asked: string[];
+  units: Record<string, number>;
   network: NetworkName;
   onAgain: () => void;
 }) {
@@ -30,7 +32,7 @@ export function Paid({
     <section className="paid" aria-labelledby="paid-heading" data-testid="paid">
       <h2 id="paid-heading">{pt("pay.paid.heading")}</h2>
       <p>{pt("pay.paid.sent")}</p>
-      <Summary result={result} asked={asked} network={network} testId="paid" notes={false} />
+      <Summary result={result} asked={asked} units={units} network={network} testId="paid" notes={false} />
       <p className="field-label">{pt("pay.paid.transaction")}</p>
       <p className="mono break" data-testid="paid-tx">
         {txHash}

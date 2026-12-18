@@ -218,8 +218,11 @@ From chunks 54 and 55 ([archive/plans/](archive/plans/)) and [chunk 56](plans/ch
 
 ## The pay page
 
-- ⬜ **A custom address for the pay page** (chunk 60's call 1, the owner's "maybe later"): a `CNAME` in DigitalOcean's DNS and GitHub's `TXT` check, then the domain in Settings → Pages. It goes into the data layer's `pay::ORIGINS` (a deploy) and the wallet's `PAY_PAGE` (a release), which `pay/tests/link.test.ts` holds together.
+- ⬜ **A custom address for the pay page** (chunk 60's call 1, the owner's "maybe later"): a `CNAME` in DigitalOcean's DNS and GitHub's `TXT` check, then the domain in Settings → Pages. It goes into the data layer's `pay::ORIGINS` (a deploy) and the wallet's `PAY_PAGE` (a release), which `pay/tests/link.test.ts` holds together. It also gives the page an origin of its own: at `github.io` every Pages site of the organisation shares one, so until then Pages stays off in every other repository (the page's review, 2026-12-18).
 - ⬜ **Lace, and a hardware wallet behind one, on the page** (chunk 60's 60d): Eternl and Seedelf Wallet have paid through it. Other wallets' CIP-30 differences are fixed as they're reported.
+- ⬜ **A wallet that never answers the page** (the page's review, 2026-12-18): `enable`, `getUtxos` and `signTx` have no timeout and no Cancel, so a wallet whose call never settles leaves "Waiting for…" or "Sign it in…" up until the page is loaded again.
+- ⬜ **A wallet on preview reads as Preprod** (the page's review, 2026-12-18): CIP-30's network 0 is every test network, and the page takes it for preprod, so a payment from a preview or SanchoNet wallet lands there while the page says Paid. Test funds only.
+- ⬜ **The preprod-only build's lines for a mainnet wallet** (the page's review, 2026-12-18): beside "This page pays on Preprod only, for now." it says the wallet "has nothing this page can spend", and a link's `network=mainnet` shows a Mainnet badge there. Not the build that's live.
 
 ## Smaller features
 

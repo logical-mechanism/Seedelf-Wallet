@@ -5,9 +5,10 @@
 // added, the first new token's box takes the keys: the closing dialog left
 // them on nothing, so what was typed next went nowhere.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { useT } from "../../../extension/src/i18n";
+import { i18n } from "../../../extension/src/i18n/core";
 import { NETWORKS, type NetworkName } from "../../../extension/src/networks";
 import { DEFAULT_PREFERENCES } from "../../../extension/src/shared/preferences";
 import type { TokenAmount } from "../../../extension/src/shared/rpc";
@@ -42,6 +43,7 @@ export function Recipient({
   held,
   onChange,
   onRemove,
+  onLookAgain,
 }: {
   row: Row;
   check: RowCheck;
@@ -53,6 +55,8 @@ export function Recipient({
   held?: TokenAmount[];
   onChange: (row: Row) => void;
   onRemove: () => void;
+  /** Reads the network's names again: a Seedelf made since the page read them isn't among them yet. */
+  onLookAgain: () => void;
 }) {
   const pt = usePt();
   const tr = useT();
@@ -65,9 +69,21 @@ export function Recipient({
   const [touched, setTouched] = useState<Record<string, true>>({});
   const tag = check.name ? seedelfLabel(check.name) : undefined;
   const where = NETWORKS[network].label;
-  const views = (held ?? []).map((token) => viewToken(network, token));
+  // Once for what's held, not at every key typed: a wallet can hold hundreds, and each row names them all.
+  const language = i18n.language;
+  const views = useMemo(() => (held ?? []).map((token) => viewToken(network, token)), [held, network, language]);
   const picked = views.filter((v) => tokenKey(v.token) in row.tokens);
   const unpicked = views.filter((v) => !(tokenKey(v.token) in row.tokens));
+  // A token's box, its note and its touched mark go together: one taken off and picked again starts clean.
+  const forget = (keys: string[]) => {
+    setNotes((was) => Object.fromEntries(Object.entries(was).filter(([key]) => !keys.includes(key))));
+    setTouched((was) => Object.fromEntries(Object.entries(was).filter(([key]) => !keys.includes(key))));
+  };
+  const takeOff = (key: string) => {
+    const { [key]: _gone, ...rest } = row.tokens;
+    forget([key]);
+    onChange({ ...row, tokens: rest });
+  };
 
   // After the picker's own cleanup, which closes its dialog: focus given before that went back where it was.
   useEffect(() => {
@@ -115,6 +131,12 @@ export function Recipient({
           {lookup === "missing" && pt("pay.recipient.notFound", { network: where })}
         </p>
       )}
+      {/* The names are read once a network: a Seedelf made a moment ago stayed missing until the page was reloaded. */}
+      {check.name && lookup === "missing" && (
+        <button type="button" className="text-button add" onClick={onLookAgain} data-testid={`look-again-${index}`}>
+          {pt("pay.recipient.lookAgain")}
+        </button>
+      )}
 
       <label className="field-label" htmlFor={`${id}-ada`}>
         {pt("pay.recipient.amount")}
@@ -152,22 +174,34 @@ export function Recipient({
                 }}
                 onBlur={touch}
               />
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={pt("pay.tokens.remove", { label: view.label })}
-                onClick={() => {
-                  const { [key]: _gone, ...rest } = row.tokens;
-                  setNotes(({ [key]: _note, ...was }) => was);
-                  setTouched(({ [key]: _touched, ...was }) => was);
-                  onChange({ ...row, tokens: rest });
-                }}
-              >
+              <button type="button" className="icon-button" aria-label={pt("pay.tokens.remove", { label: view.label })} onClick={() => takeOff(key)}>
                 <CloseIcon size={14} />
               </button>
             </div>
             <p className={note ? "field-note field-note--warn" : "field-note"} data-testid={`note-${index}-${key}`}>
               {note ?? pt("pay.tokens.held", { amount: view.amount })}
+            </p>
+          </div>
+        );
+      })}
+
+      {/* Picked, and no longer in the wallet: no box to fill, so it says so and waits to be taken off. */}
+      {check.gone.map((key) => {
+        const [policyId = "", assetName = ""] = key.split(".");
+        const view = viewToken(network, { policyId, assetName, quantity: "0", decimals: 0, fingerprint: "" });
+        return (
+          <div className="picked-token" key={key} data-testid={`gone-${index}-${key}`}>
+            <div className="picked-token__gone">
+              <div className="picked-token__name">
+                <span className="picked-token__label">{view.label}</span>
+                <span className={view.warn ? "picked-token__sub picked-token__sub--warn" : "picked-token__sub"}>{view.sub}</span>
+              </div>
+              <button type="button" className="icon-button" aria-label={pt("pay.tokens.remove", { label: view.label })} onClick={() => takeOff(key)}>
+                <CloseIcon size={14} />
+              </button>
+            </div>
+            <p className="field-note field-note--warn" role="alert">
+              {pt("pay.tokens.warn.gone")}
             </p>
           </div>
         );
@@ -187,6 +221,8 @@ export function Recipient({
               onPick={(keys) => {
                 setPicking(false);
                 setAdded(keys);
+                // What an earlier box of the same token said, before a Disconnect cleared the tokens, isn't this one's.
+                forget(keys);
                 onChange({ ...row, tokens: { ...row.tokens, ...Object.fromEntries(keys.map((key) => [key, ""])) } });
               }}
             />

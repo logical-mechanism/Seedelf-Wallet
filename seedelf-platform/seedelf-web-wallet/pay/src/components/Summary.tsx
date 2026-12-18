@@ -16,6 +16,7 @@ export const inEights = (name: string): string => name.match(/.{1,8}/g)?.join(" 
 export function Summary({
   result,
   asked,
+  units,
   network,
   testId,
   notes,
@@ -23,6 +24,8 @@ export function Summary({
   result: PayResult;
   /** The lovelace each Seedelf was asked to be paid, before any raise to its minimum. */
   asked: string[];
+  /** Each token's decimals by `tokenKey`, as its box showed it (form.ts `unitsOf`): the payment's own tokens carry none. */
+  units: Record<string, number>;
   network: NetworkName;
   /** Each line's test id starts with it: `review-0`, `paid-0`. */
   testId: string;
@@ -45,7 +48,7 @@ export function Summary({
               <div className="summary__amount">{amountText(p.lovelace, p.minimum, asked[i] ?? p.lovelace)}</div>
               {p.tokens.map((token) => (
                 <div className="summary__token" key={tokenKey(token)}>
-                  {tokenAmountText(network, token)}
+                  {tokenAmountText(network, { ...token, decimals: units[tokenKey(token)] ?? 0 })}
                 </div>
               ))}
               {notes && <MinimumNote lovelace={p.lovelace} minimum={p.minimum} asked={asked[i] ?? p.lovelace} tokens={p.tokens.length} />}
