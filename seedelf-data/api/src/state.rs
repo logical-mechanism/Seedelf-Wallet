@@ -21,6 +21,7 @@ use crate::cursor::Cursor;
 use crate::decimals::Decimals;
 use crate::kupo::Kupo;
 use crate::public::history::History;
+use crate::public::ledger::LastParams;
 use crate::public::pools::Rewards;
 use crate::source::{self, Source, Upstream};
 
@@ -101,6 +102,9 @@ pub struct AppState {
     lasting: Mutex<HashMap<String, (Instant, Bytes)>>,
     /// Answers being worked out in the background, so one isn't started twice.
     working: Mutex<HashSet<String>>,
+    /// The protocol parameters as last read, for the pay page while db-sync
+    /// can't give them (`public::ledger::params_answer`).
+    pub(crate) last_params: LastParams,
 }
 
 /// Answers kept for one source's tip, dropped when it moves. Each is a cell
@@ -157,6 +161,7 @@ impl AppState {
             stable: Mutex::new(None),
             lasting: Mutex::new(HashMap::new()),
             working: Mutex::new(HashSet::new()),
+            last_params: LastParams::default(),
         }
     }
 

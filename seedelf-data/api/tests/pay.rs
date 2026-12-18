@@ -1,8 +1,10 @@
 //! The pay page's preprod reads (`pay.rs`), against a Koios on loopback:
 //! the names answer made from the contract's rows, read a page at a time;
-//! kept, and sent stale while Koios can't be read; within a day's budget; a
-//! 429 rests it. Mainnet's routes are the index's own answers (and CORS for
-//! the page's origin is `edge.rs`'s test).
+//! kept, and sent stale while Koios can't be read; read to its end whoever
+//! still waits; within a day's budget; a 429 rests it. Mainnet's routes are
+//! the index's own answers (and CORS for the page's origin is `edge.rs`'s
+//! test); the budget's pacing and mainnet's last parameters are `pay.rs`'s
+//! own tests.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +16,7 @@ use axum::http::{Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use seedelf_data_api::chain::Chain;
-use seedelf_data_api::pay::{Pay, Preprod, Times};
+use seedelf_data_api::pay::{Budget, Pay, Preprod, Times};
 use seedelf_data_api::state::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -33,6 +35,8 @@ struct Fake {
     bodies: Vec<Value>,
     /// What every request is answered with instead, and its Retry-After.
     status: Option<(u16, Option<&'static str>)>,
+    /// How long the tip takes to answer.
+    slow: Option<Duration>,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -88,6 +92,10 @@ fn asked(fake: &Shared, route: &str, query: Option<String>) -> Option<Response> 
 async fn tip(State(fake): State<Shared>, RawQuery(query): RawQuery) -> Response {
     if let Some(refused) = asked(&fake, "tip", query) {
         return refused;
+    }
+    let slow = fake.lock().unwrap().slow;
+    if let Some(slow) = slow {
+        tokio::time::sleep(slow).await;
     }
     axum::Json(json!([{
         "hash": TIP_HASH, "epoch_no": 331, "abs_slot": 141_733_873,
@@ -164,10 +172,16 @@ fn name(n: u32) -> String {
     format!("5eed0e1f{n:056x}")
 }
 
+/// The routes over `koios`, with `budget` requests a day for the names and as
+/// many for the parameters.
 fn pay(koios: &Koios, times: Times, budget: u32) -> Router {
     let state = Arc::new(AppState::new(
         Chain::connect("postgresql://nobody@127.0.0.1:1/nothing").unwrap(),
     ));
+    let budget = Budget {
+        names: budget,
+        params: budget,
+    };
     let preprod = Preprod::with(&koios.url, times, budget).unwrap();
     seedelf_data_api::pay::routes().with_state(Arc::new(Pay::new(state, preprod)))
 }
@@ -187,12 +201,14 @@ const KEEP: Times = Times {
     names: Duration::from_secs(3600),
     params: Duration::from_secs(3600),
     stale: Duration::from_secs(3600),
+    stale_params: Duration::from_secs(3600),
 };
 
 const NEVER_KEPT: Times = Times {
     names: Duration::ZERO,
     params: Duration::ZERO,
     stale: Duration::from_secs(3600),
+    stale_params: Duration::from_secs(3600),
 };
 
 #[tokio::test]
@@ -316,6 +332,42 @@ async fn an_answer_is_kept_and_koios_asked_once() {
     assert_eq!(koios.asked().len(), 3, "{:?}", koios.asked());
 }
 
+// The read ran inside the request that began it. A client that hung up, or a
+// proxy that stopped waiting, dropped it there: its Koios requests were spent,
+// nothing was kept, and the next request began the read over.
+#[tokio::test]
+async fn a_read_goes_on_to_its_end_when_the_request_that_began_it_is_gone() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, KEEP, 100);
+    koios.fake.lock().unwrap().slow = Some(Duration::from_millis(400));
+    // Gone once Koios has its tip request, with the answer still on its way.
+    let request = tokio::spawn({
+        let app = app.clone();
+        async move { read(&app, "/pay/v1/preprod/names").await }
+    });
+    for _ in 0..500 {
+        if !koios.asked().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(koios.asked(), ["tip?"]);
+    assert!(
+        !request.is_finished(),
+        "the request should still be waiting"
+    );
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+
+    // The next waits for that same read, and takes what it made.
+    let (status, answer) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["names"][0]["name"], name(1));
+    let asked = koios.asked();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[1].starts_with("credential_utxos?"), "{asked:?}");
+}
+
 #[tokio::test]
 async fn while_koios_fails_the_kept_answer_is_sent_until_its_stale() {
     let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
@@ -344,22 +396,122 @@ async fn while_koios_fails_the_kept_answer_is_sent_until_its_stale() {
     );
 }
 
+// The parameters the same, for as long as theirs are sent, which isn't the
+// names' time: they carry no tip. (That each is kept for less time than it's
+// sent stale, so there's a while to send it in, is `pay.rs`'s own test.)
 #[tokio::test]
-async fn past_the_days_budget_koios_is_asked_nothing_and_kept_answers_are_sent() {
+async fn while_koios_fails_the_kept_parameters_are_sent_for_their_own_time() {
     let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
-    // The tip and one page.
+    // The names sent stale no time at all, the parameters an hour.
+    let times = Times {
+        stale: Duration::ZERO,
+        ..NEVER_KEPT
+    };
+    let app = pay(&koios, times, 100);
+    let (status, kept) = read(&app, "/pay/v1/preprod/params").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read(&app, "/pay/v1/preprod/names").await.0, StatusCode::OK);
+    koios.answer(Some((500, None)));
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/params").await,
+        (StatusCode::OK, kept)
+    );
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+// A `Retry-After` of nothing was no rest at all: the next request asked again.
+#[tokio::test]
+async fn a_429_that_asks_for_no_wait_still_leaves_koios_alone_a_while() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, NEVER_KEPT, 100);
+    koios.answer(Some((429, Some("0"))));
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    koios.answer(None);
+    for path in ["/pay/v1/preprod/names", "/pay/v1/preprod/params"] {
+        assert_eq!(
+            read(&app, path).await.0,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{path}"
+        );
+    }
+    assert_eq!(koios.asked(), ["tip?"]);
+}
+
+#[tokio::test]
+async fn past_whats_due_the_kept_answer_is_sent_and_each_answer_has_turns_of_its_own() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    // The tip and one page: all of a day's two for the names.
     let app = pay(&koios, NEVER_KEPT, 2);
     let (status, kept) = read(&app, "/pay/v1/preprod/names").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         read(&app, "/pay/v1/preprod/names").await,
-        (StatusCode::OK, kept)
-    );
-    assert_eq!(
-        read(&app, "/pay/v1/preprod/params").await.0,
-        StatusCode::SERVICE_UNAVAILABLE
+        (StatusCode::OK, kept.clone())
     );
     assert_eq!(koios.asked().len(), 2, "{:?}", koios.asked());
+    // The parameters have turns of their own: in one budget, names reads
+    // taking each turn as it came due left a review's parameters none.
+    let (status, params) = read(&app, "/pay/v1/preprod/params").await;
+    assert_eq!(status, StatusCode::OK);
+    read(&app, "/pay/v1/preprod/params").await;
+    assert_eq!(
+        koios.asked()[2..],
+        ["epoch_params?limit=1", "epoch_params?limit=1"],
+        "{:?}",
+        koios.asked()
+    );
+    // Two, and then theirs wait too, as the names still do.
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/params").await,
+        (StatusCode::OK, params)
+    );
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await,
+        (StatusCode::OK, kept)
+    );
+    assert_eq!(koios.asked().len(), 4, "{:?}", koios.asked());
+}
+
+// A parameters read can fail after Koios answered it: an answer that isn't an
+// epoch's parameters. Nothing is kept then, so every request tries again; not
+// held to a share, they asked Koios as fast as they came, past any budget.
+#[tokio::test]
+async fn a_read_that_keeps_failing_asks_koios_no_more_than_its_share() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    koios.fake.lock().unwrap().params = vec![];
+    let app = pay(&koios, NEVER_KEPT, 3);
+    for _ in 0..40 {
+        assert_eq!(
+            read(&app, "/pay/v1/preprod/params").await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    assert_eq!(koios.asked(), ["epoch_params?limit=1"; 3]);
+    // And the names' turns are still theirs.
+    assert_eq!(read(&app, "/pay/v1/preprod/names").await.0, StatusCode::OK);
+}
+
+// With nothing kept and no names read due, the page hears to ask again, and
+// Koios is asked nothing: a 503 that's no failure of anyone's.
+#[tokio::test]
+async fn with_no_budget_koios_is_asked_nothing() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, NEVER_KEPT, 0);
+    for path in ["/pay/v1/preprod/names", "/pay/v1/preprod/params"] {
+        let (status, answer) = read(&app, path).await;
+        assert_eq!(
+            (status, &answer["error"]),
+            (StatusCode::SERVICE_UNAVAILABLE, &json!("busy")),
+            "{path}"
+        );
+    }
+    assert!(koios.asked().is_empty());
 }
 
 #[tokio::test]
@@ -400,7 +552,7 @@ async fn preprods_parameters_are_koioss_newest_row() {
     let app = pay(
         &koios,
         Times {
-            stale: Duration::ZERO,
+            stale_params: Duration::ZERO,
             ..NEVER_KEPT
         },
         100,
