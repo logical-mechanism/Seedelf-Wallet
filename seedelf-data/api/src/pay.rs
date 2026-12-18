@@ -26,7 +26,8 @@
 //! paced through the day ([`Budget`], `due`): what the relay leaves of the
 //! public tier's 5,000 for this address (its own 4,000, `messaging::view`),
 //! with room to spare. When Koios can't be read (down, a 429, no read due
-//! yet), an answer up to [`Times::stale`] old is sent; with none, a 503.
+//! yet), the names are sent up to [`Times::stale`] old and the parameters up
+//! to [`Times::stale_params`]; with none, a 503.
 //!
 //! CORS lets [`ORIGINS`] read these routes and nothing else of the server's
 //! (`edge::cors`). What the server learns from a read: that someone has the
@@ -68,7 +69,8 @@ pub const KOIOS_BUDGET: u32 = Budget::DEFAULT.names + Budget::DEFAULT.params;
 
 /// A day's Koios requests (UTC), a share for each answer, each paced through
 /// the day on its own (`due`): a tenth at once, and the rest evenly as the
-/// day goes.
+/// day goes. A turn not taken is lost once a tenth are saved up, so a day
+/// left idle can't be spent in its last hour.
 ///
 /// A names read is the tip and a request a page of the contract, so
 /// [`Times::DEFAULT`]'s keeping alone would make 1,400 and more a day were
@@ -84,8 +86,9 @@ pub const KOIOS_BUDGET: u32 = Budget::DEFAULT.names + Budget::DEFAULT.params;
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     /// For the names. A read's first request, the tip, waits its turn; its
-    /// pages don't, so a read is never left half made, its requests spent
-    /// for nothing: the last read of a day may take its pages past this.
+    /// pages don't, so the pacing never holds a read up half made, its
+    /// requests spent for nothing: the last read of a day may take its pages
+    /// past this.
     pub names: u32,
     /// For the parameters: every request waits its turn.
     pub params: u32,
@@ -229,37 +232,46 @@ async fn preprod_params(
     Ok(json(
         preprod
             .params
-            .get(preprod.times.params, preprod.times.stale, read)
+            .get(preprod.times.params, preprod.times.stale_params, read)
             .await?,
     ))
 }
 
 /// How long preprod's answers are kept: fresh, then sent only when Koios
-/// can't be read, up to `stale`.
+/// can't be read, the names up to `stale` and the parameters up to
+/// `stale_params`.
 #[derive(Clone, Copy, Debug)]
 pub struct Times {
     pub names: Duration,
     pub params: Duration,
     pub stale: Duration,
+    pub stale_params: Duration,
 }
 
 impl Times {
     /// Names two minutes, so a Seedelf made just now is found soon; the
-    /// parameters half an hour, which change only at an epoch's start;
-    /// either sent up to an hour and a half old while Koios can't be read,
-    /// or no names read is due yet.
+    /// parameters half an hour, which change only at an epoch's start.
     ///
-    /// `stale` is well past both, or an answer due a read had nothing behind
-    /// it: kept as long as it's sent stale, one read that failed, or wasn't
-    /// due, was a 503 at once. An hour and a half, since the pacing spaces
-    /// the reads of a contract of `MAX_PAGES` pages about an hour apart
-    /// (preprod's is one page, read about every six minutes), and a payment
-    /// built on a tip that old still has about half an hour to land (the
-    /// page's `VALID_FOR_SECONDS`, two hours past the tip).
+    /// Each is sent for a good while past that when Koios can't be read, or
+    /// no read is due yet. Kept as long as it's sent stale, an answer due a
+    /// read had nothing behind it: one read that failed, or wasn't due, was
+    /// a 503 at once.
+    ///
+    /// The names an hour and a half. Their limit is the tip they carry: a
+    /// payment built on a tip that old still has about half an hour to land
+    /// (the page's `VALID_FOR_SECONDS`, two hours past the tip). And the
+    /// pacing spaces the reads of a contract of `MAX_PAGES` pages about an
+    /// hour apart (preprod's is one page, read about every six minutes).
+    ///
+    /// The parameters half a day. They carry no tip, and an epoch is five
+    /// days. Sent only as long as the names, a read that failed for an hour
+    /// left every review without them, and for up to 27 minutes more once
+    /// Koios was back: each try takes a turn, and the next came that late.
     pub const DEFAULT: Times = Times {
         names: Duration::from_secs(2 * 60),
         params: Duration::from_secs(30 * 60),
         stale: Duration::from_secs(90 * 60),
+        stale_params: Duration::from_secs(12 * 60 * 60),
     };
 }
 
@@ -415,9 +427,9 @@ impl Preprod {
     /// Takes one request from its share of today's budget at Unix second
     /// `now`, or says why not: Koios is resting, or the request waits its
     /// turn and none is due yet ([`due`], [`NotDue`]). The pacing never
-    /// passes a share, and a page of a names read once begun is the one
-    /// request that doesn't wait: counted with the names, [`MAX_PAGES`] of
-    /// them at most to a read.
+    /// passes a share, nor saves up more turns than its burst. A page of a
+    /// names read once begun is the one request that doesn't wait its turn:
+    /// counted with the names, [`MAX_PAGES`] of them at most to a read.
     fn spend(&self, turn: Turn, now: i64) -> anyhow::Result<()> {
         let mut koios = self.koios.lock().expect("koios lock");
         if let Some(until) = koios.resting_until {
@@ -435,7 +447,13 @@ impl Preprod {
             Turn::Names | Turn::Page => (&mut koios.names, self.budget.names),
             Turn::Params => (&mut koios.params, self.budget.params),
         };
-        if turn != Turn::Page && *used >= due(share, Budget::burst(share), second) {
+        let burst = Budget::burst(share);
+        let due = due(share, burst, second);
+        // Turns not taken are lost past the burst: a share left idle all day
+        // isn't there to spend in a few minutes of the evening, on reads
+        // that fail as fast as they're asked for.
+        *used = (*used).max(due.saturating_sub(burst));
+        if turn != Turn::Page && *used >= due {
             return Err(NotDue.into());
         }
         *used += 1;
@@ -448,7 +466,10 @@ impl Preprod {
         koios.failures += 1;
         let rest = after.or((koios.failures >= FAILURES).then_some(REST));
         if let Some(rest) = rest {
-            koios.resting_until = Some(Instant::now() + rest);
+            // The later of two stands: a second 429, still on its way when
+            // the first came, mustn't cut an hour's rest to its own minute.
+            let until = Instant::now() + rest;
+            koios.resting_until = Some(koios.resting_until.map_or(until, |was| was.max(until)));
             koios.failures = 0;
         }
     }
@@ -482,8 +503,8 @@ impl std::fmt::Display for NotDue {
 impl std::error::Error for NotDue {}
 
 /// How many of a day's `share` may have been spent `second` seconds into the
-/// day: `burst` from its start, and the rest evenly as it goes, all of it by
-/// the day's end. Spent as it comes due, a share lasts the day whatever is
+/// day: `burst` from its start, and the rest evenly as it goes, the last as
+/// the day ends. Spent as it comes due, a share lasts the day whatever is
 /// asked: the reads slow, and the kept answers are sent between.
 fn due(share: u32, burst: u32, second: i64) -> u32 {
     let burst = burst.min(share);
@@ -756,6 +777,33 @@ mod tests {
         preprod.spend(Turn::Params, DAY + 86_400).unwrap();
     }
 
+    // Saved up all day, a share was there to spend in the evening as fast as
+    // it was asked for: hundreds of requests in a minute, for reads that fail.
+    #[test]
+    fn a_share_left_idle_saves_up_no_more_turns_than_its_burst() {
+        let preprod = preprod();
+        let evening = DAY + 20 * 3_600;
+        let granted = |turn| {
+            (0..600)
+                .filter(|_| preprod.spend(turn, evening).is_ok())
+                .count()
+        };
+        assert_eq!(granted(Turn::Names), 54);
+        assert_eq!(granted(Turn::Params), 6);
+        // And one more as each comes due.
+        assert!(preprod.spend(Turn::Names, evening + 177).is_err());
+        preprod.spend(Turn::Names, evening + 178).unwrap();
+    }
+
+    #[test]
+    fn the_later_of_two_rests_stands() {
+        let preprod = preprod();
+        preprod.rest(Some(REST_429));
+        preprod.rest(Some(REST_429_LEAST));
+        let until = preprod.koios.lock().unwrap().resting_until.unwrap();
+        assert!(until > Instant::now() + REST_429 - Duration::from_secs(5));
+    }
+
     #[test]
     fn no_budget_is_no_koios_at_all() {
         let none = Budget {
@@ -866,12 +914,25 @@ mod tests {
     #[test]
     fn an_answer_due_a_read_is_still_sent_for_a_while() {
         let times = Times::DEFAULT;
-        // An hour: as long as Koios is ever left alone (a 429's rest).
-        assert!(times.stale >= times.params + REST_429, "{times:?}");
-        assert!(times.stale >= times.names + REST_429, "{times:?}");
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        // The names, read about every six minutes when asked for all day
+        // (the test above): past that by as long as Koios is ever left
+        // alone, a 429's hour, and a while more.
+        assert!(
+            times.stale >= minutes(7) + REST_429 + minutes(15),
+            "{times:?}"
+        );
         // And a payment built on the oldest tip sent still has time to land:
         // the page's payments are valid two hours past the tip.
-        assert!(times.stale + Duration::from_secs(30 * 60) <= Duration::from_secs(2 * 60 * 60));
+        assert!(times.stale + minutes(30) <= minutes(2 * 60));
+        // The parameters: hours past their keeping, since each try at a read
+        // that fails takes a turn and the next is 27 minutes on; inside an
+        // epoch's five days by far.
+        assert!(
+            times.stale_params >= times.params + 4 * REST_429,
+            "{times:?}"
+        );
+        assert!(times.stale_params <= minutes(24 * 60));
         // The parameters are read no more often than their share comes due.
         let share = Budget::DEFAULT.params;
         let turns = u64::from(share - Budget::burst(share));

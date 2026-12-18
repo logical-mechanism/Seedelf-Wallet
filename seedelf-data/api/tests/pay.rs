@@ -201,12 +201,14 @@ const KEEP: Times = Times {
     names: Duration::from_secs(3600),
     params: Duration::from_secs(3600),
     stale: Duration::from_secs(3600),
+    stale_params: Duration::from_secs(3600),
 };
 
 const NEVER_KEPT: Times = Times {
     names: Duration::ZERO,
     params: Duration::ZERO,
     stale: Duration::from_secs(3600),
+    stale_params: Duration::from_secs(3600),
 };
 
 #[tokio::test]
@@ -394,19 +396,51 @@ async fn while_koios_fails_the_kept_answer_is_sent_until_its_stale() {
     );
 }
 
-// The parameters the same. (That they're kept for less time than they're sent
-// stale, so there's a while to send them in, is `pay.rs`'s own test.)
+// The parameters the same, for as long as theirs are sent, which isn't the
+// names' time: they carry no tip. (That each is kept for less time than it's
+// sent stale, so there's a while to send it in, is `pay.rs`'s own test.)
 #[tokio::test]
-async fn while_koios_fails_the_kept_parameters_are_sent_too() {
-    let koios = Koios::start(vec![]).await;
-    let app = pay(&koios, NEVER_KEPT, 100);
+async fn while_koios_fails_the_kept_parameters_are_sent_for_their_own_time() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    // The names sent stale no time at all, the parameters an hour.
+    let times = Times {
+        stale: Duration::ZERO,
+        ..NEVER_KEPT
+    };
+    let app = pay(&koios, times, 100);
     let (status, kept) = read(&app, "/pay/v1/preprod/params").await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(read(&app, "/pay/v1/preprod/names").await.0, StatusCode::OK);
     koios.answer(Some((500, None)));
     assert_eq!(
         read(&app, "/pay/v1/preprod/params").await,
         (StatusCode::OK, kept)
     );
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+// A `Retry-After` of nothing was no rest at all: the next request asked again.
+#[tokio::test]
+async fn a_429_that_asks_for_no_wait_still_leaves_koios_alone_a_while() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, NEVER_KEPT, 100);
+    koios.answer(Some((429, Some("0"))));
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/names").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    koios.answer(None);
+    for path in ["/pay/v1/preprod/names", "/pay/v1/preprod/params"] {
+        assert_eq!(
+            read(&app, path).await.0,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{path}"
+        );
+    }
+    assert_eq!(koios.asked(), ["tip?"]);
 }
 
 #[tokio::test]
@@ -518,7 +552,7 @@ async fn preprods_parameters_are_koioss_newest_row() {
     let app = pay(
         &koios,
         Times {
-            stale: Duration::ZERO,
+            stale_params: Duration::ZERO,
             ..NEVER_KEPT
         },
         100,
