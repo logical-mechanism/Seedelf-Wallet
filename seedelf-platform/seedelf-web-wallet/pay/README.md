@@ -4,11 +4,13 @@ A single web page where anyone pays one Seedelf or several from their own browse
 
 The payer's wallet signs. The page holds no key and keeps nothing between visits.
 
+It's at **<https://logical-mechanism.github.io/Seedelf-Wallet/>**, and that address alone is the real one. Seedelf Wallet's Receive copies a link to it for each of your Seedelfs. What it and the services it reads learn is in the privacy policy's [*The pay page*](../docs/store/privacy-policy.md#the-pay-page); a flaw in it that loses funds is in the bug bounty's scope, at the commit its footer shows ([SECURITY.md](../../../SECURITY.md)).
+
 ## What a payment shows
 
 - **The chain:** the payer's wallet and the amounts, as any payment does. Each Seedelf is paid under a fresh copy of its key, so nobody reading the chain can tell which Seedelf was paid.
 - **The wallet's data layer:** the page reads every Seedelf with the UTxO that holds it, and the protocol parameters, from Seedelf Wallet's own server ([`seedelf-data`](../../../seedelf-data/README.md#the-pay-pages-reads)): the same two requests for every visitor, naming only the network. A Seedelf is looked up among them on the payer's device, so no request names one. The payer's UTxOs come from their wallet, so the server never sees the payer's addresses; it sees their IP address, as any server does. Not Koios: its public tier sends a page on another site no CORS header, so a browser can't read it from here. On preprod the server reads Koios itself.
-- **The host:** a pay link keeps its details after the `#` (`…/#to=5eed0e1f…&ada=25&network=preprod`). A browser never sends that part to the server, so the host never learns which Seedelf a visitor came to pay.
+- **The host:** a pay link keeps its details after the `#` (`…/#to=5eed0e1f…&ada=25&network=preprod`; with no `network`, mainnet). A browser never sends that part to the server, so the host never learns which Seedelf a visitor came to pay. The wallet writes these links and the page reads them with the same module, [`extension/src/shared/pay-link.ts`](../extension/src/shared/pay-link.ts).
 - **Paying privately,** so the payer's wallet doesn't show either, is Seedelf Wallet's Send privately. The page says so once a payment is sent.
 
 ## How it's built

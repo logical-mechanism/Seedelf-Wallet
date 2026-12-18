@@ -19,7 +19,8 @@ import { seedelfRow } from "./lib/seedelfs";
 import { attachWitnesses, loaded, payment, walletUtxos, type PayResult, type Utxos } from "./lib/wasm";
 
 const SOURCE = "https://github.com/logical-mechanism/Seedelf-Wallet";
-const PRIVACY = `${SOURCE}/blob/main/seedelf-platform/seedelf-web-wallet/docs/store/privacy-policy.md`;
+// The policy's section for this page (call 4), where it says what the page and those it reads learn.
+const PRIVACY = `${SOURCE}/blob/main/seedelf-platform/seedelf-web-wallet/docs/store/privacy-policy.md#the-pay-page`;
 
 /** The payer's wallet, enabled, and what the page read from it. */
 export interface Connected {

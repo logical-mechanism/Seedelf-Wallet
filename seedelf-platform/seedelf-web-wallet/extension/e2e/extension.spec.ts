@@ -401,8 +401,12 @@ test("home shows the private balance, Seedelfs and the public account", async ({
   );
   await expect(seedelfs.getByRole("button", { name: "Copy the name of web-wallet" })).toBeVisible();
   await expect(seedelfs.getByRole("img", { name: "QR code of the name of web-wallet" })).toBeVisible();
-  // Who can pay it, first; Remove behind Manage (chunk 23's second review, RX-1, RX-2).
-  await expect(page.getByTestId("receive-who-can-pay")).toContainText("Only someone using Seedelf Wallet can pay this.");
+  // Who can pay it, first, other browser wallets by its pay link (chunk 60); Remove behind Manage (chunk 23's second
+  // review, RX-1, RX-2).
+  await expect(page.getByTestId("receive-who-can-pay")).toContainText(
+    "Seedelf Wallet can pay this, and so can other browser wallets, with its pay link.",
+  );
+  await expect(seedelfs.getByRole("button", { name: "Copy the pay link of web-wallet" })).toHaveText("Copy pay link");
   await expect(seedelfs.getByRole("button", { name: "Remove web-wallet" })).toHaveCount(0);
   await seedelfs.getByText("Manage", { exact: true }).click();
   await expect(seedelfs.getByRole("button", { name: "Remove web-wallet" })).toBeEnabled();
@@ -2574,10 +2578,15 @@ test("send to a Seedelf: paste its name, see it found, review, and nothing sent 
   // Each of your seedelfs has its full name in Receive, to give out or paste.
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Receive privately" }).click();
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  // Its pay link, for any other browser wallet: the pay page with the whole name after the #, and preprod named.
+  const link = page.getByRole("button", { name: "Copy the pay link of web-wallet" });
+  await link.click();
+  await expect(link).toHaveText("Copied");
+  expect(await clipboard()).toBe(`https://logical-mechanism.github.io/Seedelf-Wallet/#to=${mine}&network=preprod`);
   const copy = page.getByRole("button", { name: "Copy the name of web-wallet" });
   await copy.click();
   await expect(copy).toHaveText("Copied");
-  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   expect(await clipboard()).toBe(mine);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Send privately" }).click();

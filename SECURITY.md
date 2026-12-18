@@ -1,6 +1,6 @@
 # Security Policy
 
-How to report a security vulnerability in Seedelf, and the bug bounty a report may earn. Seedelf is a stealth wallet for Cardano. This repository holds its contracts, the `seedelf-cli`, the Seedelf Wallet for Chrome and the wallet's data layer (see the [README](./README.md)).
+How to report a security vulnerability in Seedelf, and the bug bounty a report may earn. Seedelf is a stealth wallet for Cardano. This repository holds its contracts, the `seedelf-cli`, the Seedelf Wallet for Chrome, the wallet's data layer and the pay page, where any browser wallet pays Seedelfs (see the [README](./README.md)).
 
 ## Reporting a Vulnerability
 
@@ -22,7 +22,7 @@ A vulnerability report may result in a bounty **if and only if** the issue can r
 
 You must describe a **plausible scenario** in which a loss of funds can occur (or has occurred) that **isn't solely attributable to user error**.
 
-Only **the code** of the **latest tagged release** of **[this repository](https://github.com/logical-mechanism/Seedelf-Wallet/)** is in scope. For the CLI and the contracts, that's the latest version tag, of the form `x.y.z`; for the Seedelf Wallet, the latest tag of the form `web-wallet/x.y.z`. The repository's [tags](https://github.com/logical-mechanism/Seedelf-Wallet/tags) list both.
+Only **the code** of the **latest tagged release** of **[this repository](https://github.com/logical-mechanism/Seedelf-Wallet/)** is in scope. For the CLI and the contracts, that's the latest version tag, of the form `x.y.z`; for the Seedelf Wallet, the latest tag of the form `web-wallet/x.y.z`. The repository's [tags](https://github.com/logical-mechanism/Seedelf-Wallet/tags) list both. For the pay page, it's the commit its footer shows, as published at `https://logical-mechanism.github.io/Seedelf-Wallet/`.
 
 **The bounty can only be rewarded in ADA**, paid to a Cardano mainnet address or a Seedelf that you give us. No identity verification is required. The developers determine the bounty amount for your report, which depends on the severity of the issue and other factors, and ranges from 1 USD to 10,000 USD (in terms of ADA).
 
@@ -30,7 +30,7 @@ Only **the code** of the **latest tagged release** of **[this repository](https:
 
 Clarifications on scope:
 
-- Custom builds are out of scope.
+- Custom builds are out of scope, and so is a copy of the pay page at any other address.
 - The developers **must be able to reproduce and fix the issue**. It is out of scope if the issue cannot be fixed **in our code** for any reason.
 - Loss of funds due to malware on the user's machine is out of scope.
 - Memory imaging, including cold boot attacks, is out of scope.

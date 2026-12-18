@@ -11,6 +11,8 @@ There are two ways to use it:
 - **The [Seedelf Wallet](./seedelf-platform/seedelf-web-wallet/README.md),** for Chrome: a Cardano wallet with Seedelf built in. Its public account is an ordinary Cardano account, and its private balance is held in Seedelf. It can also write to any Seedelf, end to end encrypted, with Seedelf Messaging: on mainnet and preprod, and off until you turn one of your Seedelfs on. **Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/seedelf-wallet/dkefopeefhophfkjkkdebhoklagjdmcp).**
 - **The [seedelf-cli](./seedelf-platform/README.md),** a wallet for the terminal, on Linux, Windows, and macOS. Install it with `cargo install seedelf-cli`, or download a signed binary from the [latest release](https://github.com/logical-mechanism/Seedelf-Wallet/releases/latest) ([checking a release](./RELEASE.md#checking-a-release)).
 
+To pay a Seedelf from any other browser wallet, such as Lace or Eternl, there's the [pay page](https://logical-mechanism.github.io/Seedelf-Wallet/): connect, name one Seedelf or several, and pay them in one transaction ([how it works](./seedelf-platform/seedelf-web-wallet/pay/README.md)). The Seedelf Wallet's Receive copies a link to it for each of your Seedelfs.
+
 Privacy is for lawful use. The [terms of use](./seedelf-platform/seedelf-web-wallet/docs/store/terms-of-use.md) say so, and Seedelf's own services (its Cardano server, the message relay on it, and giveme.my) aren't offered where US sanctions cover a whole country or region.
 
 The rest of this page explains the protocol behind both: what a Seedelf is, how a stealth address works, and what can break its privacy.

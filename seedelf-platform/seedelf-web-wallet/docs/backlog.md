@@ -216,6 +216,11 @@ From chunks 54 and 55 ([archive/plans/](archive/plans/)) and [chunk 56](plans/ch
 - ⬜ **An arrow that turns itself off drops the focus** (pr335#4): in Transaction details' parts and in the box stepper. Move it to the other arrow, in both.
 - ⬜ **The launch review's smaller items** (its *Still open* #5): #14 and #15's refusals reach only the site; a chain's last window isn't watched until it lands; chain records live on one device; the Lovejoin page's buttons while a payment may still go through; one maybe-sent watch per network; `swaps.review.noBox` without the amount.
 
+## The pay page
+
+- ⬜ **A custom address for the pay page** (chunk 60's call 1, the owner's "maybe later"): a `CNAME` in DigitalOcean's DNS and GitHub's `TXT` check, then the domain in Settings → Pages. It goes into the data layer's `pay::ORIGINS` (a deploy) and the wallet's `PAY_PAGE` (a release), which `pay/tests/link.test.ts` holds together.
+- ⬜ **Lace, and a hardware wallet behind one, on the page** (chunk 60's 60d): Eternl and Seedelf Wallet have paid through it. Other wallets' CIP-30 differences are fixed as they're reported.
+
 ## Smaller features
 
 - ⬜ **A DRep paid from a one-time account** (chunk 21), to keep the DRep apart from the account.
