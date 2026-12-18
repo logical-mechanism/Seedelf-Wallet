@@ -16,7 +16,7 @@ use axum::http::{Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use seedelf_data_api::chain::Chain;
-use seedelf_data_api::pay::{Pay, Preprod, Times};
+use seedelf_data_api::pay::{Budget, Pay, Preprod, Times};
 use seedelf_data_api::state::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -172,10 +172,16 @@ fn name(n: u32) -> String {
     format!("5eed0e1f{n:056x}")
 }
 
+/// The routes over `koios`, with `budget` requests a day for the names and as
+/// many for the parameters.
 fn pay(koios: &Koios, times: Times, budget: u32) -> Router {
     let state = Arc::new(AppState::new(
         Chain::connect("postgresql://nobody@127.0.0.1:1/nothing").unwrap(),
     ));
+    let budget = Budget {
+        names: budget,
+        params: budget,
+    };
     let preprod = Preprod::with(&koios.url, times, budget).unwrap();
     seedelf_data_api::pay::routes().with_state(Arc::new(Pay::new(state, preprod)))
 }
@@ -388,8 +394,8 @@ async fn while_koios_fails_the_kept_answer_is_sent_until_its_stale() {
     );
 }
 
-// The parameters the same: kept as long as they're sent stale, one read that
-// failed once they were due was a 503 to every review.
+// The parameters the same. (That they're kept for less time than they're sent
+// stale, so there's a while to send them in, is `pay.rs`'s own test.)
 #[tokio::test]
 async fn while_koios_fails_the_kept_parameters_are_sent_too() {
     let koios = Koios::start(vec![]).await;
@@ -404,9 +410,9 @@ async fn while_koios_fails_the_kept_parameters_are_sent_too() {
 }
 
 #[tokio::test]
-async fn past_whats_due_the_names_are_the_kept_answer_and_the_parameters_are_still_read() {
+async fn past_whats_due_the_kept_answer_is_sent_and_each_answer_has_turns_of_its_own() {
     let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
-    // The tip and one page: all of a day's budget of two.
+    // The tip and one page: all of a day's two for the names.
     let app = pay(&koios, NEVER_KEPT, 2);
     let (status, kept) = read(&app, "/pay/v1/preprod/names").await;
     assert_eq!(status, StatusCode::OK);
@@ -415,21 +421,46 @@ async fn past_whats_due_the_names_are_the_kept_answer_and_the_parameters_are_sti
         (StatusCode::OK, kept.clone())
     );
     assert_eq!(koios.asked().len(), 2, "{:?}", koios.asked());
-    // The parameters' one request doesn't wait its turn: names reads taking
-    // each as it came due would leave a review none.
-    assert_eq!(read(&app, "/pay/v1/preprod/params").await.0, StatusCode::OK);
+    // The parameters have turns of their own: in one budget, names reads
+    // taking each turn as it came due left a review's parameters none.
+    let (status, params) = read(&app, "/pay/v1/preprod/params").await;
+    assert_eq!(status, StatusCode::OK);
+    read(&app, "/pay/v1/preprod/params").await;
     assert_eq!(
         koios.asked()[2..],
-        ["epoch_params?limit=1"],
+        ["epoch_params?limit=1", "epoch_params?limit=1"],
         "{:?}",
         koios.asked()
     );
-    // And the names still wait.
+    // Two, and then theirs wait too, as the names still do.
+    assert_eq!(
+        read(&app, "/pay/v1/preprod/params").await,
+        (StatusCode::OK, params)
+    );
     assert_eq!(
         read(&app, "/pay/v1/preprod/names").await,
         (StatusCode::OK, kept)
     );
-    assert_eq!(koios.asked().len(), 3, "{:?}", koios.asked());
+    assert_eq!(koios.asked().len(), 4, "{:?}", koios.asked());
+}
+
+// A parameters read can fail after Koios answered it: an answer that isn't an
+// epoch's parameters. Nothing is kept then, so every request tries again; not
+// held to a share, they asked Koios as fast as they came, past any budget.
+#[tokio::test]
+async fn a_read_that_keeps_failing_asks_koios_no_more_than_its_share() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    koios.fake.lock().unwrap().params = vec![];
+    let app = pay(&koios, NEVER_KEPT, 3);
+    for _ in 0..40 {
+        assert_eq!(
+            read(&app, "/pay/v1/preprod/params").await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    assert_eq!(koios.asked(), ["epoch_params?limit=1"; 3]);
+    // And the names' turns are still theirs.
+    assert_eq!(read(&app, "/pay/v1/preprod/names").await.0, StatusCode::OK);
 }
 
 // With nothing kept and no names read due, the page hears to ask again, and
