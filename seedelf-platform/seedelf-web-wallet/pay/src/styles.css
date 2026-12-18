@@ -69,6 +69,11 @@ main {
   gap: var(--s4);
 }
 
+/* The form's rows and the wallet, one group to hold still while a payment is built: its parts stay main's own. */
+.form {
+  display: contents;
+}
+
 .header {
   display: flex;
   align-items: center;
@@ -218,6 +223,14 @@ select {
 .picked-token__name {
   display: flex;
   flex-direction: column;
+}
+
+/* A token picked that the wallet no longer holds: its name, and the button that takes it off. */
+.picked-token__gone {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2);
 }
 
 .picked-token__label {

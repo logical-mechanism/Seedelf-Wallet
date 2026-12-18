@@ -38,6 +38,11 @@ export function WalletPanel({
             </button>
           </div>
           {connected.utxos.leftOut > 0 && <p className="field-note">{pt("pay.wallet.leftOut", { count: connected.utxos.leftOut })}</p>}
+          {connected.utxos.unread > 0 && (
+            <p className="field-note" data-testid="wallet-unread">
+              {pt("pay.wallet.unreadable", { count: connected.utxos.unread })}
+            </p>
+          )}
           {connected.network && connected.utxos.rows.length === 0 && <p className="field-note field-note--warn">{pt("pay.wallet.empty")}</p>}
         </>
       ) : wallets.length === 0 ? (

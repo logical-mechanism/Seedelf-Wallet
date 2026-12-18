@@ -138,7 +138,8 @@ export default defineConfig(({ mode }) => {
       // One copy of each, the page's, for the wallet's modules too.
       dedupe: ["react", "react-dom", "i18next", "@noble/hashes"],
     },
-    server: { fs: { allow: [here, extension] } },
+    // The token registry's decimals, the data layer's own file (src/lib/decimals.ts).
+    server: { fs: { allow: [here, extension, resolve(here, "../../../seedelf-data/api/data")] } },
     build: { outDir: "dist", target: "es2022", assetsInlineLimit: 0 },
     test: { include: ["tests/**/*.test.ts"], environment: "node" },
   };

@@ -85,5 +85,61 @@ fn refuses_a_network_it_doesnt_know_and_a_list_that_isnt_one() {
     assert!(api::read_utxos("[]", "preview").is_err());
     assert!(api::read_utxos("not json", "preprod").is_err());
     let read: Value = serde_json::from_str(&api::read_utxos("[]", "mainnet").unwrap()).unwrap();
-    assert_eq!(read, json!({ "rows": [], "leftOut": 0 }));
+    assert_eq!(read, json!({ "rows": [], "leftOut": 0, "unread": 0 }));
+}
+
+/// `[input, output]` at the phrase's preprod address holding `lovelace`, with
+/// `datum` inline: the bytes a wallet hands over for a UTxO anyone sent it.
+fn utxo_with_datum(index: u8, lovelace: u64, datum: &[u8]) -> String {
+    let address = CardanoAccount::from_phrase(PHRASE, 0)
+        .unwrap()
+        .base_address(true, Role::Receive, 0)
+        .unwrap()
+        .to_vec();
+    let bytes = |b: &[u8]| -> Vec<u8> {
+        let head = match b.len() {
+            n @ 0..=23 => vec![0x40 | n as u8],
+            n @ 24..=255 => vec![0x58, n as u8],
+            n => vec![0x59, (n >> 8) as u8, n as u8],
+        };
+        [head, b.to_vec()].concat()
+    };
+    let mut out = vec![0x82, 0x82];
+    out.extend(bytes(&[0x11; 32]));
+    out.push(index);
+    // {0: address, 1: lovelace, 2: [1, #6.24(datum)]}
+    out.push(0xa3);
+    out.push(0x00);
+    out.extend(bytes(&address));
+    out.extend([0x01, 0x1a]);
+    out.extend((lovelace as u32).to_be_bytes());
+    out.extend([0x02, 0x82, 0x01, 0xd8, 0x18]);
+    out.extend(bytes(datum));
+    hex::encode(out)
+}
+
+#[test]
+fn a_utxo_it_cant_read_is_left_out_and_the_rest_are_read() {
+    // A list in a list, 200 deep: past what the reader walks into.
+    let deep = [vec![0x81; 199], vec![0x80]].concat();
+    let cbors = json!([
+        utxo_with_datum(0, 2_000_000, &deep),
+        utxo_with_datum(1, 3_000_000, &[0xd8, 0x79, 0x80]),
+        "not hex",
+    ]);
+    let read: Value =
+        serde_json::from_str(&api::read_utxos(&cbors.to_string(), "preprod").unwrap()).unwrap();
+    assert_eq!(read["unread"], 2);
+    assert_eq!(read["leftOut"], 0);
+    let rows = read["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["tx_index"], 1);
+    assert_eq!(rows[0]["value"], "3000000");
+}
+
+#[test]
+fn a_wallet_on_another_network_is_refused_whole() {
+    // Preprod's UTxOs, asked for as mainnet's: none is this network's to spend.
+    let refused = api::read_utxos(&get_utxos().to_string(), "mainnet").unwrap_err();
+    assert!(refused.contains("another network"), "{refused}");
 }

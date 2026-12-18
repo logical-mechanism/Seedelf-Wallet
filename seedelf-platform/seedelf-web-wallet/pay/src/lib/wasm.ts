@@ -4,18 +4,18 @@
 
 import init, { attachWitnesses, buildPayment, readUtxos } from "../../wasm/pkg/seedelf_pay_wasm.js";
 import type { ContractRow } from "./data";
+import { once } from "./load";
 
-let ready: Promise<unknown> | undefined;
-
-/** The module, loaded once. */
-export const loaded = (): Promise<unknown> => (ready ??= init());
+/** The module, loaded once (lib/load.ts): a load that failed is tried again by the next Connect. */
+export const loaded: () => Promise<unknown> = once(() => init());
 
 /** A UTxO as the builders take it (seedelf-koios `UtxoResponse`). */
 export interface UtxoRow {
   tx_hash: string;
   tx_index: number;
   value: string;
-  asset_list?: Array<{ policy_id: string; asset_name: string; quantity: string }> | null;
+  /** `decimals`: the token registry's, put in by lib/decimals.ts; the wallet's bytes carry none. */
+  asset_list?: Array<{ policy_id: string; asset_name: string; quantity: string; decimals?: number }> | null;
   [field: string]: unknown;
 }
 
@@ -23,6 +23,8 @@ export interface Utxos {
   rows: UtxoRow[];
   /** How many the payer's key can't spend alone: a script's, or a Byron address's. */
   leftOut: number;
+  /** How many the page can't read, left out too: anyone can send a wallet a UTxO, so one never costs it the rest. */
+  unread: number;
 }
 
 export function walletUtxos(cbors: readonly string[], network: string): Utxos {

@@ -645,6 +645,21 @@ describe("web-wallet.yml's covered filter", () => {
     }
   });
 
+  // The pay page brings the token registry's decimals with it: the data layer's file, which the page's build takes as
+  // one of its own files and its tests read. A pull request changing only that file, a newer registry say, or its
+  // shape, changes how the page types and shows a token off the wallet's list.
+  it("runs the check for a pull request that changes only the token registry's decimals, which the pay page builds in", () => {
+    const file = "seedelf-data/api/data/token-decimals.json";
+    // Not vacuous: the page still takes it, and a test of its reads it.
+    const pay = join(PLATFORM, "seedelf-web-wallet", "pay");
+    expect(readFileSync(join(pay, "src", "lib", "decimals.ts"), "utf8")).toContain(`${file}?url`);
+    expect(readFileSync(join(pay, "tests", "decimals.test.ts"), "utf8")).toContain(file);
+    expect(statSync(join(REPO, file)).isFile()).toBe(true);
+    expect(runs(file)).toBe(true);
+    // And nothing else of the data layer's data, which only its own check reads.
+    expect(runs("seedelf-data/api/data/geo-blocked.txt")).toBe(false);
+  });
+
   // Chunk 56's 56h: deny.toml is advisories.yml's alone. A Rust source that comes to read it, or a test here, would be
   // left untested by a pull request changing only it.
   it("skips a deny.toml, which nothing the check builds or tests reads", () => {

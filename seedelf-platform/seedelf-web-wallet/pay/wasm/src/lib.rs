@@ -28,6 +28,11 @@ pub mod api {
         /// How many the payer's key can't spend alone (a script's or a
         /// Byron address's), which the page leaves out and says so.
         pub left_out: usize,
+        /// How many `cip30::utxo_row` can't read, which the page leaves out
+        /// too and says apart: anyone can send a wallet a UTxO, so one the
+        /// reader refuses (data nested past its limit, an amount naming
+        /// more tokens than it counts) must never cost the payer the rest.
+        pub unread: usize,
     }
 
     fn network_flag(network: &str) -> Result<bool> {
@@ -39,19 +44,29 @@ pub mod api {
     }
 
     /// `cbors`: CIP-30's `getUtxos` answer, a JSON array of hex strings.
+    /// Refused whole only when one is on another network, which says the
+    /// wallet is ([`cip30::OtherNetwork`]).
     pub fn read_utxos(cbors: &str, network: &str) -> Result<String> {
         let flag = network_flag(network)?;
         let cbors: Vec<String> = serde_json::from_str(cbors)
             .map_err(|e| format!("the wallet's UTxOs aren't a list: {e}"))?;
         let mut rows = Vec::with_capacity(cbors.len());
         let mut left_out = 0;
+        let mut unread = 0;
         for cbor in &cbors {
-            match cip30::utxo_row(cbor, flag).map_err(|e| format!("{e:#}"))? {
-                Some(row) => rows.push(row),
-                None => left_out += 1,
+            match cip30::utxo_row(cbor, flag) {
+                Ok(Some(row)) => rows.push(row),
+                Ok(None) => left_out += 1,
+                Err(e) if e.is::<cip30::OtherNetwork>() => return Err(format!("{e:#}")),
+                Err(_) => unread += 1,
             }
         }
-        serde_json::to_string(&Utxos { rows, left_out }).map_err(|e| e.to_string())
+        serde_json::to_string(&Utxos {
+            rows,
+            left_out,
+            unread,
+        })
+        .map_err(|e| e.to_string())
     }
 
     /// `request`: a [`PayRequest`] as JSON. Returns its `PayResult`.
@@ -72,7 +87,7 @@ fn js_error(e: String) -> JsError {
 }
 
 /// The payer's UTxOs from their wallet's `getUtxos` (a JSON array of hex),
-/// read on this device: `{ rows, leftOut }`, as JSON.
+/// read on this device: `{ rows, leftOut, unread }`, as JSON.
 #[wasm_bindgen(js_name = readUtxos)]
 pub fn read_utxos(cbors: &str, network: &str) -> Result<String, JsError> {
     api::read_utxos(cbors, network).map_err(js_error)
