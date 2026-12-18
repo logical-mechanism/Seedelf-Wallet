@@ -1,8 +1,10 @@
 //! The pay page's preprod reads (`pay.rs`), against a Koios on loopback:
 //! the names answer made from the contract's rows, read a page at a time;
-//! kept, and sent stale while Koios can't be read; within a day's budget; a
-//! 429 rests it. Mainnet's routes are the index's own answers (and CORS for
-//! the page's origin is `edge.rs`'s test).
+//! kept, and sent stale while Koios can't be read; read to its end whoever
+//! still waits; within a day's budget; a 429 rests it. Mainnet's routes are
+//! the index's own answers (and CORS for the page's origin is `edge.rs`'s
+//! test); the budget's pacing and mainnet's last parameters are `pay.rs`'s
+//! own tests.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,6 +35,8 @@ struct Fake {
     bodies: Vec<Value>,
     /// What every request is answered with instead, and its Retry-After.
     status: Option<(u16, Option<&'static str>)>,
+    /// How long the tip takes to answer.
+    slow: Option<Duration>,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -88,6 +92,10 @@ fn asked(fake: &Shared, route: &str, query: Option<String>) -> Option<Response> 
 async fn tip(State(fake): State<Shared>, RawQuery(query): RawQuery) -> Response {
     if let Some(refused) = asked(&fake, "tip", query) {
         return refused;
+    }
+    let slow = fake.lock().unwrap().slow;
+    if let Some(slow) = slow {
+        tokio::time::sleep(slow).await;
     }
     axum::Json(json!([{
         "hash": TIP_HASH, "epoch_no": 331, "abs_slot": 141_733_873,
@@ -314,6 +322,32 @@ async fn an_answer_is_kept_and_koios_asked_once() {
     read(&app, "/pay/v1/preprod/params").await;
     read(&app, "/pay/v1/preprod/params").await;
     assert_eq!(koios.asked().len(), 3, "{:?}", koios.asked());
+}
+
+// The read ran inside the request that began it. A client that hung up, or a
+// proxy that stopped waiting, dropped it there: its Koios requests were spent,
+// nothing was kept, and the next request began the read over.
+#[tokio::test]
+async fn a_read_goes_on_to_its_end_when_the_request_that_began_it_is_gone() {
+    let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
+    let app = pay(&koios, KEEP, 100);
+    koios.fake.lock().unwrap().slow = Some(Duration::from_millis(400));
+    // Gone 50 ms in, with Koios's tip still on its way.
+    let gone = tokio::time::timeout(
+        Duration::from_millis(50),
+        read(&app, "/pay/v1/preprod/names"),
+    )
+    .await;
+    assert!(gone.is_err(), "the request should still have been waiting");
+    assert_eq!(koios.asked(), ["tip?"]);
+
+    // The next waits for that same read, and takes what it made.
+    let (status, answer) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["names"][0]["name"], name(1));
+    let asked = koios.asked();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[1].starts_with("credential_utxos?"), "{asked:?}");
 }
 
 #[tokio::test]

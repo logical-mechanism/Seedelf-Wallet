@@ -24,6 +24,22 @@ pub fn slot_time(slot: i64) -> i64 {
     slot + SHELLEY_OFFSET
 }
 
+/// Mainnet's epoch 208, Shelley's first, began at Unix second 1,596,059,091
+/// (slot 4,492,800), and every epoch since lasts five days.
+const SHELLEY_EPOCH: i64 = 208;
+const SHELLEY_START: i64 = 1_596_059_091;
+const EPOCH_SECONDS: i64 = 432_000;
+
+/// Mainnet's epoch at Unix second `time`, from Shelley on.
+pub fn epoch_at(time: i64) -> i64 {
+    SHELLEY_EPOCH + (time - SHELLEY_START).div_euclid(EPOCH_SECONDS)
+}
+
+/// When mainnet's epoch `epoch` began, in Unix seconds, from Shelley on.
+pub fn epoch_start(epoch: i64) -> i64 {
+    SHELLEY_START + (epoch - SHELLEY_EPOCH) * EPOCH_SECONDS
+}
+
 /// Decodes one of the hashes above.
 pub fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
@@ -57,6 +73,21 @@ mod tests {
         assert_eq!(slot_time(144_889_937), 1_736_456_228);
         // Shelley's first slot.
         assert_eq!(slot_time(4_492_800), 1_596_059_091);
+    }
+
+    #[test]
+    fn an_epoch_is_five_days_from_shelleys_first() {
+        // As the wallet counts epochs (`epochAt`).
+        assert!(NETWORKS.contains("mainnet: { epoch: 208, startMs: 1_596_059_091_000 }"));
+        assert!(NETWORKS.contains("export const EPOCH_MS = 432_000_000;"));
+        assert_eq!(SHELLEY_START, slot_time(4_492_800));
+        assert_eq!(epoch_at(SHELLEY_START), 208);
+        assert_eq!(epoch_at(SHELLEY_START + 431_999), 208);
+        assert_eq!(epoch_at(SHELLEY_START + 432_000), 209);
+        // Epoch 500 began 2024-07-28 21:44:51 UTC.
+        assert_eq!(epoch_start(500), 1_722_203_091);
+        assert_eq!(epoch_at(1_722_203_090), 499);
+        assert_eq!(epoch_at(epoch_start(500)), 500);
     }
 
     #[test]
