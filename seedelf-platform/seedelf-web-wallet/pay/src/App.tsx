@@ -1,7 +1,7 @@
 // Pay a Seedelf: the form, the payer's wallet, the review, and the payment
 // sent. One job, one transaction.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import emblem from "../../extension/public/brand/emblem.png";
 import { NETWORKS, type NetworkName } from "../../extension/src/networks";
@@ -16,7 +16,7 @@ import { usePt } from "./i18n";
 import { browserWallets, declined, networkOf, walletWords, type BrowserWallet, type Cip30Api } from "./lib/cip30";
 import { protocolParams, seedelfNames, VALID_FOR_SECONDS, type ContractRow } from "./lib/data";
 import { registry, withDecimals } from "./lib/decimals";
-import { readLink } from "./lib/link";
+import { readLink, type PayLink } from "./lib/link";
 import { NotLoaded } from "./lib/load";
 import { seedelfRow } from "./lib/seedelfs";
 import { attachWitnesses, loaded, payment, walletUtxos, type PayResult, type Utxos } from "./lib/wasm";
@@ -60,14 +60,26 @@ const SHOW_READING_MS = 700;
 
 let lastId = 0;
 const emptyRow = (): Row => ({ id: ++lastId, name: "", ada: "", tokens: {} });
+/** The form a pay link asks for: one row, with the link's Seedelf and amount when it has them. */
+const rowsOf = (link: PayLink): Row[] => [{ ...emptyRow(), ...(link.to ? { name: link.to } : {}), ...(link.ada ? { ada: link.ada } : {}) }];
 
 const NO_UTXOS: Utxos = { rows: [], leftOut: 0, unread: 0 };
 
+/** A payment the wallet signed and then couldn't confirm it sent, with the network to look it up on. */
+interface Doubt {
+  txHash: string;
+  network: NetworkName;
+}
+
+/** The most payments in doubt the page lists: the newest. Each takes a wallet's signature to add. */
+const DOUBTS = 5;
+
 export function App() {
   const pt = usePt();
-  // The pay link the page was opened with, until a payment is sent and Pay again starts a new one.
+  // The pay link the page reads: the one it was opened with, until another is put in the tab, or a payment is sent
+  // and Pay again starts a new one.
   const [link, setLink] = useState(() => readLink(window.location.hash));
-  const [rows, setRows] = useState<Row[]>(() => [{ ...emptyRow(), ...(link.to ? { name: link.to } : {}), ...(link.ada ? { ada: link.ada } : {}) }]);
+  const [rows, setRows] = useState<Row[]>(() => rowsOf(link));
   const [wallets, setWallets] = useState<BrowserWallet[]>(() => browserWallets());
   const [connected, setConnected] = useState<Connected>();
   const [connecting, setConnecting] = useState<string>();
@@ -75,11 +87,14 @@ export function App() {
   const [contract, setContract] = useState<Contract>();
   const [stage, setStage] = useState<Stage>({ kind: "form" });
   const [formProblem, setFormProblem] = useState<string>();
-  // Another link was put in this tab since the page loaded (below).
+  // What's after the # as the page last read it, and whether the address bar now shows another (below).
+  const readHash = useRef(window.location.hash);
   const [linkChanged, setLinkChanged] = useState(false);
-  // A payment the wallet signed and then couldn't confirm it sent: said on its own review, and kept here so the form
-  // and any later review still say it once Back leaves that one. A payment sent ends it.
-  const [doubt, setDoubt] = useState<{ txHash: string; network: NetworkName }>();
+  // Each new form's number: a payment still being built for the form before it is dropped when it arrives.
+  const form = useRef(0);
+  // Payments the wallet signed and then couldn't confirm it sent: each said on its own review, and kept here so the
+  // form and any later review still say it once Back leaves that one. A payment sent ends them.
+  const [doubts, setDoubts] = useState<Doubt[]>([]);
 
   const preferred: NetworkName = link.network ?? (__MAINNET_ENABLED__ ? "mainnet" : "preprod");
   // The network a link is for: the one it names, or mainnet for a link to a Seedelf that names none, as the wallet
@@ -102,19 +117,45 @@ export function App() {
 
   // A pay link is read as the page loads. Another one put in the same tab changes only what's after the #, which
   // loads nothing: the address bar showed the new link while the form still paid the first one's Seedelf. So the
-  // page loads again, and reads it. Pay again's own tidying of the address fires no such event.
+  // page reads the new one, and starts its form: the wallet stays connected, and what the page knows of a payment
+  // that may have gone out stays too, which loading the page again would lose. Changed back to the link already
+  // read, there's nothing to read. Pay again's own tidying of the address fires no such event.
   useEffect(() => {
-    const changed = () => setLinkChanged(true);
+    const changed = () => setLinkChanged(window.location.hash !== readHash.current);
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
+  const readNewLink = useCallback(() => {
+    const next = readLink(window.location.hash);
+    readHash.current = window.location.hash;
+    form.current += 1;
+    setLinkChanged(false);
+    setLink(next);
+    setRows(rowsOf(next));
+    setFormProblem(undefined);
+    setStage({ kind: "form" });
+  }, []);
   // But never from under a payment: one the wallet is signing or sending, one that may have gone out, or one just
-  // paid. Loaded again then, the page forgot a payment the wallet went on to send, with nothing left to say it had.
-  // It loads again once that screen is left: Back, or Pay again.
+  // paid. That screen is the payer's only word of what became of it. The new link is read once it's left: Back, or
+  // Pay again.
   const showsPayment = stage.kind === "paid" || (stage.kind === "review" && (stage.signing === true || stage.maybeSent === true));
   useEffect(() => {
-    if (linkChanged && !showsPayment) window.location.reload();
-  }, [linkChanged, showsPayment]);
+    if (linkChanged && !showsPayment) readNewLink();
+  }, [linkChanged, showsPayment, readNewLink]);
+
+  // Leaving the page now would lose the only word of a payment: one the wallet is signing or sending, or one that
+  // may have gone out and hasn't been followed by one that did. The browser asks first, in its own words. The page
+  // keeps nothing between visits, so it has no other way to say it again.
+  const unsettled = doubts.length > 0 || (stage.kind === "review" && stage.signing === true);
+  useEffect(() => {
+    if (!unsettled) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsettled]);
 
   const held = useMemo(() => (connected ? holdings(connected.utxos.rows) : []), [connected]);
   const checks = rows.map((row) => checkRow(row, network, held));
@@ -146,11 +187,12 @@ export function App() {
   };
 
   const together = overAll(checks, held, network);
-  // Said, and never what Review waits on: the wallet is read again only at Review, so held back by what it held at
-  // Connect, a wallet topped up since could never be read again.
+  // How much ADA the wallet held when last read, or that it held nothing, is said and never what Review waits on:
+  // the wallet is read again only at Review, so held back by what it held at Connect, a wallet topped up since could
+  // never be read again. A token's amount does wait on what's held: it's picked from that.
   const tooMuchAda = connected && usable && connected.utxos.rows.length > 0 ? overAda(checks, connected.utxos.rows) : undefined;
   const found = checks.every((c) => lookup(c.name) === "found");
-  const canReview = !!connected && usable && connected.utxos.rows.length > 0 && checks.every((c) => c.ready) && found && together.length === 0;
+  const canReview = !!connected && usable && checks.every((c) => c.ready) && found && together.length === 0;
 
   const update = (id: number, row: Row) => {
     setFormProblem(undefined);
@@ -184,6 +226,9 @@ export function App() {
     setStage({ kind: "building" });
     setFormProblem(undefined);
     const { api, wallet } = connected;
+    // The form this payment is built for: another link read meanwhile starts a new one, and this is dropped.
+    const built = form.current;
+    const dropped = () => form.current !== built;
     // A call the wallet rejects, or throws at, in its own words, kept apart from what the builder refuses (refusal.ts).
     const ofWallet = <T,>(call: () => Promise<T>): Promise<T> =>
       Promise.resolve()
@@ -203,6 +248,7 @@ export function App() {
         ofWallet(() => api.getUtxos()),
         ofWallet(() => api.getChangeAddress()),
       ]);
+      if (dropped()) return;
       const utxos = withDecimals(walletUtxos(cbors ?? [], network), network, decimals);
       setConnected({ ...connected, utxos, change });
       setContract({ network, rows: names.rows });
@@ -228,6 +274,7 @@ export function App() {
       });
       setStage({ kind: "review", result, asked, units: unitsOf(holdings(utxos.rows)) });
     } catch (e) {
+      if (dropped()) return;
       setStage({ kind: "form" });
       setFormProblem(whyNot(e, wallet.name));
     }
@@ -250,25 +297,33 @@ export function App() {
     }
     try {
       await connected.api.submitTx(signed);
-      setDoubt(undefined);
+      setDoubts([]);
       setStage({ kind: "paid", ...built });
     } catch (e) {
       // A rejected submit doesn't prove it wasn't sent: a wallet whose server took the transaction and then timed
-      // out rejects all the same. Said so, with the id to look up, here and on whatever Back leads to (`doubt`).
-      setDoubt({ txHash: built.result.txHash, network });
+      // out rejects all the same. Said so, with the id to look up, here and on whatever Back leads to (`doubts`).
+      // Each one is kept: a second payment's rejection doesn't settle the first, which may be why it was rejected.
+      const txHash = built.result.txHash;
+      setDoubts((were) => [...were.filter((d) => d.txHash !== txHash), { txHash, network }].slice(-DOUBTS));
       setStage({ kind: "review", ...built, problem: pt("pay.warn.maybeSent", { name, why: walletWords(e) }), maybeSent: true });
     }
   };
 
-  /** The line that an earlier payment may have gone out, with where to look it up: on the form, and under a later review. */
-  const doubtLine = (earlier: { txHash: string; network: NetworkName }) => (
-    <p className="field-note field-note--warn" role="alert" data-testid="maybe-sent-before">
-      {pt("pay.warn.maybeSentBefore")}{" "}
-      <a className="link" href={explorerUrl(earlier.network, earlier.txHash)} target="_blank" rel="noopener noreferrer">
-        {pt("pay.paid.explorer")} <ExternalIcon size={12} />
-      </a>
-    </p>
-  );
+  /**
+   * The lines that earlier payments may have gone out, each with where to look it up: on the form, and above a
+   * later review. `but`: the payment a review is showing, which says so itself.
+   */
+  const doubtLines = (but?: string) =>
+    doubts
+      .filter((earlier) => earlier.txHash !== but)
+      .map((earlier) => (
+        <p className="field-note field-note--warn" role="alert" key={earlier.txHash} data-testid="maybe-sent-before">
+          {pt("pay.warn.maybeSentBefore")}{" "}
+          <a className="link" href={explorerUrl(earlier.network, earlier.txHash)} target="_blank" rel="noopener noreferrer">
+            {pt("pay.paid.explorer")} <ExternalIcon size={12} />
+          </a>
+        </p>
+      ));
 
   const networkLine = (): string | undefined => {
     if (!connected) return undefined;
@@ -305,20 +360,22 @@ export function App() {
             onAgain={() => {
               // Another link came while this one's payment was sent: it's what the address bar says, so it's read.
               if (linkChanged) {
-                window.location.reload();
+                readNewLink();
                 return;
               }
+              form.current += 1;
               setRows([emptyRow()]);
               setStage({ kind: "form" });
               // The link is paid: off the address bar, and no longer what the page reads a network from.
               setLink({});
               window.history.replaceState(null, "", window.location.pathname + window.location.search);
+              readHash.current = window.location.hash;
             }}
           />
         ) : stage.kind === "review" && connected ? (
           <>
-            {/* Another payment than the one in doubt, whose own review says nothing of it: said first, before Pay. */}
-            {doubt && doubt.txHash !== stage.result.txHash && doubtLine(doubt)}
+            {/* Other payments than the one shown, in doubt: its own review says nothing of them. First, before Pay. */}
+            {doubtLines(stage.result.txHash)}
             <Review
               result={stage.result}
               asked={stage.asked}
@@ -397,7 +454,7 @@ export function App() {
                 {formProblem}
               </p>
             )}
-            {doubt && doubtLine(doubt)}
+            {doubtLines()}
             <div className="actions">
               <button type="button" className="button" disabled={!canReview || stage.kind === "building"} onClick={() => void review()} data-testid="review-button">
                 {stage.kind === "building" ? pt("pay.review.building") : pt("pay.review.button")}

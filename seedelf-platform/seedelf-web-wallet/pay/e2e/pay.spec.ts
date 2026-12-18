@@ -283,13 +283,70 @@ test("reads a pay link again when another is put in the same tab", async ({ page
   await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
   await expect(page.getByTestId("name-0")).toHaveValue(TEST_NAME);
   await expect(page.getByTestId("name-0-lookup")).toHaveText("Found on Preprod: This is a test.");
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("add-recipient").click();
+  await expect(page.getByTestId("name-1")).toBeVisible();
 
   await page.evaluate((hash) => {
     window.location.hash = hash;
   }, `to=${ALICE}&ada=3&network=preprod`);
+  // The new link's form, whole: its one row. The wallet stays connected.
   await expect(page.getByTestId("name-0")).toHaveValue(ALICE);
   await expect(page.getByTestId("recipient-0").getByRole("textbox", { name: "Amount" })).toHaveValue("3");
   await expect(page.getByTestId("name-0-lookup")).toHaveText("Found on Preprod: alice");
+  await expect(page.getByTestId("name-1")).toHaveCount(0);
+  await expect(page.getByTestId("wallet-connected")).toHaveText("Demo on Preprod");
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("review-0-name")).toHaveText(inEights(ALICE));
+  await expect(page.getByTestId("review-0")).toContainText("3 ₳");
+});
+
+// A payment is built from the form as it was at the click. Another link read while it's built starts another form:
+// the payment arriving late was for the first link's Seedelf, under the address bar's second.
+test("drops a payment still being built when another link is read", async ({ page }) => {
+  const server = await fakeServer(page);
+  await fakeWallet(page);
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  let release = (): void => undefined;
+  server.slow = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("review-button")).toHaveText("Building the payment…");
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `to=${ALICE}&ada=3&network=preprod`);
+  await expect(page.getByTestId("name-0")).toHaveValue(ALICE);
+  await expect(page.getByTestId("review-button")).toHaveText("Review");
+  release();
+  // Its answer comes, and nothing of it shows.
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId("review")).toHaveCount(0);
+  await expect(page.getByTestId("name-0")).toHaveValue(ALICE);
+  await expect(page.getByTestId("form-problem")).toHaveCount(0);
+});
+
+// The wallet is read again only at Review. A wallet that held nothing at Connect, paid into since, stayed "nothing
+// this page can spend" with Review off, until it was disconnected and connected again.
+test("reviews from a wallet that held nothing at connect and holds enough now", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page, { utxos: [], later: { utxos: [utxo(CHANGE, { index: 0, lovelace: 20_000_000 })] } });
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await expect(page.getByTestId("wallet")).toContainText("This wallet has nothing this page can spend.");
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("review-0")).toContainText("2 ₳");
+});
+
+test("says a wallet that still holds nothing can't pay", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page, { utxos: [] });
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("form-problem")).toHaveText(WORDS["pay.short.ada"]!);
+  await expect(page.getByTestId("wallet")).toContainText("This wallet has nothing this page can spend.");
 });
 
 // The wallet answers for the account it's on as it's asked. The UTxOs were read again at review and the change
@@ -462,9 +519,64 @@ test("keeps saying a payment may have gone out, on the form and on the next revi
   await expect(before).toHaveCount(0);
 });
 
-// A new link loads the page again, and did whatever the page was doing: from under a payment that may have gone
-// out, its id went with it; from under one the wallet was sending, the payer never saw Paid.
-test("doesn't load again from under a payment that may have gone out, until its screen is left", async ({ page }) => {
+// One slot held the payment in doubt, and the next one's rejection took it: the first, which may be why the second
+// was rejected, was nowhere on the page.
+test("keeps each payment that may have gone out, a second one's rejection not ending the first", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page, { submitError: { code: 2, info: "timed out" } });
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("pay").click();
+  const first = await page.getByTestId("maybe-sent-tx").innerText();
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("pay").click();
+  await expect(page.getByTestId("maybe-sent-tx")).not.toHaveText(first);
+  const second = await page.getByTestId("maybe-sent-tx").innerText();
+  // The second's review shows its own id, and the first's line above it.
+  const before = page.getByTestId("maybe-sent-before");
+  await expect(before).toHaveCount(1);
+  await expect(before.getByRole("link")).toHaveAttribute("href", `https://preprod.cardanoscan.io/transaction/${first}`);
+  // The form: both.
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(before).toHaveCount(2);
+  const links = await before.getByRole("link").evaluateAll((all) => all.map((a) => a.getAttribute("href")));
+  expect(links).toEqual([first, second].map((id) => `https://preprod.cardanoscan.io/transaction/${id}`));
+});
+
+// The page keeps nothing between visits: loaded again, it has no word left of a payment that may have gone out, or
+// of one the wallet is sending. So the browser asks before it leaves, then and only then.
+test("has the browser ask before leaving a payment that may have gone out, and at no other time", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page, { submitError: { code: 2, info: "timed out" }, submitFails: 1 });
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  /** Whether leaving now would be asked about: a `beforeunload` a listener of the page's cancels. */
+  const asks = () =>
+    page.evaluate(() => {
+      const leaving = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(leaving);
+      return leaving.defaultPrevented;
+    });
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("review")).toBeVisible();
+  expect(await asks()).toBe(false);
+  await page.getByTestId("pay").click();
+  await expect(page.getByTestId("maybe-sent-tx")).toBeVisible();
+  expect(await asks()).toBe(true);
+  await page.getByRole("button", { name: "Back" }).click();
+  expect(await asks()).toBe(true);
+  // A payment sent ends it.
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("pay").click();
+  await expect(page.getByTestId("paid")).toBeVisible();
+  expect(await asks()).toBe(false);
+});
+
+// A new link is read whatever the page is doing, but never from under a payment: one that may have gone out, whose
+// id went with it, or one the wallet was sending, which the payer then never saw Paid.
+test("doesn't read a new link from under a payment that may have gone out, until its screen is left", async ({ page }) => {
   await fakeServer(page);
   await fakeWallet(page, { submitError: { code: 2, info: "timed out" } });
   await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
@@ -479,10 +591,50 @@ test("doesn't load again from under a payment that may have gone out, until its 
   // Still there a moment on, where the form would have been back at once.
   await page.waitForTimeout(500);
   await expect(page.getByTestId("maybe-sent-tx")).toHaveText(id);
-  // Left: the page reads the link the address bar shows.
+  // Left: the page reads the link the address bar shows, and still says what may have gone out.
   await page.getByRole("button", { name: "Back" }).click();
   await expect(page.getByTestId("name-0")).toHaveValue(ALICE);
   await expect(page.getByTestId("recipient-0").getByRole("textbox", { name: "Amount" })).toHaveValue("3");
+  await expect(page.getByTestId("maybe-sent-before").getByRole("link")).toHaveAttribute("href", `https://preprod.cardanoscan.io/transaction/${id}`);
+});
+
+test("reads a link put in the tab once a payment is paid at Pay again, where it would have tidied the address", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page);
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("pay").click();
+  await expect(page.getByTestId("paid")).toBeVisible();
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `to=${ALICE}&ada=3&network=preprod`);
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId("paid")).toBeVisible();
+  await page.getByRole("button", { name: "Pay again" }).click();
+  await expect(page.getByTestId("name-0")).toHaveValue(ALICE);
+  expect(await page.evaluate(() => window.location.hash)).toContain(ALICE);
+});
+
+// Changed, and changed back to the link just paid: nothing new to read, so Pay again starts an empty form.
+test("starts an empty form at Pay again when the link in the tab is back to the one paid", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page);
+  const paid = `to=${TEST_NAME}&ada=2&network=preprod`;
+  await page.goto(`./#${paid}`);
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("pay").click();
+  await expect(page.getByTestId("paid")).toBeVisible();
+  for (const hash of [`to=${ALICE}&ada=3&network=preprod`, paid]) {
+    await page.evaluate((to) => {
+      window.location.hash = to;
+    }, hash);
+    await page.waitForTimeout(100);
+  }
+  await page.getByRole("button", { name: "Pay again" }).click();
+  await expect(page.getByTestId("name-0")).toHaveValue("");
+  expect(await page.evaluate(() => window.location.hash)).toBe("");
 });
 
 // A failed load of the WebAssembly was kept: every Connect after it failed until the page was loaded again, each
