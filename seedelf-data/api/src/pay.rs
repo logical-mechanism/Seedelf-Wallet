@@ -16,15 +16,16 @@
 //! **Mainnet** is the private index's names answer and `epoch_params`' own,
 //! each kept a block. The names fall back to Kupo while db-sync is behind;
 //! the parameters have db-sync alone, so the last ones read are sent then
-//! (`LastParams`): the wallet reads Koios in that state, and a page can't.
+//! (`public::ledger`'s `LastParams`): the wallet reads Koios in that state,
+//! and a page can't.
 //! **Preprod** has no chain here, so it's Koios's, read
 //! by this server: `tip` and the contract's `credential_utxos` (1,000 rows a
 //! request), and `epoch_params`. Each answer is kept [`Times::names`] /
 //! [`Times::params`], read once at a time and to its end whoever still
-//! waits, within [`KOIOS_BUDGET`] requests a day, paced through the day
-//! (`due`): what the relay leaves of the public tier's 5,000 for this
-//! address (its own 4,000, `messaging::view`), with room to spare. When
-//! Koios can't be read (down, a 429, no request due yet), an answer up to
+//! waits, within [`KOIOS_BUDGET`] requests a day, the names' paced through
+//! the day (`due`): what the relay leaves of the public tier's 5,000 for
+//! this address (its own 4,000, `messaging::view`), with room to spare. When
+//! Koios can't be read (down, a 429, no names read due yet), an answer up to
 //! [`Times::stale`] old is sent; with none, a 503.
 //!
 //! CORS lets [`ORIGINS`] read these routes and nothing else of the server's
@@ -47,7 +48,7 @@ use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use tracing::warn;
 
-use crate::constants::{CONTRACT_HASH, epoch_at, epoch_start};
+use crate::constants::CONTRACT_HASH;
 use crate::ids::hex_bytes;
 use crate::private::{TipView, names_answer, names_json};
 use crate::public::ledger::params_answer;
@@ -64,9 +65,10 @@ pub const PREFIX: &str = "/pay/v1/";
 /// Koios requests a day (UTC) for preprod's answers. A names read is the tip
 /// and a request a page of the contract, so [`Times::DEFAULT`]'s keeping
 /// alone would make 1,400 and more a day were the names asked for all day
-/// long. The budget is paced instead (`due`): a read waits its turn while
-/// the kept answer is sent, so steady use, or a script's, slows the reads
-/// and never spends the day.
+/// long. The budget is paced instead (`due`): a names read waits its turn
+/// while the kept answer is sent, so steady use, or a script's, slows the
+/// reads and never spends the day. The parameters' one request doesn't wait
+/// (`Turn::Free`): it's counted, and at most two an hour.
 pub const KOIOS_BUDGET: u32 = 600;
 
 /// Of the day's budget, what may be spent at once however early in the day;
@@ -107,17 +109,11 @@ pub fn preprod_slot(time: i64) -> i64 {
 pub struct Pay {
     state: Arc<AppState>,
     preprod: Preprod,
-    /// Mainnet's parameters as last read, for while db-sync can't give them.
-    params: LastParams,
 }
 
 impl Pay {
     pub fn new(state: Arc<AppState>, preprod: Preprod) -> Self {
-        Pay {
-            state,
-            preprod,
-            params: LastParams::default(),
-        }
+        Pay { state, preprod }
     }
 
     /// Mainnet's routes alone: preprod's ask Koios nothing and answer 503,
@@ -127,64 +123,6 @@ impl Pay {
             .expect("a client with no TLS to set up");
         Pay::new(state, preprod)
     }
-}
-
-/// How long into an epoch the one before's parameters are still sent:
-/// db-sync takes a while to reach a new epoch, and is behind until it has.
-const INTO_NEXT_EPOCH: i64 = 60 * 60;
-
-/// Mainnet's protocol parameters as last read, with their epoch. They change
-/// only at an epoch's start, so while db-sync is behind or can't answer
-/// (`params_answer` needs its fresh tip) the last ones read are still the
-/// epoch's: sent for the rest of that epoch, and [`INTO_NEXT_EPOCH`] into
-/// the next. Without them a payer found the Seedelf, its names from Kupo,
-/// and every review failed for as long as db-sync was behind. Kept in
-/// memory: a restart while db-sync is behind has none, and answers the 503.
-#[derive(Default)]
-struct LastParams(Mutex<Option<(i64, Bytes)>>);
-
-impl LastParams {
-    /// What the route sends at Unix second `now`: `read`, kept for later,
-    /// when it's an answer; when db-sync couldn't give one, the last it gave
-    /// while that's still good, else `read`'s own refusal.
-    fn or_last(&self, read: Result<Bytes, ApiError>, now: i64) -> Result<Bytes, ApiError> {
-        let mut last = self.0.lock().expect("params lock");
-        match read {
-            Ok(bytes) => {
-                if last.as_ref().is_none_or(|(_, kept)| *kept != bytes)
-                    && let Some(epoch) = epoch_of(&bytes)
-                {
-                    *last = Some((epoch, bytes.clone()));
-                }
-                Ok(bytes)
-            }
-            Err(error @ (ApiError::Behind | ApiError::Busy | ApiError::Unavailable(_))) => last
-                .as_ref()
-                .filter(|(epoch, _)| still_the_parameters(*epoch, now))
-                .map(|(_, bytes)| bytes.clone())
-                .ok_or(error),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-/// The epoch of a parameters answer, `[{"epoch_no": …, …}]`.
-fn epoch_of(answer: &[u8]) -> Option<i64> {
-    #[derive(Deserialize)]
-    struct Row {
-        epoch_no: i64,
-    }
-    serde_json::from_slice::<Vec<Row>>(answer)
-        .ok()?
-        .first()
-        .map(|row| row.epoch_no)
-}
-
-/// Whether epoch `epoch`'s parameters are still sent at Unix second `now`:
-/// in that epoch, or within [`INTO_NEXT_EPOCH`] of the next one's start.
-fn still_the_parameters(epoch: i64, now: i64) -> bool {
-    let current = epoch_at(now);
-    current == epoch || (current == epoch + 1 && now - epoch_start(current) < INTO_NEXT_EPOCH)
 }
 
 pub fn routes() -> Router<Arc<Pay>> {
@@ -208,8 +146,18 @@ async fn mainnet_params(
     RawQuery(raw): RawQuery,
 ) -> Result<Response, ApiError> {
     Query::none(raw.as_deref())?;
-    let read = params_answer(&pay.state).await;
-    Ok(json(pay.params.or_last(read, unix_now())?))
+    // While db-sync can't give them, the last ones read (`LastParams`): the
+    // wallet reads Koios then, and a page can't.
+    let answer = match params_answer(&pay.state).await {
+        Ok(answer) => answer,
+        Err(refusal) => {
+            let tip_epoch = pay.state.tip().map(|tip| tip.epoch);
+            pay.state
+                .last_params
+                .instead_of(refusal, unix_now(), tip_epoch)?
+        }
+    };
+    Ok(json(answer))
 }
 
 async fn preprod_names(
@@ -259,15 +207,21 @@ pub struct Times {
 
 impl Times {
     /// Names two minutes, so a Seedelf made just now is found soon; the
-    /// parameters an hour, which change only at an epoch's start; either sent
-    /// up to an hour old while Koios can't be read or no request is due yet.
-    /// An hour, since the budget's pacing spaces the reads of a contract of
-    /// `MAX_PAGES` pages 56 minutes apart, and a payment built on a tip an
-    /// hour old still has an hour to land (the page's `VALID_FOR_SECONDS`).
+    /// parameters half an hour, which change only at an epoch's start;
+    /// either sent up to an hour and a half old while Koios can't be read,
+    /// or no names read is due yet.
+    ///
+    /// `stale` is well past both, or an answer due a read had nothing behind
+    /// it: kept as long as it's sent stale, one read that failed, or wasn't
+    /// due, was a 503 at once. An hour and a half, since the pacing spaces
+    /// the reads of a contract of `MAX_PAGES` pages about an hour apart
+    /// (preprod's is one page, read about every six minutes), and a payment
+    /// built on a tip that old still has about half an hour to land (the
+    /// page's `VALID_FOR_SECONDS`, two hours past the tip).
     pub const DEFAULT: Times = Times {
         names: Duration::from_secs(2 * 60),
-        params: Duration::from_secs(60 * 60),
-        stale: Duration::from_secs(60 * 60),
+        params: Duration::from_secs(30 * 60),
+        stale: Duration::from_secs(90 * 60),
     };
 }
 
@@ -328,7 +282,7 @@ impl Preprod {
     /// The names answer: Koios's tip, then every row at the contract, a page
     /// at a time, each starting after the last row of the one before.
     async fn read_names(&self) -> anyhow::Result<Bytes> {
-        let tip: Vec<KoiosTip> = self.ask(Turn::First, "tip", "", None).await?;
+        let tip: Vec<KoiosTip> = self.ask(Turn::Paced, "tip", "", None).await?;
         let tip = tip.into_iter().next().context("Koios gave no tip")?;
         ensure!(
             hex_bytes(&tip.hash, 32).is_some(),
@@ -344,7 +298,7 @@ impl Preprod {
             let query =
                 format!("{after}select={COLUMNS}&order=tx_hash.asc,tx_index.asc&limit={PAGE}");
             let page: Vec<KoiosRow> = self
-                .ask(Turn::Begun, "credential_utxos", &query, Some(&body))
+                .ask(Turn::Free, "credential_utxos", &query, Some(&body))
                 .await?;
             let full = page.len() == PAGE;
             if let Some(last) = page.last() {
@@ -370,7 +324,7 @@ impl Preprod {
     /// The newest epoch's parameters, as the wallet asks Koios for them.
     async fn read_params(&self) -> anyhow::Result<Bytes> {
         let rows: Vec<serde_json::Value> = self
-            .ask(Turn::First, "epoch_params", "limit=1", None)
+            .ask(Turn::Free, "epoch_params", "limit=1", None)
             .await?;
         let row = rows
             .into_iter()
@@ -422,12 +376,16 @@ impl Preprod {
     }
 
     /// Takes one request from today's budget at Unix second `now`, or says
-    /// why not. A read's first request waits its turn in the day's pacing
-    /// ([`due`], [`NotDue`]), which never passes the budget. The rest of a
-    /// read once begun are never refused, so a read isn't left half made,
-    /// its requests spent for nothing: a day takes at most [`MAX_PAGES`]
-    /// requests past its budget, the last read's.
+    /// why not: Koios is resting, or it's a names read's first request
+    /// ([`Turn::Paced`]) and none is due yet ([`due`], [`NotDue`]). The
+    /// pacing never passes the budget. A [`Turn::Free`] request isn't held
+    /// to it, so a day takes a little past its budget: the last names read's
+    /// pages, [`MAX_PAGES`] at most, and a parameters read or two.
     fn spend(&self, turn: Turn, now: i64) -> anyhow::Result<()> {
+        // No budget is no Koios at all: a test's app.
+        if self.budget == 0 {
+            return Err(NotDue.into());
+        }
         let mut spend = self.koios.lock().expect("koios lock");
         if let Some(until) = spend.resting_until {
             ensure!(Instant::now() >= until, "Koios is left alone for now");
@@ -438,7 +396,7 @@ impl Preprod {
             spend.day = today;
             spend.used = 0;
         }
-        if turn == Turn::First && spend.used >= due(self.budget, self.burst, now.rem_euclid(86_400))
+        if turn == Turn::Paced && spend.used >= due(self.budget, self.burst, now.rem_euclid(86_400))
         {
             return Err(NotDue.into());
         }
@@ -458,17 +416,21 @@ impl Preprod {
     }
 }
 
-/// Where a request to Koios comes in a read: its first, which waits for the
-/// day's pacing, or one of a read already begun.
+/// Whether a request to Koios waits its turn in the day's pacing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Turn {
-    First,
-    Begun,
+    /// A names read's first request: it waits until one is due ([`due`]).
+    Paced,
+    /// One that doesn't wait, and is counted all the same: the rest of a
+    /// names read once begun, so it's never left half made, its requests
+    /// spent for nothing; and the parameters' one request, at most two an
+    /// hour, which names reads taking each turn as it came due would starve.
+    Free,
 }
 
-/// No request to Koios is due yet today ([`due`]), or the day's are spent:
-/// the kept answer is sent meanwhile, and nothing is wrong, so nothing is
-/// logged.
+/// No names read is due yet today ([`due`]), or there's no budget: the kept
+/// answer is sent meanwhile, a 503 with none, and nothing is wrong, so
+/// nothing is logged.
 #[derive(Debug)]
 struct NotDue;
 
@@ -568,10 +530,12 @@ impl Kept {
         .unwrap_or_else(|stopped| Err(anyhow::anyhow!("the read stopped: {stopped}")));
         match made {
             Ok(bytes) => Ok(bytes),
+            // Not a failure: asked again in a while, it's read.
+            Err(error) if error.is::<NotDue>() => self.within(stale).ok_or(ApiError::Busy),
             Err(error) => {
                 // Throttled: while Koios rests, every read fails at once.
                 static FAILED: Throttle = Throttle::new();
-                if !error.is::<NotDue>() && FAILED.due() {
+                if FAILED.due() {
                     warn!(
                         error = failure(&error),
                         "the pay page's read of preprod's Koios failed"
@@ -720,125 +684,100 @@ mod tests {
     }
 
     #[test]
-    fn a_reads_first_request_waits_its_turn_and_the_rest_dont() {
+    fn a_names_read_waits_its_turn_and_what_doesnt_wait_is_counted() {
         let preprod = preprod();
         for _ in 0..BURST {
-            preprod.spend(Turn::First, DAY).unwrap();
+            preprod.spend(Turn::Paced, DAY).unwrap();
         }
-        let refused = preprod.spend(Turn::First, DAY).unwrap_err();
+        let refused = preprod.spend(Turn::Paced, DAY).unwrap_err();
         assert!(refused.is::<NotDue>(), "{refused}");
-        // A read already begun goes on: it's never left half made.
-        preprod.spend(Turn::Begun, DAY).unwrap();
-        // One came due 160 seconds in, and that read's second request took it.
-        assert!(preprod.spend(Turn::First, DAY + 160).is_err());
-        preprod.spend(Turn::First, DAY + 320).unwrap();
+        // A read already begun goes on, and the parameters are read: neither waits.
+        preprod.spend(Turn::Free, DAY).unwrap();
+        // One came due 160 seconds in, and that request took it.
+        assert!(preprod.spend(Turn::Paced, DAY + 160).is_err());
+        preprod.spend(Turn::Paced, DAY + 320).unwrap();
         // A new day begins the count again.
-        preprod.spend(Turn::First, DAY + 86_400).unwrap();
+        preprod.spend(Turn::Paced, DAY + 86_400).unwrap();
     }
 
-    /// The names asked for every 30 seconds, all day: each read wanted once
-    /// the kept answer is two minutes old, costing `cost` requests. What was
-    /// spent, and the longest a kept answer waited for the next.
+    #[test]
+    fn no_budget_is_no_koios_at_all() {
+        let none = Preprod::with("http://127.0.0.1:1/api/v1", Times::DEFAULT, 0).unwrap();
+        for turn in [Turn::Paced, Turn::Free] {
+            assert!(none.spend(turn, DAY + 43_200).unwrap_err().is::<NotDue>());
+        }
+    }
+
+    /// The names and the parameters asked for every 30 seconds, all day,
+    /// each read wanted once its kept answer is past [`Times::DEFAULT`]'s
+    /// keeping, a names read costing `cost` requests. What the day spent,
+    /// and the oldest a kept names answer got before the next was read: the
+    /// day's end counts, where reads that stopped by mid-morning would show.
     fn asked_all_day(cost: u32) -> (u32, i64) {
         let preprod = preprod();
-        let (mut used, mut last, mut longest) = (0, None::<i64>, 0);
+        let times = Times::DEFAULT;
+        let (names, params) = (times.names.as_secs() as i64, times.params.as_secs() as i64);
+        let (mut used, mut oldest) = (0, 0);
+        let (mut names_at, mut params_at) = (None::<i64>, None::<i64>);
         for second in (0..86_400).step_by(30) {
             let now = DAY + second;
-            if last.is_some_and(|at| now - at < 120) {
+            if params_at.is_none_or(|at| now - at >= params) {
+                preprod.spend(Turn::Free, now).unwrap();
+                used += 1;
+                params_at = Some(now);
+            }
+            if names_at.is_some_and(|at| now - at < names) {
                 continue;
             }
-            if preprod.spend(Turn::First, now).is_err() {
+            if preprod.spend(Turn::Paced, now).is_err() {
                 continue;
             }
             for _ in 1..cost {
-                preprod.spend(Turn::Begun, now).unwrap();
+                preprod.spend(Turn::Free, now).unwrap();
             }
             used += cost;
-            longest = longest.max(last.map_or(0, |at| now - at));
-            last = Some(now);
+            oldest = oldest.max(names_at.map_or(0, |at| now - at));
+            names_at = Some(now);
         }
-        (used, longest)
+        oldest = oldest.max(DAY + 86_400 - names_at.expect("the names were read"));
+        (used, oldest)
     }
 
     // Unpaced, a names read every two minutes spent the day's 600 in ten
     // hours, and the page answered 503 until midnight.
     #[test]
     fn asked_for_all_day_the_budget_lasts_the_day() {
-        // A contract of one page: the tip and the page. All of the budget
-        // is used, and a kept answer is never six minutes old.
-        let (used, longest) = asked_all_day(2);
+        // Preprod's contract, one page: the tip and the page. Nearly all of
+        // the budget is used, and a kept answer is never nine minutes old:
+        // about six between reads, eight where the parameters took a turn.
+        let (used, oldest) = asked_all_day(2);
         assert!(
-            (KOIOS_BUDGET - 10..=KOIOS_BUDGET + 1).contains(&used),
+            (KOIOS_BUDGET - 10..=KOIOS_BUDGET + 2).contains(&used),
             "{used}"
         );
-        assert!(longest <= 6 * 60, "{longest}");
-        // The most pages a read takes: the last read may pass the budget by
-        // its pages, and the kept answer is still inside what's sent stale.
+        assert!(oldest <= 9 * 60, "{oldest}");
+        // The most pages a read takes: the day passes its budget by one
+        // read's pages at most, and the kept answer is still inside what's
+        // sent stale, with a quarter of an hour to spare.
         let most = MAX_PAGES as u32 + 1;
-        let (used, longest) = asked_all_day(most);
-        assert!(used < KOIOS_BUDGET + most, "{used}");
-        assert!(longest < Times::DEFAULT.stale.as_secs() as i64, "{longest}");
+        let (used, oldest) = asked_all_day(most);
+        assert!(used <= KOIOS_BUDGET + most, "{used}");
+        assert!(
+            oldest + 15 * 60 < Times::DEFAULT.stale.as_secs() as i64,
+            "{oldest}"
+        );
     }
 
-    fn params(epoch: i64) -> Bytes {
-        Bytes::from(format!(r#"[{{"epoch_no":{epoch},"min_fee_a":44}}]"#))
-    }
-
+    // Kept as long as it's sent stale, an answer due a read had nothing
+    // behind it: one read that failed, or wasn't due, was a 503 at once.
     #[test]
-    fn mainnets_last_parameters_are_sent_while_db_sync_cant_give_them() {
-        // Epoch 600 began here, and 601 five days later.
-        let began = epoch_start(600);
-        assert_eq!(epoch_at(began), 600);
-        let last = LastParams::default();
-        // None read yet: db-sync's own refusal.
-        assert!(matches!(
-            last.or_last(Err(ApiError::Behind), began + 10),
-            Err(ApiError::Behind)
-        ));
-        assert_eq!(
-            last.or_last(Ok(params(600)), began + 10).unwrap(),
-            params(600)
-        );
-        // Behind, busy or not answering: the epoch's parameters, to its end.
-        for refusal in [
-            ApiError::Behind,
-            ApiError::Busy,
-            ApiError::Unavailable(anyhow::anyhow!("no connection")),
-        ] {
-            assert_eq!(
-                last.or_last(Err(refusal), began + 431_999).unwrap(),
-                params(600)
-            );
-        }
-        // And an hour into the next, which db-sync takes a while to reach.
-        let next = began + 432_000;
-        assert_eq!(
-            last.or_last(Err(ApiError::Behind), next + 3_599).unwrap(),
-            params(600)
-        );
-        assert!(matches!(
-            last.or_last(Err(ApiError::Behind), next + 3_600),
-            Err(ApiError::Behind)
-        ));
-        // A newer answer replaces it; a request this server doesn't take is still refused.
-        assert_eq!(
-            last.or_last(Ok(params(601)), next + 3_600).unwrap(),
-            params(601)
-        );
-        assert_eq!(
-            last.or_last(Err(ApiError::Behind), next + 4_000).unwrap(),
-            params(601)
-        );
-        assert!(matches!(
-            last.or_last(Err(ApiError::Bad("no query here")), next + 4_000),
-            Err(ApiError::Bad(_))
-        ));
-        // An answer that isn't an epoch's parameters is passed on, and never kept.
-        let odd = Bytes::from_static(b"[]");
-        assert_eq!(last.or_last(Ok(odd.clone()), next + 4_000).unwrap(), odd);
-        assert_eq!(
-            last.or_last(Err(ApiError::Behind), next + 4_000).unwrap(),
-            params(601)
-        );
+    fn an_answer_due_a_read_is_still_sent_for_a_while() {
+        let times = Times::DEFAULT;
+        let cushion = Duration::from_secs(30 * 60);
+        assert!(times.stale >= times.params + cushion, "{times:?}");
+        assert!(times.stale >= times.names + cushion, "{times:?}");
+        // And a payment built on the oldest tip sent still has time to land:
+        // the page's payments are valid two hours past the tip.
+        assert!(times.stale + cushion <= Duration::from_secs(2 * 60 * 60));
     }
 }

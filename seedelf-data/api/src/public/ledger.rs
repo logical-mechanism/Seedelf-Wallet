@@ -1,6 +1,6 @@
 //! `tip`, `tx_status`, `epoch_params` and `totals`: the chain's state, in Koios's shapes.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::query::{NOT_ASKED, Query};
 use super::{array, body, distinct};
+use crate::constants::{epoch_at, epoch_start};
 use crate::ids::hex_bytes;
 use crate::state::{ApiError, AppState, json};
 
@@ -169,10 +170,11 @@ pub async fn epoch_params(
 }
 
 /// `epoch_params`' answer, kept for a block: the route's, and the pay page's
-/// on mainnet (`pay.rs`).
+/// on mainnet (`pay.rs`). Each one made is kept as the last ([`LastParams`]),
+/// for the pay page while db-sync can't make another.
 pub(crate) async fn params_answer(state: &AppState) -> Result<Bytes, ApiError> {
     let tip = state.fresh_tip()?;
-    state
+    let answer = state
         .cached_bytes(&tip, "epoch_params", || async {
             let client = state.chain.public().await?;
             let row = client
@@ -189,7 +191,90 @@ pub(crate) async fn params_answer(state: &AppState) -> Result<Bytes, ApiError> {
             params["era"] = crate::chain::era(major, minor).into();
             array(&[params])
         })
-        .await
+        .await?;
+    state.last_params.keep(&answer);
+    Ok(answer)
+}
+
+/// How long into an epoch the one before's parameters are still sent to the
+/// pay page: db-sync takes a while to reach a new epoch, and is behind until
+/// it has.
+const INTO_NEXT_EPOCH: i64 = 60 * 60;
+
+/// The protocol parameters as last read, with their epoch, for the pay page
+/// (`pay.rs`) while db-sync is behind or can't answer. The wallet reads Koios
+/// then, and a page can't: without them a payer found the Seedelf, its names
+/// from Kupo, and every review failed for as long as db-sync was behind.
+///
+/// They change only at an epoch's start, so the last ones read are still the
+/// epoch's: sent for the rest of that epoch, and [`INTO_NEXT_EPOCH`] into the
+/// next while db-sync hasn't reached it, since what it would answer then is
+/// these. Once its tip is in the new epoch they may be the last one's fees,
+/// and the route answers db-sync's refusal, as `epoch_params` itself never
+/// answers an epoch's first blocks with the last one's.
+///
+/// Every `params_answer` made keeps them, the wallet's own `epoch_params`
+/// too, so they're there when the page comes to need them. In memory: a
+/// restart while db-sync is behind has none.
+#[derive(Default)]
+pub(crate) struct LastParams(Mutex<Option<(i64, Bytes)>>);
+
+impl LastParams {
+    /// Keeps `answer`, a parameters answer just made, as the last.
+    fn keep(&self, answer: &Bytes) {
+        let mut last = self.0.lock().expect("params lock");
+        if last.as_ref().is_none_or(|(_, kept)| kept != answer)
+            && let Some(epoch) = epoch_of(answer)
+        {
+            *last = Some((epoch, answer.clone()));
+        }
+    }
+
+    /// What the pay page is sent at Unix second `now` in place of `refusal`,
+    /// db-sync's for not having a fresh tip, a free connection or an answer:
+    /// the last parameters while they're still the epoch's, else the
+    /// refusal. `tip_epoch`: the epoch of db-sync's tip, fresh or not.
+    pub(crate) fn instead_of(
+        &self,
+        refusal: ApiError,
+        now: i64,
+        tip_epoch: Option<i64>,
+    ) -> Result<Bytes, ApiError> {
+        if !matches!(
+            refusal,
+            ApiError::Behind | ApiError::Busy | ApiError::Unavailable(_)
+        ) {
+            return Err(refusal);
+        }
+        let last = self.0.lock().expect("params lock");
+        last.as_ref()
+            .filter(|(epoch, _)| still_the_parameters(*epoch, now, tip_epoch))
+            .map(|(_, answer)| answer.clone())
+            .ok_or(refusal)
+    }
+}
+
+/// The epoch of a parameters answer, `[{"epoch_no": …, …}]`.
+fn epoch_of(answer: &[u8]) -> Option<i64> {
+    #[derive(Deserialize)]
+    struct Row {
+        epoch_no: i64,
+    }
+    serde_json::from_slice::<Vec<Row>>(answer)
+        .ok()?
+        .first()
+        .map(|row| row.epoch_no)
+}
+
+/// Whether epoch `epoch`'s parameters are still sent at Unix second `now`:
+/// in that epoch, or within [`INTO_NEXT_EPOCH`] of the next one's start while
+/// db-sync's tip (`tip_epoch`) isn't in it yet.
+fn still_the_parameters(epoch: i64, now: i64, tip_epoch: Option<i64>) -> bool {
+    let current = epoch_at(now);
+    current == epoch
+        || (current == epoch + 1
+            && now - epoch_start(current) < INTO_NEXT_EPOCH
+            && tip_epoch.is_none_or(|tip| tip <= epoch))
 }
 
 #[derive(Serialize)]
@@ -235,4 +320,86 @@ pub async fn totals(
         })
         .await?;
     Ok(json(answer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(epoch: i64) -> Bytes {
+        Bytes::from(format!(r#"[{{"epoch_no":{epoch},"min_fee_a":44}}]"#))
+    }
+
+    fn behind() -> ApiError {
+        ApiError::Behind
+    }
+
+    #[test]
+    fn the_last_parameters_are_sent_while_db_sync_cant_give_them() {
+        // Epoch 600 began here, and 601 five days later.
+        let began = epoch_start(600);
+        assert_eq!(epoch_at(began), 600);
+        let last = LastParams::default();
+        // None read yet: db-sync's own refusal.
+        assert!(matches!(
+            last.instead_of(behind(), began + 10, Some(600)),
+            Err(ApiError::Behind)
+        ));
+        last.keep(&params(600));
+        // Behind, busy or not answering: the epoch's parameters, to its end.
+        for refusal in [
+            ApiError::Behind,
+            ApiError::Busy,
+            ApiError::Unavailable(anyhow::anyhow!("no connection")),
+        ] {
+            let sent = last.instead_of(refusal, began + 431_999, Some(600));
+            assert_eq!(sent.unwrap(), params(600));
+        }
+        // A request this server doesn't take is still refused.
+        assert!(matches!(
+            last.instead_of(ApiError::Bad("no query here"), began + 10, Some(600)),
+            Err(ApiError::Bad(_))
+        ));
+    }
+
+    #[test]
+    fn an_hour_into_the_next_epoch_while_db_sync_hasnt_reached_it() {
+        let next = epoch_start(601);
+        let last = LastParams::default();
+        last.keep(&params(600));
+        // db-sync's tip still in 600, or none read at all: what it would answer is these.
+        for tip in [Some(600), Some(599), None] {
+            let sent = last.instead_of(behind(), next + 3_599, tip);
+            assert_eq!(sent.unwrap(), params(600), "{tip:?}");
+        }
+        // Its tip in 601: they may be the last epoch's fees.
+        assert!(last.instead_of(behind(), next + 60, Some(601)).is_err());
+        // Past the hour, and in any later epoch.
+        assert!(last.instead_of(behind(), next + 3_600, Some(600)).is_err());
+        assert!(
+            last.instead_of(behind(), epoch_start(602) + 1, None)
+                .is_err()
+        );
+        // A newer answer replaces them.
+        last.keep(&params(601));
+        let sent = last.instead_of(behind(), next + 3_600, Some(601));
+        assert_eq!(sent.unwrap(), params(601));
+    }
+
+    #[test]
+    fn an_answer_that_isnt_an_epochs_parameters_is_never_kept() {
+        let last = LastParams::default();
+        last.keep(&params(600));
+        for odd in [
+            &b"[]"[..],
+            b"{}",
+            br#"[{"epoch_no":"601"}]"#,
+            br#"[{"epoch_no":601.5}]"#,
+            b"",
+        ] {
+            last.keep(&Bytes::copy_from_slice(odd));
+        }
+        let sent = last.instead_of(behind(), epoch_start(600) + 1, Some(600));
+        assert_eq!(sent.unwrap(), params(600));
+    }
 }
