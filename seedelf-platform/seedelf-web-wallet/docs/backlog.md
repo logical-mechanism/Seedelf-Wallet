@@ -238,7 +238,8 @@ From chunks 54 and 55 ([archive/plans/](archive/plans/)) and [chunk 56](plans/ch
 
 From the headless run on Musashi (1.7.0's item 8). Its branch, `web-wallet/leios-musashi`, stays unmerged, with the harness and the record.
 
-- ⬜ **Dijkstra refuses the wallet's script transactions as core builds them:** redeemers as a list, where protocol version 12 takes only a map, and certificate 0 for a pool's launch. A Pallas update, then a CLI and a web wallet release, much later (the owner, 2026-10-28); core's zero-withdrawal patch and `uplc` move with it.
+- ⬜ **Dijkstra refuses the wallet's script transactions as core builds them:** redeemers as a list, where protocol version 12 takes only a map, and certificate 0 for a pool's launch. Planned as chunk 61 ([its plan](plans/chunk-61-dijkstra.md)), with Lovejoin's zero withdrawal from version 12: core writes the map itself, then a CLI and a web wallet release before mainnet's fork.
+- ⬜ **A Pallas bump past 0.35**, and `uplc`'s with it: chunk 61 writes Dijkstra's map in core so neither has to move first. Pallas 0.35 can't read a Dijkstra block, nor a Dijkstra transaction that uses its new fields.
 - ⬜ **What Leios would change in the wallet:** a chain's window in flight could be the whole chain; core's fee doesn't count Dijkstra's reference-input fees, and holds as Conway's constants what Dijkstra makes parameters; `cbor.ts` refuses Dijkstra's three-element transaction from a site; and a body field Dijkstra adds goes unnamed in the signing prompt, where Transaction details lists it as a field it can't name.
 
 ## The CLI
