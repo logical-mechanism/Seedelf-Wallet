@@ -4,25 +4,9 @@
 
 import init, { attachWitnesses, buildPayment, readUtxos } from "../../wasm/pkg/seedelf_pay_wasm.js";
 import type { ContractRow } from "./data";
+import { once } from "./load";
 
-/** One of the page's own files didn't load: its WebAssembly, or the token registry's decimals (lib/decimals.ts). */
-export class NotLoaded extends Error {}
-
-/**
- * A file of the page's, loaded once: `load`'s promise is kept only while it holds. A load that failed (a moment
- * offline, the host answering an error) is tried again by the next call, as the wallet's own loader does
- * (background/wasm.ts); kept, every later Connect failed until a reload, and the wallet was named for it.
- */
-export function once<T>(load: () => Promise<T>): () => Promise<T> {
-  let kept: Promise<T> | undefined;
-  return () =>
-    (kept ??= load().catch((e: unknown) => {
-      kept = undefined;
-      throw new NotLoaded(e instanceof Error ? e.message : String(e));
-    }));
-}
-
-/** The module, loaded once. */
+/** The module, loaded once (lib/load.ts): a load that failed is tried again by the next Connect. */
 export const loaded: () => Promise<unknown> = once(() => init());
 
 /** A UTxO as the builders take it (seedelf-koios `UtxoResponse`). */

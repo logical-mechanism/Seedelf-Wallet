@@ -9,7 +9,7 @@
 import { t } from "../../extension/src/i18n";
 import { pt } from "./i18n";
 import { ServerDown } from "./lib/data";
-import { NotLoaded } from "./lib/wasm";
+import { NotLoaded } from "./lib/load";
 
 /** The payer's wallet rejected a call the page made of it: `message` is the wallet's own words. */
 export class WalletFailed extends Error {}

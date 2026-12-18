@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { registry, withDecimals } from "../src/lib/decimals";
-import { NotLoaded, once, type Utxos } from "../src/lib/wasm";
+import { withDecimals, type Registry } from "../src/lib/decimals";
+import type { Utxos } from "../src/lib/wasm";
 
-const FILE = JSON.parse(readFileSync(new URL("../../../../seedelf-data/api/data/token-decimals.json", import.meta.url), "utf8")) as Record<string, number>;
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+/** The file the page fetches: the data layer's own, which the page's build takes as one of its files. */
+const FILE = JSON.parse(read("../../../../seedelf-data/api/data/token-decimals.json")) as Registry;
 // MIN (Minswap): 6 in the registry, as the data layer's own test of the file has it.
 const MIN = { policy_id: "29d222ce763455e3d7a09a665ce554f00ac89d2e99a1a83d267170c6", asset_name: "4d494e" };
 const UNLISTED = { policy_id: "f".repeat(56), asset_name: "00" };
@@ -17,41 +19,37 @@ const utxos = (): Utxos => ({
 });
 
 describe("the token registry's decimals", () => {
-  it("are the file the data layer builds in, whole", async () => {
-    const decimals = await registry();
-    expect(decimals).toEqual(FILE);
-    expect(Object.keys(decimals).length).toBeGreaterThan(1_000);
-    expect(decimals[`${MIN.policy_id}${MIN.asset_name}`]).toBe(6);
+  it("are the file the data layer builds in, fetched as one of the page's own files and never imported", () => {
+    expect(Object.keys(FILE).length).toBeGreaterThan(1_000);
+    expect(FILE[`${MIN.policy_id}${MIN.asset_name}`]).toBe(6);
+    // Every key a policy and a name with nothing between, every value a count of places: what `withDecimals` reads.
+    for (const [unit, decimals] of Object.entries(FILE)) {
+      expect(unit, unit).toMatch(/^[0-9a-f]{56}(?:[0-9a-f]{2}){0,32}$/);
+      expect(Number.isInteger(decimals) && decimals > 0 && decimals <= 19, unit).toBe(true);
+    }
+    // By its address: a module whose load failed can stay failed in a browser, where a fetch is made again.
+    expect(read("../src/lib/decimals.ts")).toContain('from "../../../../../seedelf-data/api/data/token-decimals.json?url"');
   });
 
-  it("go into a mainnet wallet's rows as a row of the data layer's carries them, and nothing else changes", async () => {
-    const read = withDecimals(utxos(), "mainnet", await registry());
-    expect(read.rows[0]!.asset_list).toEqual([
+  it("go into a mainnet wallet's rows as a row of the data layer's carries them, and nothing else changes", () => {
+    const got = withDecimals(utxos(), "mainnet", FILE);
+    expect(got.rows[0]!.asset_list).toEqual([
       { ...MIN, quantity: "5", decimals: 6 },
       { ...UNLISTED, quantity: "7", decimals: 0 },
     ]);
-    expect(read.rows[1]).toEqual(utxos().rows[1]);
-    expect([read.leftOut, read.unread]).toEqual([1, 2]);
+    expect(got.rows[1]).toEqual(utxos().rows[1]);
+    expect([got.leftOut, got.unread]).toEqual([1, 2]);
   });
 
-  it("are mainnet's alone: a preprod token with a mainnet token's name has none", async () => {
-    const read = withDecimals(utxos(), "preprod", await registry());
-    expect(read.rows[0]!.asset_list!.map((a) => a.decimals)).toEqual([0, 0]);
+  it("are mainnet's alone: a preprod token with a mainnet token's name has none", () => {
+    expect(withDecimals(utxos(), "preprod", FILE).rows[0]!.asset_list!.map((a) => a.decimals)).toEqual([0, 0]);
   });
-});
 
-// Kept, a failed load failed every later Connect until a reload, and the wallet was named for it.
-describe("a file of the page's", () => {
-  it("is loaded once while that holds, and again after a load that failed", async () => {
-    let calls = 0;
-    const load = once(async () => {
-      calls += 1;
-      if (calls === 1) throw new TypeError("Failed to fetch");
-      return calls;
-    });
-    await expect(load()).rejects.toBeInstanceOf(NotLoaded);
-    await expect(load()).resolves.toBe(2);
-    await expect(load()).resolves.toBe(2);
-    expect(calls).toBe(2);
+  it("count only whole places: anything else a file held is none", () => {
+    const unit = `${MIN.policy_id}${MIN.asset_name}`;
+    for (const odd of [-1, 1.5, "6", null, Number.NaN]) {
+      const got = withDecimals(utxos(), "mainnet", { [unit]: odd } as unknown as Registry);
+      expect(got.rows[0]!.asset_list![0]!.decimals, String(odd)).toBe(0);
+    }
   });
 });

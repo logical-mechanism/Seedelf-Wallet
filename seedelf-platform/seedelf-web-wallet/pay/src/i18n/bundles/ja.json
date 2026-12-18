@@ -144,7 +144,7 @@
   "tx.proposal.updateCommittee": "委員会の変更",
   "worker.noAnswer": "ウォレットのバックグラウンドサービスが応答しませんでした。",
   "worker.parts.tooLarge": "1 件のトランザクションに収まる量を超えています。一度に送るトークンか宛先の数を減らしてください。",
-  "pay.ada.warn.over": "ウォレットの保有量 ({{amount}}) より多くの ADA です。",
+  "pay.ada.warn.over": "このページがウォレットから使えるのは {{amount}} までです。",
   "pay.back": "戻る",
   "pay.cantBuild": "この支払いを作成できませんでした: {{why}}",
   "pay.declined": "{{name}} が署名しなかったため、何も送られていません。",
@@ -210,5 +210,6 @@
   "pay.wallet.unreadable_one": "UTxO のうち {{count}} 個はここでは読み取れないため、除外しています。",
   "pay.wallet.unreadable_other": "UTxO のうち {{count}} 個はここでは読み取れないため、除外しています。",
   "pay.warn.checkName": "各 Seedelf の名前全体を、支払う相手と確認してください。リンクには誰の名前でも入れられます。",
-  "pay.warn.maybeSent": "{{name}} は署名しましたが、送信を確認できませんでした。もう一度支払う前に、このトランザクションを確認してください。ウォレットの応答: {{why}}"
+  "pay.warn.maybeSent": "{{name}} は署名しましたが、送信を確認できませんでした。もう一度支払う前に、このトランザクションを確認してください。ウォレットの応答: {{why}}",
+  "pay.warn.maybeSentBefore": "ここで署名した支払いは、すでに送信されている可能性があります。もう一度支払う前に確認してください。"
 }

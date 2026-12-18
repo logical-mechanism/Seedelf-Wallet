@@ -316,9 +316,9 @@ const lovelaceOf = (ada: string): bigint => {
 const adaOf = (lovelace: bigint): string => `${lovelace / 1_000_000n}.${(lovelace % 1_000_000n).toString().padStart(6, "0")}`;
 
 /**
- * Asks for more ADA than the wallet holds, then for all it holds but a little, and reviews that: `words` is the
- * language the page is in. The first is said at once and Review waits; the second fits, and its fee and what must
- * stay don't, which only the builder can tell.
+ * Asks for more ADA than the wallet holds, then for all it holds but a little, and reviews each: `words` is the
+ * language the page is in. The first is said at once, with what the page can spend; the second fits, and its fee
+ * and what must stay don't, which only the builder can tell. Either way the builder's refusal is the page's words.
  */
 async function asksTooMuch(page: Page, words: Record<string, string>): Promise<void> {
   await fakeServer(page);
@@ -329,13 +329,16 @@ async function asksTooMuch(page: Page, words: Record<string, string>): Promise<v
   await amount.fill("40000000");
   const over = page.getByTestId("ada-over");
   await expect(over).toContainText(words["pay.ada.warn.over"]!.split("{{amount}}")[0]!.trim());
-  await expect(page.getByTestId("review-button")).toBeDisabled();
-  // What it holds, from the note: "…: 1,234.5 ₳."
+  // What it can spend, from the note: "…: 1,234.5 ₳."
   const held = lovelaceOf(/([\d,]+(?:\.\d+)?)\s*₳/.exec(await over.innerText())![1]!);
   expect(held).toBeGreaterThan(5_000_000n);
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("form-problem")).toHaveText(words["pay.short.ada"]!);
+  await expect(over).toBeVisible();
 
   await amount.fill(adaOf(held - 50_000n));
   await expect(over).toHaveCount(0);
+  await expect(page.getByTestId("form-problem")).toHaveCount(0);
   await page.getByTestId("review-button").click();
   await expect(page.getByTestId("form-problem")).toHaveText(words["pay.short.ada"]!);
   await expect(page.getByTestId("review")).toHaveCount(0);
@@ -355,6 +358,39 @@ test.describe("in Spanish", () => {
     await asksTooMuch(page, SPANISH);
     await expect(page.getByTestId("form-problem")).not.toContainText("Not enough ADA");
   });
+});
+
+// The note of more ADA than the wallet holds is from what it held at Connect, and the wallet is read again only at
+// Review: were Review to wait on the note, a wallet topped up since could never be read again.
+test("reads the wallet again at review, however little it held at connect", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page, {
+    utxos: [utxo(CHANGE, { index: 0, lovelace: 5_000_000 })],
+    later: { utxos: [utxo(CHANGE, { index: 0, lovelace: 5_000_000 }), utxo(CHANGE, { index: 1, lovelace: 20_000_000 })] },
+  });
+  await page.goto(`./#to=${TEST_NAME}&ada=8&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await expect(page.getByTestId("ada-over")).toContainText("5 ₳");
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("review-0")).toContainText("8 ₳");
+  // Back on the form, the note is gone: it holds 25 ₳ now.
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByTestId("ada-over")).toHaveCount(0);
+});
+
+// What a review said was about the wallet as it was: it stayed up through the Disconnect and Connect it asked for.
+test("takes a review's refusal down when the wallet is disconnected", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page, { utxos: [utxo(CHANGE, { index: 0, lovelace: 5_000_000 })] });
+  await page.goto(`./#to=${TEST_NAME}&ada=4.99&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("form-problem")).toHaveText(WORDS["pay.short.ada"]!);
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.getByTestId("form-problem")).toHaveCount(0);
+  await page.getByTestId("connect-demo").click();
+  await expect(page.getByTestId("wallet-connected")).toHaveText("Demo on Preprod");
+  await expect(page.getByTestId("form-problem")).toHaveCount(0);
 });
 
 // The names were read once a network, and Try again showed only after a read that failed: a Seedelf made since
@@ -396,21 +432,90 @@ test("says a payment may have gone out when the wallet signs it and then can't s
   expect(wallet.signed[1]).toBe(wallet.signed[0]);
 });
 
+// Back from that review left nothing of it: the form, and the review of another payment built next, said nothing of
+// a payment that may already have gone out.
+test("keeps saying a payment may have gone out, on the form and on the next review, until one is sent", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page, { submitError: { code: 2, info: "timed out" }, submitFails: 1 });
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("pay").click();
+  const first = await page.getByTestId("maybe-sent-tx").innerText();
+  // Its own review says it once, where it shows the id.
+  await expect(page.getByTestId("maybe-sent-before")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Back" }).click();
+  const before = page.getByTestId("maybe-sent-before");
+  await expect(before).toContainText("A payment you signed here may already have gone out. Check it before you pay again.");
+  await expect(before.getByRole("link")).toHaveAttribute("href", `https://preprod.cardanoscan.io/transaction/${first}`);
+  // Another payment, built anew: its review says it too.
+  await page.getByTestId("review-button").click();
+  await expect(page.getByTestId("review")).toBeVisible();
+  await expect(before.getByRole("link")).toHaveAttribute("href", `https://preprod.cardanoscan.io/transaction/${first}`);
+  await page.getByTestId("pay").click();
+  await expect(page.getByTestId("paid")).toBeVisible();
+  await expect(page.getByTestId("paid-tx")).not.toHaveText(first);
+  // Sent: the doubt ends with it.
+  await page.getByRole("button", { name: "Pay again" }).click();
+  await expect(page.getByTestId("name-0")).toHaveValue("");
+  await expect(before).toHaveCount(0);
+});
+
+// A new link loads the page again, and did whatever the page was doing: from under a payment that may have gone
+// out, its id went with it; from under one the wallet was sending, the payer never saw Paid.
+test("doesn't load again from under a payment that may have gone out, until its screen is left", async ({ page }) => {
+  await fakeServer(page);
+  await fakeWallet(page, { submitError: { code: 2, info: "timed out" } });
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("pay").click();
+  const id = await page.getByTestId("maybe-sent-tx").innerText();
+
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `to=${ALICE}&ada=3&network=preprod`);
+  // Still there a moment on, where the form would have been back at once.
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId("maybe-sent-tx")).toHaveText(id);
+  // Left: the page reads the link the address bar shows.
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByTestId("name-0")).toHaveValue(ALICE);
+  await expect(page.getByTestId("recipient-0").getByRole("textbox", { name: "Amount" })).toHaveValue("3");
+});
+
 // A failed load of the WebAssembly was kept: every Connect after it failed until the page was loaded again, each
 // naming the wallet for it, "Demo didn't connect: Failed to fetch".
 test("loads its own files again after a load that failed, and doesn't name the wallet for it", async ({ page }) => {
   await fakeServer(page);
   await fakeWallet(page);
-  let offline = true;
-  await page.route("**/*.wasm", (route) => (offline ? route.abort() : route.continue()));
+  // Its two files that load at Connect, together: the WebAssembly, and the token registry's decimals.
+  const asked = { wasm: 0, decimals: 0 };
+  let failing: Array<"wasm" | "decimals"> = [];
+  await page.route("**/*.wasm", (route) => {
+    asked.wasm += 1;
+    return failing.includes("wasm") ? route.abort() : route.continue();
+  });
+  await page.route("**/token-decimals*", (route) => {
+    asked.decimals += 1;
+    return failing.includes("decimals") ? route.abort() : route.continue();
+  });
   await page.goto("./");
-  await page.getByTestId("connect-demo").click();
-  await expect(page.getByTestId("wallet-problem")).toHaveText("The page didn't finish loading. Check your connection, then try again.");
-  await expect(page.getByTestId("wallet-problem")).not.toContainText("Demo");
-  offline = false;
+  // Neither loads; then the WebAssembly does and the decimals still don't.
+  for (const down of [["wasm", "decimals"], ["decimals"]] as const) {
+    failing = [...down];
+    await page.getByTestId("connect-demo").click();
+    await expect(page.getByTestId("wallet-problem")).toHaveText("The page didn't finish loading. Check your connection, then try again.");
+    await expect(page.getByTestId("wallet-problem")).not.toContainText("Demo");
+    await expect(page.getByTestId("connect-demo")).toBeEnabled();
+  }
+  failing = [];
   await page.getByTestId("connect-demo").click();
   await expect(page.getByTestId("wallet-connected")).toHaveText("Demo on Preprod");
   await expect(page.getByTestId("wallet-problem")).toHaveCount(0);
+  // Each asked for again after it failed, and not once it had loaded: the WebAssembly twice, the decimals three times.
+  expect(asked).toEqual({ wasm: 2, decimals: 3 });
 });
 
 // One UTxO the page can't read failed the whole wallet, at Connect and at every Review: and anyone can send one.

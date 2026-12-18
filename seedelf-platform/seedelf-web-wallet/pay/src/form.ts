@@ -85,9 +85,9 @@ export function unitsOf(held: readonly TokenAmount[]): Record<string, number> {
 }
 
 /**
- * Why the rows together ask for more ADA than the wallet's spendable UTxOs hold, when they do. The builder decides
- * exactly, with the fee and what must stay; this catches the plain case before Review, as the wallet's forms do, in
- * words of the page's own where the builder's refusal is core's English.
+ * What the page can spend, said when the rows together ask for more ADA than the wallet's spendable UTxOs hold: the
+ * plain case, before Review, as the wallet's forms say it. The builder decides exactly, with the fee and what must
+ * stay. Said, and never what Review waits on (App.tsx): it's from the wallet as it was when last read.
  */
 export function overAda(checks: readonly RowCheck[], utxos: readonly UtxoRow[]): string | undefined {
   const asked = checks.reduce((sum, c) => sum + BigInt(c.lovelace ?? "0"), 0n);

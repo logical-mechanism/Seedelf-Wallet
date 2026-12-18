@@ -77,12 +77,14 @@ export interface FakeWallet {
   signError?: { code: number; info: string };
   /** CIP-30's `TxSendError`: `submitTx` rejects with it, whatever became of the transaction. */
   submitError?: { code: number; info: string };
+  /** How many submits reject with `submitError` before one goes through: all of them, unless told. */
+  submitFails?: number;
 }
 
 /** A browser wallet called "Demo" (or `name`), at `window.cardano.demo`. What it's asked to sign and submit is kept on `window.__wallet`. */
 export async function fakeWallet(page: Page, wallet: FakeWallet = {}): Promise<void> {
   await page.addInitScript(
-    ({ name, networkId, utxos, later, signError, submitError, witnesses, change }) => {
+    ({ name, networkId, utxos, later, signError, submitError, submitFails, witnesses, change }) => {
       const seen = { signed: [] as string[], submitted: [] as string[] };
       (window as unknown as { __wallet: typeof seen }).__wallet = seen;
       const asked = { utxos: 0, change: 0 };
@@ -97,7 +99,7 @@ export async function fakeWallet(page: Page, wallet: FakeWallet = {}): Promise<v
         },
         submitTx: async (tx: string) => {
           seen.submitted.push(tx);
-          if (submitError) throw submitError;
+          if (submitError && seen.submitted.length <= (submitFails ?? Infinity)) throw submitError;
           return "submitted";
         },
       };
@@ -113,6 +115,7 @@ export async function fakeWallet(page: Page, wallet: FakeWallet = {}): Promise<v
       later: wallet.later,
       signError: wallet.signError,
       submitError: wallet.submitError,
+      submitFails: wallet.submitFails,
       witnesses: WITNESSES,
       change: wallet.networkId === 1 ? MAINNET_CHANGE : CHANGE,
     },

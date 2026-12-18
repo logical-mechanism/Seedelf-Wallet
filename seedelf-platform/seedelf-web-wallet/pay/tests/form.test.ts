@@ -69,7 +69,7 @@ describe("the form's rows", () => {
     expect(overAda(asks("1.5", "2.5"), two)).toBeUndefined();
     expect(overAda(asks("4"), two)).toBeUndefined();
     // `adaText` keeps the amount and its ₳ on one line, with a no-break space.
-    expect(overAda(asks("2.5", "1.6"), two)).toBe(`That's more ADA than the wallet holds: ${adaText("4000000")}.`);
+    expect(overAda(asks("2.5", "1.6"), two)).toBe(`This page can spend at most ${adaText("4000000")} from the wallet.`);
     // A box not yet a number asks for nothing here: the row itself says what's wrong with it.
     expect(overAda(asks("abc", "4"), two)).toBeUndefined();
   });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ServerDown } from "../src/lib/data";
-import { NotLoaded } from "../src/lib/wasm";
+import { NotLoaded } from "../src/lib/load";
 import { WalletFailed, whyNot } from "../src/refusal";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");

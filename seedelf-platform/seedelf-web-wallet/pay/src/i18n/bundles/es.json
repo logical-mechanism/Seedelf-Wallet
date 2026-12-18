@@ -155,7 +155,7 @@
   "tx.proposal.updateCommittee": "un cambio en el comité",
   "worker.noAnswer": "El servicio en segundo plano de la billetera no respondió.",
   "worker.parts.tooLarge": "Eso es más de lo que cabe en una transacción. Envía menos tokens, o paga a menos destinatarios, de una vez.",
-  "pay.ada.warn.over": "Es más ADA de lo que tiene la billetera: {{amount}}.",
+  "pay.ada.warn.over": "Esta página puede gastar como máximo {{amount}} de la billetera.",
   "pay.back": "Atrás",
   "pay.cantBuild": "No se pudo preparar este pago: {{why}}",
   "pay.declined": "{{name}} no lo firmó, así que no se envió nada.",
@@ -221,5 +221,6 @@
   "pay.wallet.unreadable_one": "{{count}} de sus UTxOs no se puede leer aquí, así que se deja fuera.",
   "pay.wallet.unreadable_other": "{{count}} de sus UTxOs no se pueden leer aquí, así que se dejan fuera.",
   "pay.warn.checkName": "Comprueba cada nombre completo con la persona a la que pagas: un enlace puede llevar el de cualquiera.",
-  "pay.warn.maybeSent": "{{name}} lo firmó, pero no pudo confirmar que se enviara. Comprueba esta transacción antes de volver a pagar. Dijo: {{why}}"
+  "pay.warn.maybeSent": "{{name}} lo firmó, pero no pudo confirmar que se enviara. Comprueba esta transacción antes de volver a pagar. Dijo: {{why}}",
+  "pay.warn.maybeSentBefore": "Es posible que un pago que firmaste aquí ya se haya enviado. Compruébalo antes de volver a pagar."
 }

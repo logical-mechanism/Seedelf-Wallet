@@ -155,7 +155,7 @@
   "tx.proposal.updateCommittee": "a change to the committee",
   "worker.noAnswer": "The wallet's background service didn't answer.",
   "worker.parts.tooLarge": "That's more than one transaction can hold. Send fewer tokens, or pay fewer recipients, at once.",
-  "pay.ada.warn.over": "That's more ADA than the wallet holds: {{amount}}.",
+  "pay.ada.warn.over": "This page can spend at most {{amount}} from the wallet.",
   "pay.back": "Back",
   "pay.cantBuild": "This payment couldn't be built: {{why}}",
   "pay.declined": "{{name}} didn't sign, so nothing was sent.",
@@ -221,5 +221,6 @@
   "pay.wallet.unreadable_one": "{{count}} of its UTxOs can't be read here, so it's left out.",
   "pay.wallet.unreadable_other": "{{count}} of its UTxOs can't be read here, so they're left out.",
   "pay.warn.checkName": "Check each whole name with the person you're paying: a link can carry anyone's.",
-  "pay.warn.maybeSent": "{{name}} signed it but couldn't confirm it was sent. Check this transaction before you pay again. It said: {{why}}"
+  "pay.warn.maybeSent": "{{name}} signed it but couldn't confirm it was sent. Check this transaction before you pay again. It said: {{why}}",
+  "pay.warn.maybeSentBefore": "A payment you signed here may already have gone out. Check it before you pay again."
 }
