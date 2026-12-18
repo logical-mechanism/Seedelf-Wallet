@@ -29,7 +29,7 @@ If a word here is new, *The words on the screens*, just below, explains it.
 - **The public account** is an ordinary Cardano account, the kind every Cardano wallet has. A recovery phrase can have several.
 - **The private balance** is your money in Seedelf, the stealth wallet contract, where no UTxO says who owns it. There's one for the whole phrase.
 - **Make private** moves money from the public account into the private balance. **Make public** pays from the private balance to any Cardano address. **Send** pays from either side.
-- **A Seedelf** is an NFT that works like an ADA Handle for your private balance: give out its name, and anyone using Seedelf Wallet or the CLI can pay it without the payment showing it's yours. A payment to it sits under a *register*, a fresh, random-looking form of its owner's public key that people reading the chain can't link back to them.
+- **A Seedelf** is an NFT that works like an ADA Handle for your private balance: give out its name, and anyone using Seedelf Wallet or the CLI, or another browser wallet through the pay page, can pay it without the payment showing it's yours. A payment to it sits under a *register*, a fresh, random-looking form of its owner's public key that people reading the chain can't link back to them.
 - **A private session** is a one-time account, funded from the private balance, that a swap or a connected site uses as an ordinary wallet, and whose money comes back into the private balance afterwards.
 - **Lovejoin** is a mixer on Cardano. It keeps pools of *boxes*, UTxOs that each hold the same amount, and the wallet can send your money through a pool so that each box comes out mixed with other people's: at the default settings, one of at most 9, and often fewer (*Lovejoin*, below). **Bootstrap** puts boxes in a pool unmixed, for other people to mix theirs with.
 - **Collateral** is a UTxO that a transaction running a script must put up, which the network takes if the script fails. **giveme.my** is a collateral service that lends its own to private spends, so no collateral of yours appears in them. Settings, Collateral can put up your public account's instead, which then appears in every private spend.
@@ -132,6 +132,15 @@ A Seedelf is linked to whatever pays for it.
 - **It's an ordinary Cardano payment:** anyone can see it came from the account, and so from whoever funded it. The Send form says so, and that paying from the private balance instead avoids the link.
 - **To someone's Seedelf,** it looks like Make private from outside: the account paid into the wallet contract, under a fresh re-randomization of the recipient's register, so nothing on chain says whose Seedelf it is. The recipient can see it came from your account. The form says both.
 - **To your own Seedelf,** it is a Make private, beside the other recipients: the money goes into your private balance, linked to the account as Make private's is, and the wallet notes it as made private from that account (*Co-spending*), never as money someone paid you. The form and the review say it's yours.
+
+### Paid through the pay page
+
+The pay page lets anyone pay Seedelfs from their own browser wallet, in one transaction ([its README](../pay/README.md)). **Copy pay link**, on Receive privately, copies a link to it with the Seedelf's whole name in it.
+
+- **To the chain, it's an ordinary payment from the payer's wallet,** as *Sending from the public account* is: their inputs, their change and each amount, into the wallet contract under a fresh re-randomization of the recipient's register, so nothing on chain says which Seedelf. The payer knows which output they made, as any payer does (*Co-spending*).
+- **A pay link is the name, shared:** whoever has it learns what the name tells them. The name sits after the `#`, which a browser never sends, so GitHub, which hosts the page, sees the visitor's IP address and that the page was opened, never which Seedelf.
+- **The data layer answers the page,** on both networks: every Seedelf's name with the UTxO holding it, and the protocol parameters, the same for every visitor. The page finds the Seedelf on the payer's device, reads their UTxOs from their wallet and submits through it. So the data layer sees the payer's IP address and that the page was used, never which Seedelf or the payer's addresses. On preprod the data layer reads Koios itself: Koios sees nothing of the visitor.
+- **The page keeps nothing:** no cookie, nothing in the browser. Copying the link in the wallet asks no one.
 
 ### Removing a Seedelf
 

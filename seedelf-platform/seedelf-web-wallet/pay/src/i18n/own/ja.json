@@ -17,7 +17,7 @@
   "pay.tokens.remove": "{{label}} を削除",
   "pay.tokens.warn.overAll": "合わせると、ウォレットの保有量 ({{amount}}) より多くの {{label}} を送ることになります。",
   "pay.wallet.heading": "支払い元",
-  "pay.wallet.none": "ブラウザーのウォレットが見つかりません。Lace や Eternl などをインストールしてから、このページを再読み込みしてください。",
+  "pay.wallet.none": "ブラウザのウォレットが見つかりません。Lace や Eternl などをインストールしてから、このページを再読み込みしてください。",
   "pay.wallet.connect": "{{name}} を接続",
   "pay.wallet.connecting": "{{name}} を待っています…",
   "pay.wallet.refused": "{{name}} は接続しませんでした: {{why}}",

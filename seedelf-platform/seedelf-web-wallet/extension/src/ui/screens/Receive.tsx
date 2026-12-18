@@ -16,9 +16,14 @@
 // opened to copy a name (RX-2). The public one's note that anyone can watch
 // the address is a warning, amber, not the teal of a reassurance, and links to
 // the Seedelfs' names it suggests instead (RX-4).
+//
+// Chunk 60: every other browser wallet can pay a Seedelf too, through the pay
+// page, so the first line says so, and each card copies its pay link: the page's
+// address with the whole name after the `#` (shared/pay-link.ts).
 
 import { useState } from "react";
 import { useT } from "../../i18n";
+import { PAY_PAGE, payLink } from "../../shared/pay-link";
 import type { Account, SeedelfInfo } from "../../shared/rpc";
 import { useAccounts } from "../accounts";
 import { Callout } from "../components/Callout";
@@ -26,6 +31,7 @@ import { CopyButton } from "../components/CopyButton";
 import { CopyField } from "../components/CopyField";
 import { QrCode } from "../components/QrCode";
 import { Screen } from "../components/Screen";
+import { useNetwork } from "../network";
 import { useAmounts } from "../preferences";
 
 export function Receive({
@@ -193,8 +199,9 @@ export function ReceiveSeedelf({
 /**
  * One Seedelf: its whole name first, as the thing to share, with Copy and a QR
  * code; then its tag, said to be public and anyone's to choose, and the ADA
- * locked with it; Remove last, behind Manage, with what it does. With several,
- * each QR code waits for its button.
+ * locked with it; its pay link, for any other browser wallet; Remove last,
+ * behind Manage, with what it does. With several, each QR code waits for its
+ * button.
  */
 function SeedelfCard({
   seedelf: s,
@@ -209,6 +216,7 @@ function SeedelfCard({
 }) {
   const t = useT();
   const amounts = useAmounts();
+  const network = useNetwork();
   const [qr, setQr] = useState(only);
   const tag = s.label ?? t("receive.seedelfs.thisOne");
   return (
@@ -232,13 +240,18 @@ function SeedelfCard({
           ? t("receive.seedelfs.depositTokens", { amount: amounts.ada(s.lovelace), count: s.tokens.length })
           : t("receive.seedelfs.deposit", { amount: amounts.ada(s.lovelace) })}
       </p>
-      {!only && (
-        <div className="receive-card__actions">
+      <div className="receive-card__actions">
+        <CopyButton
+          value={payLink(PAY_PAGE, { to: s.assetName, network })}
+          label={t("receive.seedelfs.copyPayLink", { tag })}
+          what={t("receive.seedelfs.payLink")}
+        />
+        {!only && (
           <button type="button" className="link" aria-expanded={qr} onClick={() => setQr(!qr)}>
             {t(qr ? "receive.seedelfs.hideQr" : "receive.seedelfs.showQr")}
           </button>
-        </div>
-      )}
+        )}
+      </div>
       {/* Behind Manage: a screen opened to copy a name had its removal one tap from Copy (RX-2). Why it can't be
           pressed while a transaction confirms is said here, not only in a tooltip (HM-3). */}
       <details className="disclosure" data-testid={`seedelf-manage-${s.assetName}`}>

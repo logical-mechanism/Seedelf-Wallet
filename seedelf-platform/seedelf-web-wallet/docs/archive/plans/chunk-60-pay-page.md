@@ -1,6 +1,6 @@
 # Chunk 60 · Pay a Seedelf from any wallet
 
-**Status: 🚧 started.** Written 2026-12-15 at the owner's ask; the owner answered its calls the same day, and 60a began on a branch from #464's. This plan lands on its own branch, `web-wallet/pay-page-plan` from `main`. Each step gets its own branch, `web-wallet/pay-page-<step>`, and its own PR into `main`.
+**Status: ✅ done.** Written 2026-12-15 at the owner's ask; the owner answered its calls the same day. Live on preprod since 2026-12-16 and on mainnet since 2026-12-17. What its PRs did is under *The record*, at the end; what still holds is in the design docs and [pay/README.md](../../../pay/README.md).
 
 **What the owner asked (2026-12-15):**
 - The page: "this means we can make it look really nice as the cli is just a thrown together mess to force cli to work. Very simple too but fits our branding and style. It just does a single thing. Allows anyway to connect and pay one or many seedelfs in a single transaction. Honestly most of the code is already written since we have something like that in the web wallet anyway."
@@ -45,7 +45,7 @@ Screen text stays short: a button and one short line. Details go in the page's R
 | A UTxO as CIP-30's `TransactionUnspentOutput` | `cip30.rs`: `utxo_cbor` (341), which writes the wallet's UTxOs for sites | The page needs the reverse, new in 60a; `utxo_cbor` is its round-trip test |
 | Finding a Seedelf without telling a server which: read every row at the contract, find the name on the device | `extension/src/background/contract-scan.ts`: `readKoiosView` (150); `transfer.ts`: `seedelfUtxo` (194) | The same read, from the page, through Koios |
 | A name's rules: the whole name, its tag, the spaces a page wouldn't draw | `extension/src/shared/seedelf-name.ts` | Imported (see *The look and the words*) |
-| The look: navy `#011833`, teal `#00c4bc`, the dark surfaces, Inter | `extension/src/ui/styles.css`'s `:root` tokens and `@font-face` rules, `extension/public/fonts/`, [brand/](../../brand/README.md) | Read from `styles.css` at the page's build (60b) |
+| The look: navy `#011833`, teal `#00c4bc`, the dark surfaces, Inter | `extension/src/ui/styles.css`'s `:root` tokens and `@font-face` rules, `extension/public/fonts/`, [brand/](../../../brand/README.md) | Read from `styles.css` at the page's build (60b) |
 
 What the page can't take as it is [code]:
 - **The wallet's WebAssembly module is 4 MB** (`wasm/pkg/seedelf_wasm_bg.wasm`, 4,047,019 bytes), with Messages, Lovejoin and the script evaluator in it. A module exports every `#[wasm_bindgen]` item it links, a dependency's too, so 60a put the wallet's exports behind a `bindings` feature, on by default, and the page's own small crate depends on `seedelf-wasm` without it.
@@ -116,7 +116,7 @@ What the page can't take as it is [code]:
 | Koios, on preprod | That the data layer read the contract. Nothing of the visitor |
 | The payer's wallet | The transaction it signs, as for any site |
 | Anyone reading the chain | The payer's inputs and change, and an amount into the contract under a fresh register. Not which Seedelf |
-| The payer | Which output they made, so they can see when it's spent, as with any payment to a Seedelf ([privacy.md](../privacy.md)) |
+| The payer | Which output they made, so they can see when it's spent, as with any payment to a Seedelf ([privacy.md](../../privacy.md)) |
 
 The page sets no cookie and keeps nothing in the browser. It isn't the extension, so the privacy policy doesn't cover it today (call 4).
 
@@ -125,7 +125,7 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
 - **A Content Security Policy in a meta tag**, since GitHub Pages can't send headers: scripts and WebAssembly from the page's own origin (`'wasm-unsafe-eval'`), `connect-src` the data layer's server alone, `img-src` the page and `data:` (the wallets' icons), no inline script.
 - **It refuses to run inside a frame.** The check is in script, since `frame-ancestors` doesn't work from a meta tag.
 - **One address, linked from the wallet and the website only.** Anyone can copy an open-source page; the defence is that the real one is always reached the same way.
-- **A deploy needs the owner** (60c): run by hand on `main` and approved on the `github-pages` environment, with third-party actions pinned by commit as [web-wallet.yml](../../../../.github/workflows/web-wallet.yml) pins them. The footer shows the deployed commit.
+- **A deploy needs the owner** (60c): run by hand on `main` and approved on the `github-pages` environment, with third-party actions pinned by commit as [web-wallet.yml](../../../../../.github/workflows/web-wallet.yml) pins them. The footer shows the deployed commit.
 
 ### Hosting and deploy
 
@@ -142,7 +142,7 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
 
 1. ✅ **The wallet's exports behind a feature** (a light review; PR #467, branch `web-wallet/pay-page-move`).
    - `lib.rs`'s export layer moved whole, in order, to `src/bindings.rs`: its lines 6973 to 8718, the start function and the imports only they used. `lib.rs` declares it behind `bindings`, a feature on by default, and re-exports it (`pub use bindings::*`), so every path the tests and the extension use stays. `pub mod api` stays on lines 35 to 6971, so no cite into it moves.
-   - [joint-security.md](../../../seedelf-messaging/docs/joint-security.md)'s cites into the exports now name `bindings.rs`, each checked to land on the same line of code (an old line N is now N − 6951). So do the comments and docs that put `Wiped`, `scrub_stack`, `SCRUB_DEPTH`, `messaging_network` or the start function in `lib.rs`, and chunk 59's map of the crate.
+   - [joint-security.md](../../../../seedelf-messaging/docs/joint-security.md)'s cites into the exports now name `bindings.rs`, each checked to land on the same line of code (an old line N is now N − 6951). So do the comments and docs that put `Wiped`, `scrub_stack`, `SCRUB_DEPTH`, `messaging_network` or the start function in `lib.rs`, and chunk 59's map of the crate.
    - **Why not the move into core this plan first chose** [code]: `attach_witnesses` brings its CBOR helpers, some of which the wallet's other readers share (`raw_item`, `at_end`, `raw_map`, `raw_vkeys`, `uses_set_tags`), and `recipient_register` takes the wallet's own `Chain`. Behind a feature, the page runs the wallet's own code, and nothing moves between crates.
    - Checked: the crate builds, and passes clippy with `-D warnings`, with the feature and without it, native and for wasm32; `cargo fmt` is clean.
 2. ✅ **The crate** (branch `web-wallet/pay-page-crate`, on #467).
@@ -196,7 +196,7 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
   2. Settings → Environments → `github-pages`: the owner as its required reviewer, with deployments from `main` alone. Make it if it isn't there: a run that names an environment that doesn't exist makes one with no reviewer, so this comes before the first run.
   3. Actions → *Pay page deploy* → Run workflow, on `main`, then approve the publish.
 
-### 60d ⬜ Live, preprod then mainnet
+### 60d ✅ Live, preprod then mainnet
 
 - **First, the page reads through the data layer** (one PR; branch `web-wallet/pay-page-data`). The deployed page couldn't read Koios (*Hosting and deploy*). What changed:
   - **seedelf-data:** `api/src/pay.rs`, two GET routes on each network, `/pay/v1/{network}/names` and `/params`. Mainnet's are the index's names answer and `epoch_params`' own. Preprod's are made from Koios's `tip`, `credential_utxos` and `epoch_params`: kept, sent up to 30 minutes old while Koios can't be read, within 600 requests a day (the relay keeps 4,000 of the public tier's 5,000), and resting after a 429. CORS (`edge::cors`) and the edge's refusal of a web page's requests let `https://logical-mechanism.github.io` read `/pay/v1/` and nothing else.
@@ -228,11 +228,18 @@ The page sets no cookie and keeps nothing in the browser. It isn't the extension
   2. The first mainnet payment, a small one to a Seedelf of the owner's. Claude makes none.
   3. Lace on preprod, when there's time.
 
-### 60e ⬜ The wallet's link, and the docs (one PR)
+### 60e ✅ The wallet's link, and the docs (one PR; branch `web-wallet/pay-page-docs`)
 
 - **Receive privately links the page** (call 5). Its line now reads "Only someone using Seedelf Wallet can pay this. Anyone else needs your public address." [code: flows.md's *Receive privately*]. It gets a *Copy pay link* beside the name. A changed translated value takes the i18n checks: the tests that read it, the reasons, back-translation.
 - **The docs:** `pay/README.md`; flows.md's *Receive privately*; privacy.md, from the table above; architecture.md (the crate, and the `bindings` feature); development.md (the build and the deploy); a line in the root README; SECURITY.md (call 6); the privacy policy, with a dated *Changes* entry (call 4), saying the data layer answers the page and sees a visitor's IP.
 - **The plan moves to the archive**, with what its PRs did.
+- **Done:**
+  - **Receive privately's cards each have Copy pay link** (`CopyButton`, beside Show QR code): the page's address, `PAY_PAGE`, with the whole name after the `#` and `&network=preprod` on preprod. The link's writer moved from the page into the wallet, `extension/src/shared/pay-link.ts`, and the page reads it from there, so the two can't drift; `pay/tests/link.test.ts` holds `PAY_PAGE`'s origin to the data layer's `pay::ORIGINS`, and fails when they part.
+  - **Its first line** now reads "Seedelf Wallet can pay this, and so can other browser wallets, with its pay link. Anyone else needs your public address." A critical key: its Spanish and Japanese were read back blind by a second model and recorded in `docs/i18n/verified-critical-*.json`, with no correction.
+  - **The page's Spanish now says *billetera*, and its Japanese ブラウザ,** the wallet's glossary words, where it said *monedero* and ブラウザー beside the wallet's own lines.
+  - **The page's footer links its own section of the privacy policy.**
+  - **Docs:** the page's README (its address, the policy, the bounty); flows.md's *Receive privately*; privacy.md's *Paid through the pay page*; architecture.md (the `bindings` feature, the page's crate, the module at 3.9 MB, 1,146 KB gzipped); development.md's *The pay page*; the root README; SECURITY.md (the page at the commit its footer shows; a copy elsewhere out of scope); the privacy policy's *The pay page*, with its dated *Changes* entry; two lines in the backlog.
+  - **Checked:** the Receive screen's two e2e tests, with the copied link read back from the clipboard; the extension's i18n and words tests (13 files, 245 tests); the page's Vitest (24) and its e2e on the preprod build (9, 2 skipped); the Receive screen looked at in the e2e's screenshot.
 
 ## Not in this chunk
 
@@ -267,7 +274,7 @@ All answered by the owner on 2026-12-15, in their words where quoted.
 ## Risks and unknowns
 
 - **Browser wallets read CIP-30 differently** [assumed]. 60d tries Eternl and Lace; others are fixed as they're reported.
-- **The page's module size** is 280 KB gzipped (60a). The extension's is 1,146 KB; architecture.md still says 982 KB, for 60e to correct.
+- **The page's module size** is 280 KB gzipped (60a). The extension's is 1,146 KB, which architecture.md now says (60e).
 - **Chunk 59 splits the wasm crate too.** 60a's first step moved the exports to `bindings.rs` and updated chunk 59's map to match: 59c now splits `bindings.rs`, under the same feature.
 - **GitHub's rule for Pages** (above).
 - **The data layer down:** the page can't find a Seedelf, and says so; on preprod, an answer up to 30 minutes old is sent while Koios can't be read. There's no fallback to Koios: a page can't read it.
@@ -281,4 +288,22 @@ All answered by the owner on 2026-12-15, in their words where quoted.
 3. Check for open work on the files, chunk 59's especially. If there is any, ask the owner.
 4. Build and test on two cores, then open the PR. Update this plan: the step's status, what was decided and what was measured.
 
-When the last step merges, what still holds moves into the design docs, and the plan moves to the archive, as [the plans README](README.md) says.
+When the last step merges, what still holds moves into the design docs, and the plan moves to the archive, as [the plans README](../../plans/README.md) says.
+
+## The record
+
+Merged in eleven PRs, 2026-12-16 and 17, and 60e's:
+
+- **#466** (`469c7d4b`): this plan.
+- **60a:** **#467** (`01335b8f`), the wallet's exports behind a default `bindings` feature; **#468** (`a0dc53cb`), `cip30::utxo_row`, `api::pay_seedelfs`, the crate `seedelf-pay-wasm` and `build.sh <Cargo.toml>` with its `exports.txt` guard. #468 also fixed `wasm_profile_test.rs`, which reads `build.sh`'s text: after changing that script, run seedelf-core's tests too.
+- **60b, #469** (`e65e64ec`): the page, running the wallet's own modules, with its own words bundles and the wallet's look read at build time.
+- **60c, #470** (`25feb320`): the `pay` job inside *Web Wallet required*, and `pay-page-deploy.yml`, by hand from `main` and approved in `github-pages`. The owner switched Pages to GitHub Actions, which took down the README page at the github.io address (call 8). The `github-pages` environment takes deployments from `main` alone, but as this was archived (2026-12-17) it had no required reviewer, which call 3 asks for: a run published without an approval.
+- **60d:**
+  - **#471** (`45b19f21`): the page reads the data layer's `/pay/v1/` routes. Koios's public tier sends a page on another site no CORS header on its answers, only on its preflight; the wallet had found that on 2026-09-25, and the plan checked the preflight alone. Deployed data layer first, then the page.
+  - **#472** (`12d11886`): the deploy's networks choice, each build's own e2e, mainnet fixtures, Paid's summary and the token lists without logos. Its Networks step had a plain YAML value with `: ` in it, so the workflow file didn't parse and its Run workflow button vanished: that shows only as a failed push run named by the file's path, never in a pull request's checks.
+  - **#474** (`6cdf98b0`): that step as a block, and `workflows.test.ts`'s scan for a plain value with `: ` in any workflow.
+  - **#475** (`9f995e1a`): the wallet's `TokenPicker` in place of a `<select>` that picked a token on one click (the owner's report on the live page). Deployed with mainnet on, 2026-12-17.
+  - **#476** (`c0739056`): the first token box added is focused once the picker closes, where focus fell to the page and typing went nowhere (the owner couldn't send 0.000001 USDM, and took it for their own slip), and a box's notes say why it refuses what's typed or waits.
+- **60e:** the wallet's Copy pay link and the docs, as above.
+
+**Live runs:** Claude's on preprod, five payments (60d); the owner's with Eternl on preprod, which brought Paid's summary. The owner's first mainnet payment was still to come as this was archived, and Lace is in the backlog.

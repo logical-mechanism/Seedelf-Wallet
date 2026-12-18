@@ -193,7 +193,7 @@
   "pay.wallet.leftOut_other": "UTxO のうち {{count}} 個はここでは使えません。スクリプトか Byron アドレスが保有しています。",
   "pay.wallet.linkNetwork": "このリンクは {{link}} 用ですが、{{name}} は {{network}} にあります。",
   "pay.wallet.mainnetOff": "{{name}} は Mainnet にあります。現在、このページは Preprod でのみ支払えます。",
-  "pay.wallet.none": "ブラウザーのウォレットが見つかりません。Lace や Eternl などをインストールしてから、このページを再読み込みしてください。",
+  "pay.wallet.none": "ブラウザのウォレットが見つかりません。Lace や Eternl などをインストールしてから、このページを再読み込みしてください。",
   "pay.wallet.onNetwork": "{{name}} ({{network}})",
   "pay.wallet.otherNetwork": "{{name}} は、このページが支払えないネットワークにあります。",
   "pay.wallet.refused": "{{name}} は接続しませんでした: {{why}}",
