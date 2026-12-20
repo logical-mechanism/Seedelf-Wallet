@@ -29,9 +29,10 @@ import type {
   WithdrawSummary, BuildStage } from "../shared/rpc";
 import { checkRecipients } from "../shared/recipients";
 import { seedelfName } from "../shared/seedelf-name";
-import { decimalsOf } from "./balances";
-import { registerOf, seedelfLabel, type RegisterHex } from "./chain";
+import { CONTRACT_V1, decimalsOf } from "./balances";
+import { registerOf, seedelfLabel, seedelfTokenOf, sumValue, type RegisterHex } from "./chain";
 import { destinationResolver, resolveDestination } from "./destination";
+import { builtUtxos } from "./incoming";
 import { forgetRegisters } from "./minted-by";
 import { reviewParts, sendParts } from "./parts";
 import { settleMaybeSent } from "./pending";
@@ -70,7 +71,7 @@ type WithdrawResult = Omit<WithdrawSummary, "network" | "payments" | "inputs" | 
   classesMixed: string[];
 };
 
-type RemoveResult = Omit<RemoveSummary, "network" | "label" | "to"> & {
+type RemoveResult = Omit<RemoveSummary, "network" | "label" | "to" | "stillLocked"> & {
   txCbor: string;
   seed: string;
   /** The address paid, or null for the Seedelf balance. */
@@ -236,6 +237,16 @@ export class WithdrawService {
       return d ? { ...token, decimals: d } : token;
     });
     const summary: RemoveSummary = { ...rest, tokens, network, label: seedelfLabel(seedelf), to, ...ownSummary(own) };
+    // An older deposit can hold several Seedelfs. Remove burns the first. Back at the contract, each remaining
+    // Seedelf still locks its output's ADA, sometimes all of it. Read the outputs Home will leave out of the
+    // balance (balances.ts spendableOwned), including any ADA too little for an output of its own.
+    const policy = (this.deps.contract ?? CONTRACT_V1).seedelfPolicyId;
+    if (to === "seedelf" && tokens.some((t) => t.policyId === policy)) {
+      const locked = sumValue(builtUtxos(wasm, txCbor).filter((u) => seedelfTokenOf(u, policy)));
+      summary.stillLocked = { lovelace: locked.lovelace.toString(), tokens: locked.tokens };
+      summary.lovelace = (BigInt(rest.lovelace) - locked.lovelace).toString();
+      summary.tokens = tokens.filter((t) => t.policyId !== policy);
+    }
     // Its ADA back in the private balance has the history of what paid for the Seedelf, and is tied in the open to the
     // Seedelf this removes, so the next stealth mint or a funding takes money others paid before it (chunk 51, the
     // owner's answer 2 to B15).

@@ -4219,6 +4219,40 @@ test("remove a Seedelf: where its ADA goes, review, and nothing sent without giv
   expect(koios.submitted).toHaveLength(0);
 });
 
+test("removing one of two Seedelfs shows when all the ADA stays locked with the other", async ({ context, koios }) => {
+  // An old deposit. After the fee and the second Seedelf's minimum, the rest is too little for a separate output.
+  const row = ownedUtxos[2];
+  const listed = `5eed0e1f${Buffer.from("first").toString("hex")}00${"91".repeat(22)}`;
+  koios.addedToContract.push({
+    ...row,
+    tx_hash: "e1".repeat(32),
+    tx_index: 0,
+    value: "2500000",
+    asset_list: [listed, `5eed0e1f${"92".repeat(28)}`].map((asset_name) => ({ ...row.asset_list[0], asset_name })),
+  });
+  const page = await openApp(context);
+  await restore(page, vector(12).phrase);
+  await page.getByRole("button", { name: "Receive privately" }).click();
+  const manage = page.getByTestId(`seedelf-manage-${listed}`);
+  await expect(page.getByTestId(`seedelf-about-${listed}`)).toContainText("Shared deposit of 2.5 ₳");
+  await manage.getByText("Manage", { exact: true }).click();
+  await expect(manage).toContainText("some or all of the ADA stays locked");
+  await manage.getByRole("button", { name: "Remove first" }).click();
+  await expect(page.getByText(/some or all of the ADA stays locked/)).toBeVisible();
+  await page.getByRole("radio", { name: "Private balance" }).click();
+  await page.getByRole("button", { name: "Review" }).click();
+  const review = page.getByTestId("remove-review");
+  await expect(review).toContainText("Comes back to your private balance0 ₳");
+  await expect(review).toContainText("Still locked with another Seedelf");
+  const text = (await review.textContent())!;
+  const locked = /Still locked with another Seedelf([\d.]+)\s₳/.exec(text);
+  const fee = /Network fee([\d.]+)\s₳/.exec(text);
+  expect(Math.round(Number(locked![1]) * 1e6) + Math.round(Number(fee![1]) * 1e6)).toBe(2_500_000);
+  await page.setViewportSize({ width: 360, height: 640 });
+  expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(koios.submitted).toHaveLength(0);
+});
+
 const LOGIC_DREP = "drep1ydmraa6kv8cvmry059v608tehl50nfmg0z764lmsqkvwurs40sw2z";
 
 test("staking: the page, the pool browser, a change of pool reviewed and sent, then watched", async ({ context, koios }) => {

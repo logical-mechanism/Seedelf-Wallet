@@ -498,6 +498,8 @@ export interface SeedelfInfo {
    * (chunk 51, w1b#2). Left out when there are none.
    */
   tokens?: TokenAmount[];
+  /** Another Seedelf shares this output. Removing this one privately leaves ADA locked with the others. */
+  sharedDeposit?: boolean;
   /**
    * Who paid for it, when the wallet knows (background/minted-by.ts):
    * Remove sends its ADA back to that side by default, and asks otherwise.
@@ -1210,10 +1212,12 @@ export interface RemoveSummary {
   name: string;
   label?: string;
   to: RemoveTo;
-  /** What comes back: the ADA locked with it, less the fee. */
+  /** What reaches the chosen balance after the fee and any ADA still locked with other Seedelfs. */
   lovelace: string;
-  /** And every other token its UTxO held, which comes back with it: anyone can mint a Seedelf beside tokens of theirs. */
+  /** The tokens that reach that balance with it. */
   tokens: TokenQuantity[];
+  /** For a private return only, the separate outputs that Home lists as Seedelfs and excludes from the balance. */
+  stillLocked?: Pick<Paid, "lovelace" | "tokens">;
   fee: { size: string; compute: string; scriptReference: string; total: string };
 }
 

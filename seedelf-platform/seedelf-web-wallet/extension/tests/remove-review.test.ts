@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { SESSION_REMOVE } from "../src/background/withdraw";
 import { assetFingerprint } from "../src/shared/fingerprint";
 import type { RemoveSummary } from "../src/shared/rpc";
 import { NetworkContext } from "../src/ui/network";
@@ -75,6 +76,43 @@ describe("Remove's review, a token off the wallet's list (chunk 51, r2sign#3)", 
         /<dt>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g,
       ),
     ].map(([, label, value]) => [label, value!.replace(/<[^>]+>/g, "")]);
+
+  it("separates the other Seedelfs' outputs only on a private return, keeping an ordinary token with the spendable ADA", async () => {
+    const t = testBalances();
+    await t.wallet.create(phrase, PASSWORD);
+    const others = ["91", "92"].map((b) => `5eed0e1f${b.repeat(28)}`);
+    t.koios.added.push({
+      ...template,
+      tx_hash: "e2".repeat(32),
+      tx_index: 0,
+      value: "12000000",
+      asset_list: [
+        ...[PLANTED, ...others].map((asset_name) => ({ ...template.asset_list![0]!, asset_name })),
+        { policy_id: FOO.policyId, asset_name: FOO.assetName, quantity: "1000000", decimals: 6, fingerprint: assetFingerprint(FOO) },
+      ],
+    });
+
+    const privateSide = await t.withdraw.buildRemove("preprod", PLANTED, "seedelf");
+    const built = (await t.session.get<{ txCbor: string }>(SESSION_REMOVE))!;
+    const outputs = JSON.parse(t.deps.wasm.ogmiosUtxos(built.txCbor)) as Array<{
+      value: { ada: { lovelace: number } } & Record<string, unknown>;
+    }>;
+    const locked = outputs.filter((o) => o.value[SEEDELF_POLICY]);
+    expect(locked).toHaveLength(2);
+    expect(privateSide.stillLocked?.lovelace).toBe(String(locked.reduce((n, o) => n + o.value.ada.lovelace, 0)));
+    expect(privateSide.stillLocked?.tokens.map((a) => a.assetName)).toEqual(others);
+    expect(privateSide.lovelace).toBe(String(outputs.find((o) => o.value[FOO.policyId])!.value.ada.lovelace));
+    expect(privateSide.tokens.map((a) => [a.assetName, a.decimals])).toEqual([[FOO.assetName, 6]]);
+    const shown = rowsOnPreprod(privateSide);
+    const line = shown.findIndex(([label]) => label === "Still locked with other Seedelfs");
+    expect(line).toBeGreaterThan(0);
+    expect(shown[line - 1]![1]).toMatch(/^1 FOO/);
+
+    const publicSide = await t.withdraw.buildRemove("preprod", PLANTED, "account");
+    expect(publicSide.stillLocked).toBeUndefined();
+    expect(BigInt(publicSide.lovelace) + BigInt(publicSide.fee.total)).toBe(12_000_000n);
+    expect(publicSide.tokens.map((a) => a.assetName).sort()).toEqual([...others, FOO.assetName].sort());
+  });
 
   it("shows it in the units the Seedelf's UTxO gives it, as the UTxOs screen does", async () => {
     const t = testBalances();

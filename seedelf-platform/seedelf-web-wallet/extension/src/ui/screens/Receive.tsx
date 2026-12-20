@@ -236,9 +236,11 @@ function SeedelfCard({
         {/* No tag, no stand-in: "Unnamed" could be someone's tag. */}
         {s.label ? `${t("receive.seedelfs.tag", { tag: s.label })} · ` : ""}
         {/* And the other tokens its UTxO holds, which go with it when it's removed (chunk 51, w1b#2). */}
-        {s.tokens?.length
-          ? t("receive.seedelfs.depositTokens", { amount: amounts.ada(s.lovelace), count: s.tokens.length })
-          : t("receive.seedelfs.deposit", { amount: amounts.ada(s.lovelace) })}
+        {s.sharedDeposit && s.tokens
+          ? t("receive.seedelfs.sharedDeposit", { amount: amounts.ada(s.lovelace), tokens: s.tokens.length })
+          : s.tokens?.length
+            ? t("receive.seedelfs.depositTokens", { amount: amounts.ada(s.lovelace), count: s.tokens.length })
+            : t("receive.seedelfs.deposit", { amount: amounts.ada(s.lovelace) })}
       </p>
       <div className="receive-card__actions">
         <CopyButton
@@ -257,7 +259,7 @@ function SeedelfCard({
       <details className="disclosure" data-testid={`seedelf-manage-${s.assetName}`}>
         <summary>{t("receive.seedelfs.manage")}</summary>
         <div className="stack-tight">
-          <p className="note">{t("receive.seedelfs.removeWhat")}</p>
+          <p className="note">{t(s.sharedDeposit ? "remove.sharedNote" : "receive.seedelfs.removeWhat")}</p>
           <button
             type="button"
             className="link link--quiet align-start"

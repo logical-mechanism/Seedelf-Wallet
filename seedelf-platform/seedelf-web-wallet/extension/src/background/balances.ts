@@ -451,6 +451,7 @@ export class BalanceService {
           label: seedelfLabel(name),
           lovelace: utxo.value,
           ...(tokens.length ? { tokens } : {}),
+          ...(tokens.some((t) => t.policyId === policyId) ? { sharedDeposit: true } : {}),
           ...(paid ? { paidBy: paid.side } : {}),
           ...(paid?.account !== undefined ? { paidByAccount: paid.account } : {}),
         });
