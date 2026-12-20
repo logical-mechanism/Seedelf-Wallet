@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedelf Transactions"
+  short_description: "Maintain shared Rust, WASM and CLI transaction flows"
+  default_prompt: "Use $seedelf-transactions to trace this transaction change and test it with offline fixtures."
