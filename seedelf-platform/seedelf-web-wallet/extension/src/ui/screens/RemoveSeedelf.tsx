@@ -175,6 +175,9 @@ export function RemoveRows({ summary }: { summary: RemoveSummary }) {
       <Row label={t("utxos.seedelfName")} value={summary.name} whole />
       {/* What comes back, not change: its own words, as "Back to your …" now names a change output nowhere. */}
       <PaidRows label={t(summary.to === "account" ? "remove.review.toPublic" : "remove.review.toPrivate")} paid={summary} />
+      {summary.stillLocked && (
+        <PaidRows label={t("remove.review.stillLocked", { count: summary.stillLocked.tokens.length })} paid={summary.stillLocked} />
+      )}
       <Row label={t("review.fee")} value={`${formatAda(summary.fee.total)}\u00a0₳`} />
     </ReviewRows>
   );
@@ -301,7 +304,7 @@ export function RemoveSeedelf({
       }
     >
       <p className="note">
-        {t("remove.note")}
+        {t(seedelf.sharedDeposit ? "remove.sharedNote" : "remove.note")}
       </p>
       <code className="copy-field__value" title={seedelf.assetName}>
         {seedelf.assetName}

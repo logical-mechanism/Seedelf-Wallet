@@ -259,14 +259,18 @@ interface OgmiosUtxo {
 
 /** A transaction's outputs, as Koios lists UTxOs; none if it can't be read. */
 function outputsOf(wasm: typeof Wasm, txCbor: string): KoiosUtxo[] {
-  let rows: OgmiosUtxo[];
   try {
-    // Amounts past 2^53 would lose digits as JSON numbers: read as text.
-    rows = JSON.parse(wasm.ogmiosUtxos(txCbor).replace(/:(\d{16,})([,}])/g, ':"$1"$2')) as OgmiosUtxo[];
+    return builtUtxos(wasm, txCbor);
   } catch (e) {
     if (isTrap(e)) throw e;
     return [];
   }
+}
+
+/** The outputs of a transaction the wallet built. A review needs the exact outputs, so let a failed read stop it. */
+export function builtUtxos(wasm: typeof Wasm, txCbor: string): KoiosUtxo[] {
+  // Amounts past 2^53 would lose digits as JSON numbers: read as text.
+  const rows = JSON.parse(wasm.ogmiosUtxos(txCbor).replace(/:(\d{16,})([,}])/g, ':"$1"$2')) as OgmiosUtxo[];
   return rows.map(({ transaction, index, address, value, datum }) => ({
     tx_hash: transaction.id,
     tx_index: index,
