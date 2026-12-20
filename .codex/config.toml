@@ -1,0 +1,48 @@
+# Keep the standard workspace limits, including read-only .git and .codex.
+default_permissions = "seedelf"
+
+[permissions.seedelf]
+extends = ":workspace"
+
+[permissions.seedelf.network]
+enabled = false
+
+[permissions.seedelf.filesystem]
+# Covers the wallet and the test harness without walking deep build trees.
+glob_scan_max_depth = 6
+"~/.seedelf" = "deny"
+"~/.ssh" = "deny"
+"~/.gnupg" = "deny"
+"~/.config/gh/*" = "deny"
+"~/.cargo/credentials*" = "deny"
+"~/.npmrc" = "deny"
+"~/.pgpass" = "deny"
+"~/.netrc" = "deny"
+"~/.git-credentials" = "deny"
+"~/.docker/config.json*" = "deny"
+"~/.codex/auth.json*" = "deny"
+
+[permissions.seedelf.filesystem.":workspace_roots"]
+".claude" = "read"
+"**/.env" = "deny"
+"**/.env.*" = "deny"
+"**/*.skey" = "deny"
+"**/.preprod-test-wallet.txt" = "deny"
+"**/*.checked.txt" = "deny"
+
+[shell_environment_policy]
+ignore_default_excludes = false
+
+[shell_environment_policy.filters]
+"*PASSWORD*" = "exclude"
+"*MNEMONIC*" = "exclude"
+"*SEED_PHRASE*" = "exclude"
+
+# Bash uses the same input and denial format in both clients. Keep one guard.
+[[hooks.PreToolUse]]
+matcher = "^Bash$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = 'root=$(git rev-parse --show-toplevel) && bash "$root/.claude/hooks/guard-bash.sh" || exit 2'
+timeout = 10
