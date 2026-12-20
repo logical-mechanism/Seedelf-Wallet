@@ -1,5 +1,5 @@
 {
-  "recorded": "2026-12-10",
+  "recorded": "2026-12-20",
   "dreps": [
     ["drep1yfqg3v85wl8hpz082yh55hppys5z6803mquqgvdfw78qg9qwr3a4h","@gersongomes"],
     ["drep1ytjyvm958ywjkp57f8wm3havj72lc653tp7ajttxxt6ftgcmcmdk2","$brock"],
@@ -252,7 +252,7 @@
     ["drep1yfpx6k5h4ms4gvmnz4s065p8z78kj0fzv8py6lzjzglevjck6wyf8","Lauris_StakePool247"],
     ["drep1ytnvazqpsj98pu7w6vtmeddcy9pnn6y6nl0psr5ajzge52s82zz8t","LEADStakePool"],
     ["drep1ytw5tvdxpe39l9gm3g49gl0whwd2dgu4mcf5ml5z3zfuk3s8npegv","Leo of the Brothership (@BrothershipPool)"],
-    ["drep1yg7s3wsvh4jmmv5fys6hrsnrkch8x6zfamgd8nhfvhz5r2ctdy57k","lido"],
+    ["drep1yg7s3wsvh4jmmv5fys6hrsnrkch8x6zfamgd8nhfvhz5r2ctdy57k","lidonation"],
     ["drep1yfh2n0kf7hthj2nrzghd9mvj56mfpjmdsy2jxhjv2ktr7vqjcefjv","Lily Brodi"],
     ["drep1yfu5d42qfu7e3euu4kkamcg3g3z2zn6sd674gkdww8ey63stlsrlt","Linda - Cryptofly"],
     ["drep1yfgn8sxpf6mtghqfrkfvdyd3hyklk9g77l6phayuu9uddpqv636ud","Linh Tran"],
@@ -309,7 +309,6 @@
     ["drep1ygxeadaklzz93n2tn9vnqz0fxapyv7ltel4d9808aeftl7gnxkszd","NEDSCAVE.IO"],
     ["drep1y296lqxn5czzf3unm5a3kj3uywdzg632jh07ghzgx3pgqes5qf8xe","Neville Freeman"],
     ["drep1y27a56gx9vm6yhjm9wsvvp847mt0dv4cyx93vz2r5rjytnsew90d6","Next Epoch"],
-    ["drep1yg8lwytwjymrjry2xqe7u6xavft6pharse7hnl4pjdqz5tsaexul0","Nils Codes"],
     ["drep1ygj02llvuusnhphvhlxf7d2cxhs53twjnwwl5at3zwht4xc6xdgl4","Nimuë Lady of the Lake Pool"],
     ["drep1y2t3t35yx7j8nnh3wkqn2zzhgwqksksn85zv62pjrwzjawczwgyv7","No stress"],
     ["drep1ytpkv5fdc3cutccr5mp2leqrv2q5gt0uhka3gnrggcgrynsr4hxfp","No Treasury Withdrawals until ADA > $3"],
@@ -343,6 +342,7 @@
     ["drep1yf7nwlcvdql5kqvaqvmzyj5azqcc5s4y4wm2sm0ng3nzkkgpavmcg","RCorreia"],
     ["drep1yfcgvh8rum7a9ma4gwgwuwutdu0dnrzaj98jytwyfqzd87q2nehvm","Reshma_Mohan"],
     ["drep1yfew9k09hzz0wk49yynlpz7ywx57vux5plqdxgyluvs6qksc6gtzk","Richard Irving"],
+    ["drep1y2fuq57as394eh7674mux3gpc6u8vqh8a7yfyd5p0npmnwg4aj6j8","Rob Ariano | Nightlane"],
     ["drep1y2m0putteu5wcdf3dtww7p9tvfupqut5tplscdkd9q65uqcrx4p8e","RobertJTokay"],
     ["drep1ytq8d5d3948pah06knxhcg9jn9v8qjaze3epvm232uru9acwcd34x","rock-the-chuk"],
     ["drep1ygwscks2yt0na4fqpcdyqn0fare5v48y0mjgn2g478lnx8gue393e","Rod G."],
@@ -382,6 +382,7 @@
     ["drep1yfk27rp5ae0ggmdx09k6k00ctnc5249s2pm49xmv2d60hrc9pm404","STP"],
     ["drep1yfaq8dsam7nusdccey2x2p684f6ulhr42pv24tslv0terqs3nq50q","Styg"],
     ["drep1y2wtls7xh3a8gyepk540dgtzjzalk086gp4www6y0k0xjmqyk6gma","SudoScientist"],
+    ["drep1y2l2mwuauffgl9q2uxezzsep0mj0s4gzh6u39zp3gz8xdgqkuxupz","Sulkta Coop"],
     ["drep1ytv9htq7eraf4wf4p8r238hrc4numch7rlqc5az4xg4dshg94j5xa","Sustainable ADA"],
     ["drep1ytm8770aqd0xqn8f30y3cc3wtsah59vqg5u4ju7xmphl4ecyn8cap","Suzhou Capital"],
     ["drep1yfrpcln42j0f6p6zzt5863xn8pz4kkgfkvswlp88klyy4acjdju2k","SVRN | Sleeping Natives"],
@@ -401,7 +402,6 @@
     ["drep1yt8l5vn8at2kmu5s2qsvw0k73s5v4tuhews827matmsrn8qggczuu","Themeda"],
     ["drep1ytfsg6t8ymqa6shtv2wkarxfhr5sdvp5y0e5fz48kmvw0egxazksl","theWebb"],
     ["drep1ytkzpmmukjy6qn6xd5skqm0ypcj5juw9rxddr5mmlzgjvtcghwqjr","This Corrosion"],
-    ["drep1y274avwwze4wy8qx6d7qxxkq89ksn7z90n0n2dvetee039gkurc6v","ThisCrazyDrep"],
     ["drep1ytuf3fjch3lu5rkutgfz0wc3ngjszqluthj67pdeyvp49uszfkcp7","THOR"],
     ["drep1ydl3aldepdypl3aak7yq8r5ld006wthq9nyxs30kgmzq9xgx92ptx","ThousandCupsOfTea"],
     ["drep1ytfp45ce8cjxffyhpdk7l8ran5t905ur38tsp9yl2n40ltqp86tsu","Tim Brueckmann"],
@@ -446,6 +446,7 @@
     ["drep1y2tp9q9vckglgkgkgcdc33jtahrstfzfj3c8ez926ysszjqp5r4ts","Zacros"],
     ["drep1yfmrv0kyjverz4f76p3raq58rpwdla9rra0pudlzymx29rqdcg8mz","Zukki_Ancap"],
     ["drep1y2sld9e4nmasqfpusd5e67rwczj4l20d3653jgs38r4mams52y4jx","π Lanningham"],
+    ["drep1ytydwpcwwa7p3ve9s0wthaqdeam8dkysee5anw6p4snk82g276p43","りぴ（RIPI）"],
     ["drep1y2cnss5p5vmy4zvng4vufr5ex4mrj5p0ay68n9p9f65tj5g5p3ef8","五十弦champollion"]
   ]
 }
