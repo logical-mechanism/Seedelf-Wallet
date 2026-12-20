@@ -661,9 +661,12 @@ interface SessionRecord {
    * its record holds a swap, only once that has held since a refresh at
    * least LOST_AFTER_MS before, the first refresh to find it so (`quietAt`),
    * since its order's end pays the account in the transaction that spends it
-   * (cross-area review X01).
+   * (cross-area review X01). What spent its orders (`proceeds`: a fill, a
+   * refund, another browser's cancel) its return takes as the session's own
+   * where all it paid the account sits at home with at most two kinds of
+   * token, none a Seedelf (proceedsOf).
    */
-  recovered?: { at: number; own: string[]; quietAt?: number };
+  recovered?: { at: number; own: string[]; quietAt?: number; proceeds?: string[] };
   closedAt?: number;
 }
 
@@ -3174,6 +3177,13 @@ export class SessionService {
       const funding = txs.filter((t) => !own.has(t.tx_hash)).at(-1) ?? txs.at(-1);
       if (!funding) return [];
       const swaps = (signed.get(index) ?? []).filter((t) => orders.has(t.tx_hash) && t !== funding).reverse();
+      // What spent its orders (a batcher's fill or refund, another browser's cancel) may have paid the account the swap's
+      // own: its return takes those of their UTxOs that look so as the session's (proceedsOf; a bounty report against
+      // 1.11.3).
+      const placed = new Set(swaps.flatMap((t) => orders.get(t.tx_hash)!));
+      const spentOrders = txs.filter((t) =>
+        (info.get(t.tx_hash)?.inputs ?? []).some((i) => i.tx_hash && i.tx_index != null && placed.has(`${i.tx_hash}#${i.tx_index}`)),
+      );
       const record: SessionRecord = {
         index,
         ownStake: true,
@@ -3194,6 +3204,7 @@ export class SessionService {
             ...(signed.get(index) ?? []).map((t) => t.tx_hash),
             ...(paid.get(index) ?? []).filter((p) => mine.has(p.input)).map((p) => p.tx.tx_hash),
           ],
+          ...(spentOrders.length ? { proceeds: spentOrders.map((t) => t.tx_hash) } : {}),
         },
       };
       return [record];
@@ -4903,10 +4914,14 @@ export class SessionService {
     // pays the deposit of, as it did before H1. A stranger's is only what neither asked the key to sign: its
     // tokens come back only when they pay their own way (final review F4).
     const siteTxs = (record?.siteOuts ?? []).map((o) => o.split("#")[0]!);
+    // A swap's own proceeds, at the session's own address (proceedsOf; a bounty report against 1.11.3).
+    const home = record && (await this.accounts(network, [record])).get(index)!.address;
+    const proceeds = record && home ? proceedsOf(record, rows, home, (this.deps.contract ?? CONTRACT_V1).seedelfPolicyId) : [];
     // A session the restore scan found: everything its key signed, and what this phrase's private balance paid it
     // beside its funding (a funding's other parts, a top-up), as far as the scan saw (1.6.0's release review,
     // x-scenarios-sessions#0).
-    const own = [...new Set([...(record?.txs.map((t) => t.txHash) ?? []), ...siteTxs, ...(record?.recovered?.own ?? [])])];
+    const own = [...new Set([...(record?.txs.map((t) => t.txHash) ?? []), ...siteTxs, ...(record?.recovered?.own ?? []), ...proceeds])];
+    const fills = new Set(record?.auto?.fills ?? []);
     // Only what others paid its account, once a return of its own went: no transaction of the session's made any of it,
     // nor its order's fill (a stranger's, its address on chain since its funding). Sent, it leaves the session's word on
     // how its own came back as it was (KeptBack `strangers`; chunk 51, e2b#2). Never a site's, whose own proceeds a
@@ -4915,7 +4930,6 @@ export class SessionService {
     // it came back (chunk 51, r2still#2). Cut where that return was built, never at its chain's last send, a block or
     // more on, while a stranger watching the account may pay it (firstReturnBuilt; l3still#2). By the block's time
     // against the device's: what landed within a second of it reads as before it.
-    const fills = new Set(record?.auto?.fills ?? []);
     const builtAt = record ? firstReturnBuilt(record) : undefined;
     const landedAfter = (u: KoiosUtxo) => typeof u.block_time !== "number" || u.block_time * 1000 > builtAt!;
     const apart =
@@ -6938,6 +6952,46 @@ function fillsOf(s: SessionRecord, arrived: KoiosUtxo[]): string[] {
   const swapped = new Set([s.swap?.tokenIn, s.swap?.tokenOut]);
   const odd = new Set(arrived.filter((u) => (u.asset_list ?? []).some((a) => !swapped.has(a.policy_id + a.asset_name))).map((u) => u.tx_hash));
   return [...new Set(arrived.map((u) => u.tx_hash))].filter((h) => !odd.has(h));
+}
+
+/** How far a block's time may sit past a swap's outcome, by the device's clock, and its UTxOs still be the swap's own proceeds. */
+const PROCEEDS_SLACK_MS = 5 * 60_000;
+
+/**
+ * The transactions among `rows` (session `s`'s account) that paid it its swap's own proceeds, which its return takes as
+ * the session's own whatever ADA they carry (a bounty report against 1.11.3). A batcher's transaction pays them, never
+ * the session's, so as a stranger's a split route's leg landing alone after the first return, whose ADA paid its
+ * deposit and fee but not the margin, stayed at the account for good.
+ *
+ * Each holds tokens, and every one of its UTxOs at the account sits at the session's own address (`home`), as an order
+ * pays: one at its payment key under a stake key of someone else's stays a stranger's, never the 5 ₳ collateral nor the
+ * change's address the Lovejoin tail chooses among the session's own (chunk 51, W1b). And so that no stranger's tokens
+ * ride into a deposit on the user's ADA, as the return's plan keeps them out (independent review H1):
+ * - for a swap whose outcome was told (`auto.filled` or `refunded`), each holds ADA and the swap's own tokens alone, as a
+ *   fill does (fillsOf), and landed by then: every leg lands before every order reads spent, so what lands after is a
+ *   stranger's. The outcome's time is the device's and a block's the chain's: PROCEEDS_SLACK_MS lets a clock running
+ *   behind still find a leg, and what it lets in beside sits at home holding the swap's tokens alone;
+ * - for a session the restore scan found, each spent one of its orders (`recovered.proceeds`), holding at most two kinds
+ *   of token between its UTxOs, none a Seedelf (`seedelfPolicy`): a Seedelf goes back in an output of its own, which its
+ *   UTxO's least doesn't pay.
+ */
+function proceedsOf(s: SessionRecord, rows: KoiosUtxo[], home: string, seedelfPolicy: string): string[] {
+  const byTx = new Map<string, KoiosUtxo[]>();
+  for (const u of rows) byTx.set(u.tx_hash, [...(byTx.get(u.tx_hash) ?? []), u]);
+  const kinds = (at: KoiosUtxo[]) => new Set(at.flatMap((u) => (u.asset_list ?? []).map((a) => a.policy_id + a.asset_name)));
+  // Every UTxO of `txHash` at the account at home and as `fits` has it, and one holding a token.
+  const shaped = (txHash: string, fits: (at: KoiosUtxo[]) => boolean) => {
+    const at = byTx.get(txHash) ?? [];
+    return kinds(at).size > 0 && at.every((u) => u.address === home) && fits(at);
+  };
+  const toldAt = s.auto?.filled ?? s.auto?.refunded;
+  const landed = (u: KoiosUtxo) =>
+    toldAt !== undefined && typeof u.block_time === "number" && u.block_time * 1000 <= toldAt + PROCEEDS_SLACK_MS;
+  const told = toldAt !== undefined && s.swap ? fillsOf(s, rows.filter(landed)).filter((h) => shaped(h, (at) => at.every(landed))) : [];
+  const found = (s.recovered?.proceeds ?? []).filter((h) =>
+    shaped(h, (at) => kinds(at).size <= 2 && !at.some((u) => (u.asset_list ?? []).some((a) => a.policy_id === seedelfPolicy))),
+  );
+  return [...new Set([...told, ...found])];
 }
 
 /** A chain's token pools' shares of its boxes, by pool (ChainRecord `pools`): the classic pool's are the rest. */
