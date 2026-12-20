@@ -45,7 +45,7 @@ pub async fn run(args: RemoveArgs, network_flag: bool, variant: u64) -> Result<(
     };
 
     // Reject a non-hex --seedelf up front rather than panicking mid-build.
-    hex::decode(&args.seedelf).context("--seedelf must be a hex-encoded token name")?;
+    let name = hex::decode(&args.seedelf).context("--seedelf must be a hex-encoded token name")?;
 
     // we need to make sure that the network flag and the address provided makes sense here
     let addr: Address = Address::from_bech32(args.address.as_str())
@@ -75,10 +75,17 @@ pub async fn run(args: RemoveArgs, network_flag: bool, variant: u64) -> Result<(
         bail!("Seedelf {} isn't this wallet's", args.seedelf);
     }
 
-    // the leftover ADA goes to the address
+    // The Seedelf asked for is burnt, and the leftover goes to the address, any other Seedelf
+    // its UTxO held with it.
     let key = OneTimeKey::new();
-    let spend = build::remove(&chain, &seedelf_utxo, &Register::create(scalar)?, key.hash)?
-        .change_to(&addr);
+    let spend = build::remove(
+        &chain,
+        &seedelf_utxo,
+        &name,
+        &Register::create(scalar)?,
+        key.hash,
+    )?
+    .change_to(&addr);
 
     spend::prove_and_submit(spend, scalar, key, network_flag, args.own_collateral).await
 }

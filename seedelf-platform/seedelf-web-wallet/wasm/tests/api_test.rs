@@ -171,6 +171,97 @@ mod move_in {
         }
     }
 
+    /// A bounty report against 1.11.3: a move-in of Seedelfs put them in the
+    /// output carrying its ADA, which the private balance lists rather than
+    /// counts. Each goes in an output of its own at its least, and the ADA in
+    /// one holding none where it can stand alone; at the least, there's none.
+    #[test]
+    fn moves_seedelfs_in_each_in_an_output_of_its_own() {
+        let account = CardanoAccount::from_phrase(PHRASE, 0).unwrap();
+        let policy = seedelf_core::constants::get_config(1, true)
+            .unwrap()
+            .contract
+            .seedelf_policy_id;
+        let names = [
+            format!("5eed0e1f{}", "0d".repeat(28)),
+            format!("5eed0e1f{}", "0e".repeat(28)),
+        ];
+        // Two Seedelfs someone sent the account, on 2 ₳.
+        let mut utxos = account_utxos(&account);
+        let mut sent = utxos[0].clone();
+        sent.utxo.tx_hash = hex::encode([0x5e; 32]);
+        sent.utxo.tx_index = 0;
+        sent.utxo.value = "2000000".into();
+        sent.utxo.asset_list = Some(
+            names
+                .iter()
+                .map(|n| seedelf_koios::koios::Asset {
+                    policy_id: policy.clone(),
+                    asset_name: n.clone(),
+                    quantity: "1".into(),
+                    decimals: 0,
+                    fingerprint: String::new(),
+                })
+                .collect(),
+        );
+        utxos.push(sent);
+        let picked: Vec<TokenAmount> = names
+            .iter()
+            .map(|n| TokenAmount {
+                policy_id: policy.clone(),
+                asset_name: n.clone(),
+                quantity: "1".into(),
+            })
+            .collect();
+        let sk = random_scalar();
+        // Each contract output: the Seedelfs it holds, and its lovelace.
+        let deposited = |lovelace: &str| -> Vec<(usize, u64)> {
+            let result = api::move_in(
+                &account,
+                sk,
+                request(utxos.clone(), Some(lovelace), picked.clone()),
+            )
+            .unwrap();
+            let bytes = hex::decode(&result.tx_cbor).unwrap();
+            let tx = MultiEraTx::decode(&bytes).unwrap();
+            tx.outputs()
+                .iter()
+                .filter(|o| o.datum().is_some())
+                .map(|o| {
+                    let seedelfs = o
+                        .value()
+                        .assets()
+                        .iter()
+                        .filter(|p| hex::encode(*p.policy()) == policy)
+                        .map(|p| p.assets().len())
+                        .sum();
+                    (seedelfs, o.value().coin())
+                })
+                .collect()
+        };
+        let ten = deposited("10000000");
+        assert_eq!(ten.len(), 3, "{ten:?}");
+        assert_eq!(ten.iter().filter(|(s, _)| *s == 1).count(), 2, "{ten:?}");
+        assert!(
+            ten.iter().any(|(s, l)| *s == 0 && *l > 6_000_000),
+            "the ADA beside no Seedelf: {ten:?}"
+        );
+        // Asked for less than the least, it's raised to the two Seedelfs' outputs alone,
+        // each at its own least.
+        let alone = |name: &str| {
+            let params = seedelf_koios::koios::ProtocolParameters::from_koios(&params()).unwrap();
+            let seedelf =
+                seedelf_core::assets::Asset::new(policy.clone(), name.to_string(), 1).unwrap();
+            let held = seedelf_core::assets::Assets::new().add(seedelf).unwrap();
+            seedelf_core::transaction::wallet_minimum_lovelace_with_assets(&params, held).unwrap()
+        };
+        let mut least = deposited("1");
+        least.sort();
+        let mut want: Vec<(usize, u64)> = names.iter().map(|n| (1, alone(n))).collect();
+        want.sort();
+        assert_eq!(least, want);
+    }
+
     #[test]
     fn signs_a_real_account_move_in_with_exactly_the_inputs_keys() {
         let account = CardanoAccount::from_phrase(PHRASE, 0).unwrap();
@@ -2351,6 +2442,60 @@ mod withdraw {
         ));
     }
 
+    /// A bounty report against 1.11.3: Remove refused a UTxO holding two
+    /// Seedelfs, so what it held stayed out of the balance. It burns the one
+    /// the wallet lists the UTxO by, and the other comes back in an output of
+    /// its own, the ADA in one holding none.
+    #[test]
+    fn removes_one_of_two_seedelfs_and_the_other_comes_back_alone() {
+        let sk = seedelf_key_v1(PHRASE, 0).unwrap();
+        let mut utxo = owned().pop().unwrap();
+        let listed = utxo.asset_list.as_ref().unwrap()[0].clone();
+        let other = format!("5eed0e1f{}", "09".repeat(28));
+        utxo.asset_list
+            .as_mut()
+            .unwrap()
+            .push(seedelf_koios::koios::Asset {
+                asset_name: other.clone(),
+                ..listed.clone()
+            });
+        utxo.value = "40000000".into();
+        let removed = api::build_remove(
+            sk,
+            RemoveRequest {
+                utxo: utxo.clone(),
+                ..removal(None)
+            },
+        )
+        .unwrap();
+        assert_eq!(removed.name, listed.asset_name);
+        assert!(removed.tokens.iter().any(|t| t.asset_name == other));
+        assert!(crate::covers(&removed.tx_cbor, &[utxo], &params()));
+        let bytes = hex::decode(&removed.tx_cbor).unwrap();
+        let tx = MultiEraTx::decode(&bytes).unwrap();
+        // Each output: the tokens it holds, and its lovelace.
+        let outputs: Vec<(usize, u64)> = tx
+            .outputs()
+            .iter()
+            .map(|o| {
+                let held = o.value().assets().iter().map(|p| p.assets().len()).sum();
+                (held, o.value().coin())
+            })
+            .collect();
+        let holding: Vec<&(usize, u64)> = outputs.iter().filter(|(held, _)| *held > 0).collect();
+        assert_eq!(holding.len(), 1, "{outputs:?}");
+        assert!(
+            holding[0].0 == 1 && holding[0].1 < 2_000_000,
+            "the other Seedelf alone at its least: {outputs:?}"
+        );
+        assert!(
+            outputs
+                .iter()
+                .any(|(held, lovelace)| *held == 0 && *lovelace > 30_000_000),
+            "the ADA beside no Seedelf: {outputs:?}"
+        );
+    }
+
     #[test]
     fn withdraws_an_amount_or_everything() {
         let sk = seedelf_key_v1(PHRASE, 0).unwrap();
@@ -3138,7 +3283,7 @@ mod withdraw {
                 .contains("isn't this wallet's")
         );
 
-        // Removing: only this wallet's seedelf, from a UTxO holding one.
+        // Removing: only this wallet's seedelf, from a UTxO holding one (or more: the one it's listed by).
         let theirs: Vec<UtxoResponse> = serde_json::from_value(
             fixture("../extension/tests/fixtures/koios-preprod.json")["contract_utxos"].clone(),
         )
@@ -3157,7 +3302,7 @@ mod withdraw {
             api::draft_remove(sk, r)
                 .unwrap_err()
                 .to_string()
-                .contains("exactly one Seedelf")
+                .contains("holds no Seedelf")
         );
         let r = removal(Some(mainnet()));
         assert!(

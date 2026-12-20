@@ -328,6 +328,135 @@ fn one_return_holds_what_one_transaction_can_and_the_rest_waits_for_the_next() {
     );
 }
 
+/// A bounty report against 1.11.3: a stranger's two Seedelfs at a session's
+/// address went into its return beside all its ADA, in one output the wallet
+/// lists rather than counts, and which its Remove refused. Each Seedelf takes
+/// an output of its own (`build::deposit_chunks`), which a stranger's UTxO pays
+/// for or stays (`cost`); one that pays comes back in it, apart from the
+/// session's ADA, as the session's own Seedelf does.
+#[test]
+fn a_strangers_seedelfs_pay_for_outputs_of_their_own_or_stay() {
+    let at = session();
+    let sk = random_scalar();
+    let policy = get_config(VARIANT, true)
+        .unwrap()
+        .contract
+        .seedelf_policy_id;
+    let seedelf = |b: u8| {
+        (
+            policy.clone(),
+            format!("5eed0e1f{}", hex::encode([b; 28])),
+            1u64,
+        )
+    };
+    // Each output: the Seedelfs it holds, its other tokens, its lovelace.
+    let laid = |tx_cbor: &str| -> Vec<(usize, usize, u64)> {
+        let bytes = hex::decode(tx_cbor).unwrap();
+        let tx = MultiEraTx::decode(&bytes).unwrap();
+        tx.outputs()
+            .iter()
+            .map(|o| {
+                let (mut seedelfs, mut others) = (0, 0);
+                for p in o.value().assets() {
+                    if hex::encode(*p.policy()) == policy {
+                        seedelfs += p.assets().len();
+                    } else {
+                        others += p.assets().len();
+                    }
+                }
+                (seedelfs, others, o.value().coin())
+            })
+            .collect()
+    };
+    for merge in [vec![], vec![funding_change(sk)]] {
+        let merged = !merge.is_empty();
+        // On too little ADA for their outputs, as two mints straight to the address leave them,
+        // or one UTxO holding both: they stay, and the session's ADA comes back beside none.
+        let utxos = vec![
+            ada(0x20, 0, 100_000_000),
+            ada(0x20, 1, 5_000_000),
+            row(0xbb, 0, &at, 1_600_000, &[seedelf(1), seedelf(2)]),
+            row(0xbc, 0, &at, 1_300_000, &[seedelf(3)]),
+        ];
+        let result =
+            api::session_return(&accounts(), sk, request(utxos, merge.clone(), &[0x20])).unwrap();
+        assert_eq!(
+            left(&result),
+            vec![(0xbb, "cost".to_string()), (0xbc, "cost".to_string())],
+            "merged: {merged}"
+        );
+        assert!(
+            laid(&result.tx_cbor).iter().all(|(s, _, _)| *s == 0),
+            "merged: {merged}"
+        );
+
+        // On enough: each in an output of its own at its least, the ADA in one holding none.
+        let utxos = vec![
+            ada(0x20, 0, 100_000_000),
+            ada(0x20, 1, 5_000_000),
+            row(0xbb, 0, &at, 6_000_000, &[seedelf(1), seedelf(2)]),
+        ];
+        let result =
+            api::session_return(&accounts(), sk, request(utxos, merge.clone(), &[0x20])).unwrap();
+        assert!(result.left_out.is_empty(), "merged: {merged}");
+        let outputs = laid(&result.tx_cbor);
+        let (with, without): (Vec<_>, Vec<_>) = outputs.iter().partition(|(s, _, _)| *s > 0);
+        assert_eq!(with.len(), 2, "merged: {merged}: {outputs:?}");
+        assert!(
+            with.iter()
+                .all(|(s, o, l)| *s == 1 && *o == 0 && *l < 2_000_000),
+            "merged: {merged}: {outputs:?}"
+        );
+        assert!(
+            without.iter().any(|(_, _, l)| *l > 100_000_000),
+            "merged: {merged}: {outputs:?}"
+        );
+
+        // The session's own Seedelf (a site's sale, say) comes back in an output of its own too.
+        let utxos = vec![
+            ada(0x20, 0, 100_000_000),
+            ada(0x20, 1, 5_000_000),
+            row(0x20, 2, &at, 1_500_000, &[seedelf(4)]),
+        ];
+        let result =
+            api::session_return(&accounts(), sk, request(utxos, merge.clone(), &[0x20])).unwrap();
+        assert!(result.left_out.is_empty(), "merged: {merged}");
+        let outputs = laid(&result.tx_cbor);
+        assert_eq!(
+            outputs.iter().filter(|(s, _, _)| *s == 1).count(),
+            1,
+            "merged: {merged}: {outputs:?}"
+        );
+        assert!(
+            outputs
+                .iter()
+                .all(|(s, o, l)| *s == 0 || (*o == 0 && *l < 2_000_000)),
+            "merged: {merged}: {outputs:?}"
+        );
+    }
+}
+
+/// The session's own Seedelf on little ADA still comes back, as it did when it
+/// shared an output with the rest: ADA too little to stand alone rides with it
+/// (`build::deposit_chunks`), rather than leave both behind.
+#[test]
+fn a_sessions_own_seedelf_on_little_ada_still_comes_back() {
+    let at = session();
+    let sk = random_scalar();
+    let policy = get_config(VARIANT, true)
+        .unwrap()
+        .contract
+        .seedelf_policy_id;
+    let seedelf = (policy, format!("5eed0e1f{}", hex::encode([4u8; 28])), 1u64);
+    let utxos = vec![row(0x20, 2, &at, 2_200_000, &[seedelf])];
+    let result = api::session_return(&accounts(), sk, request(utxos, vec![], &[0x20])).unwrap();
+    assert!(result.left_out.is_empty());
+    assert_eq!(result.deposit_outputs, 1);
+    assert_eq!(result.tokens.len(), 1);
+    let fee: u64 = result.fee.parse().unwrap();
+    assert_eq!(result.lovelace, (2_200_000 - fee).to_string());
+}
+
 /// A box as Koios lists it at `mix_box`.
 fn box_row(b: &PoolBox, protocol: &Protocol) -> UtxoResponse {
     serde_json::from_value(json!({

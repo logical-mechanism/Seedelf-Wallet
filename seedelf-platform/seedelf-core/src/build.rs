@@ -28,6 +28,7 @@ use crate::address::{collateral_address, is_on_correct_network, wallet_contract}
 use crate::assets::{Asset, Assets};
 use crate::constants::{
     COLLATERAL_HASH, COLLATERAL_PUBLIC_KEY, Config, MAXIMUM_TOKENS_PER_UTXO, OVERHEAD_COST,
+    VARIANT, get_config,
 };
 use crate::data_structures::{create_mint_redeemer, create_spend_redeemer};
 use crate::note::Note;
@@ -277,7 +278,7 @@ pub(crate) fn settle(
     mut build: impl FnMut(u64) -> Result<StagingTransaction>,
 ) -> Result<(u64, StagingTransaction)> {
     let mut fee: u64 = FIRST_DRAFT_FEE;
-    for _ in 0..5 {
+    for draft in 0..5 {
         let staged = build(fee)?;
         let largest = staged
             .outputs
@@ -295,7 +296,13 @@ pub(crate) fn settle(
         }
         let needed = price(size);
         check_fee(needed)?;
-        if needed <= fee && fee - needed < 1_000 {
+        // A fee that covers its own draft goes when it's within 1,000 of what's needed,
+        // or from the third draft on whatever it is over. A deposit of Seedelfs alone has
+        // an output fewer when the ADA left past the fee can't stand alone
+        // (`deposit_layout`), so its drafts can need fees either side of each other, for
+        // ever: the higher then goes, paying at most that output's bytes more. Every
+        // draft that settled before settles as it did, by its second priced draft.
+        if needed <= fee && (fee - needed < 1_000 || draft > 1) {
             return Ok((fee, staged));
         }
         // Too low, or far above what's needed (the first guess): price again.
@@ -367,9 +374,10 @@ fn deposit_output(
     Ok(output)
 }
 
-/// The tokens of each output a payment, deposit or change of `tokens` goes
-/// out in: `MAXIMUM_TOKENS_PER_UTXO` to an output, so none holds more than the
-/// ledger takes ([`MAX_VALUE_SIZE`]); one of ADA alone when there are none.
+/// The tokens of each output a payment or change of `tokens` goes out in:
+/// `MAXIMUM_TOKENS_PER_UTXO` to an output, so none holds more than the ledger
+/// takes ([`MAX_VALUE_SIZE`]); one of ADA alone when there are none. A deposit
+/// into the wallet contract goes out in [`deposit_chunks`].
 fn token_chunks(tokens: &Assets) -> Vec<Assets> {
     if tokens.items.is_empty() {
         vec![Assets::new()]
@@ -378,10 +386,85 @@ fn token_chunks(tokens: &Assets) -> Vec<Assets> {
     }
 }
 
+/// Whether `asset` is a Seedelf: a token of the policy that mints them, in any
+/// variant ([`get_config`]: a script's hash, the same on every network).
+pub fn is_seedelf(asset: &Asset) -> bool {
+    let policy = hex::encode(asset.policy_id);
+    (1..=VARIANT).any(|variant| {
+        get_config(variant, false).is_ok_and(|config| config.contract.seedelf_policy_id == policy)
+    })
+}
+
+/// The tokens of each output a deposit of `tokens` into the wallet contract
+/// goes out in, where its ADA can stand alone: each Seedelf in an output of its
+/// own, then the rest as `token_chunks` has them, so the last output, which
+/// carries the ADA, holds no Seedelf (it's one of ADA alone where nothing else
+/// goes in). ADA too little to stand alone rides with the last Seedelf
+/// (`deposit_layout`); a return's plan counts the outputs as here, at most.
+///
+/// The wallet lists a contract UTxO holding a Seedelf rather than counting it,
+/// and Remove burns one Seedelf of it: ADA beside a Seedelf drops out of the
+/// balance, and beside two it stayed out for good. Anyone can pay a session's
+/// address Seedelfs, which its return deposits (a bounty report against
+/// 1.11.3). A private spend's change never holds one, as the balance counts no
+/// UTxO that does, so the selection's measures of change (`Kept`,
+/// `change_cost`) keep `token_chunks`' layout.
+pub fn deposit_chunks(tokens: &Assets) -> Vec<Assets> {
+    let (seedelfs, rest): (Vec<Asset>, Vec<Asset>) =
+        tokens.items.iter().cloned().partition(is_seedelf);
+    seedelfs
+        .into_iter()
+        .map(|seedelf| Assets {
+            items: vec![seedelf],
+        })
+        .chain(token_chunks(&Assets { items: rest }))
+        .collect()
+}
+
+/// Each output of a deposit of `lovelace` and `tokens`, with what it holds:
+/// [`deposit_chunks`]' outputs, every one but the last at its minimum and the
+/// last with the rest. Where only Seedelfs go in, the ADA past their outputs'
+/// minimum goes in one of ADA alone when it covers that output's minimum, and
+/// rides with the last Seedelf when it doesn't, so a deposit never needs more
+/// than [`minimum_deposit`].
+fn deposit_layout(
+    params: &ProtocolParameters,
+    lovelace: u64,
+    tokens: &Assets,
+) -> Result<Vec<(u64, Assets)>> {
+    let too_little = || match minimum_deposit(params, tokens) {
+        Ok(needed) => anyhow::Error::from(TooLittle {
+            what: "Seedelf",
+            needed,
+        }),
+        Err(e) => e,
+    };
+    let chunks = deposit_chunks(tokens);
+    let last = chunks.len() - 1;
+    let mut remaining = lovelace;
+    let mut layout: Vec<(u64, Assets)> = Vec::with_capacity(chunks.len());
+    for (i, chunk) in chunks.into_iter().enumerate() {
+        let minimum = wallet_minimum_lovelace_with_assets(params, chunk.clone())?;
+        if i < last {
+            remaining = remaining.checked_sub(minimum).ok_or_else(too_little)?;
+            layout.push((minimum, chunk));
+        } else if remaining >= minimum {
+            layout.push((remaining, chunk));
+        } else if let (true, Some(seedelf)) = (chunk.is_empty(), layout.last_mut()) {
+            // Seedelfs alone went in: ADA too little to stand alone rides with the last of them.
+            seedelf.0 += remaining;
+        } else {
+            return Err(too_little());
+        }
+    }
+    Ok(layout)
+}
+
 /// Outputs that deposit `lovelace` and `tokens` into the wallet contract,
-/// each under a fresh re-randomization of `owner`. Tokens go
-/// `MAXIMUM_TOKENS_PER_UTXO` to an output; every output but the last carries
-/// its minimum, and the last carries the rest.
+/// each under a fresh re-randomization of `owner`, as `deposit_layout` lays
+/// them out: each Seedelf in an output of its own at its minimum, the other
+/// tokens `MAXIMUM_TOKENS_PER_UTXO` to an output, and the rest of the ADA in
+/// the last output, one holding no Seedelf where it can stand alone.
 pub fn deposit_outputs(
     params: &ProtocolParameters,
     wallet_addr: &Address,
@@ -389,23 +472,10 @@ pub fn deposit_outputs(
     lovelace: u64,
     tokens: &Assets,
 ) -> Result<Vec<Output>> {
-    let chunks = token_chunks(tokens);
-    let last = chunks.len() - 1;
-    let mut remaining = lovelace;
-    let mut outputs = Vec::with_capacity(chunks.len());
-    for (i, chunk) in chunks.iter().enumerate() {
-        let minimum = wallet_minimum_lovelace_with_assets(params, chunk.clone())?;
-        let amount = if i == last { remaining } else { minimum };
-        if amount < minimum || remaining < amount {
-            bail!(TooLittle {
-                what: "Seedelf",
-                needed: minimum_deposit(params, tokens)?,
-            });
-        }
-        remaining -= amount;
-        outputs.push(deposit_output(wallet_addr, owner, amount, chunk)?);
-    }
-    Ok(outputs)
+    deposit_layout(params, lovelace, tokens)?
+        .iter()
+        .map(|(amount, chunk)| deposit_output(wallet_addr, owner, *amount, chunk))
+        .collect()
 }
 
 /// [`deposit_outputs`], each output with the tokens it holds: a payment to the
@@ -417,22 +487,29 @@ fn seedelf_payment(
     lovelace: u64,
     tokens: &Assets,
 ) -> Result<Vec<(Output, Assets)>> {
-    let outputs = deposit_outputs(params, wallet_addr, owner, lovelace, tokens)?;
-    Ok(outputs.into_iter().zip(token_chunks(tokens)).collect())
+    deposit_layout(params, lovelace, tokens)?
+        .into_iter()
+        .map(|(amount, chunk)| Ok((deposit_output(wallet_addr, owner, amount, &chunk)?, chunk)))
+        .collect()
 }
 
-/// The least lovelace a deposit of `tokens` needs: the sum of each deposit
-/// output's minimum.
+/// The least lovelace a deposit of `tokens` needs: each of [`deposit_chunks`]'
+/// outputs at its minimum, bar the one of ADA alone after Seedelfs, which a
+/// deposit of Seedelfs alone needn't have (`deposit_layout`).
 pub fn minimum_deposit(params: &ProtocolParameters, tokens: &Assets) -> Result<u64> {
-    token_chunks(tokens)
+    let mut chunks = deposit_chunks(tokens);
+    if chunks.len() > 1 && chunks.last().is_some_and(Assets::is_empty) {
+        chunks.pop();
+    }
+    chunks
         .into_iter()
         .map(|chunk| wallet_minimum_lovelace_with_assets(params, chunk))
         .sum()
 }
 
 /// What `utxo` adds to a spend from the Seedelf balance: its ADA less the
-/// least its own tokens need back there as change ([`minimum_deposit`], 20 to
-/// an output), with its sign. A stranger's pile of tokens at their least on
+/// least its own tokens need back there as change ([`minimum_deposit`]), with
+/// its sign. A stranger's pile of tokens at their least on
 /// chain needs more than it holds: it adds less than nothing, so selection
 /// takes it after everything else (chunk 51, r2a#3), as a session's return
 /// leaves such a UTxO behind (`plan_return`, independent review H1). An error
@@ -685,7 +762,8 @@ pub enum Payee<'a> {
     /// the user's base register (a move-in), or the register of the contract
     /// UTxO holding someone's seedelf, which must be [`is_payable`]: only its
     /// owner can spend the payment, and nothing on chain ties it to their
-    /// seedelf. Tokens go `MAXIMUM_TOKENS_PER_UTXO` to an output.
+    /// seedelf. Each Seedelf among the tokens goes in an output of its own,
+    /// the others `MAXIMUM_TOKENS_PER_UTXO` to an output ([`deposit_chunks`]).
     Seedelf {
         owner: &'a Register,
         wallet_addr: &'a Address,
@@ -1639,8 +1717,8 @@ struct AccountPart {
 #[derive(Debug, Clone)]
 pub enum RestTo {
     /// A Seedelf: into the contract, each output under a fresh
-    /// re-randomization of its register, which must be [`is_payable`]. Tokens
-    /// go `MAXIMUM_TOKENS_PER_UTXO` to an output ([`deposit_outputs`]).
+    /// re-randomization of its register, which must be [`is_payable`], laid
+    /// out as a deposit is ([`deposit_outputs`]).
     Seedelf(Register),
     /// An address on this network ([`is_payable_address`]). Tokens go
     /// `MAXIMUM_TOKENS_PER_UTXO` to an output.
@@ -2258,7 +2336,17 @@ impl ScriptSpend {
             |fee| self.stage(fee, Some(budgets), redeemers),
         )?;
         let (rest_lovelace, change_lovelace, change_tokens) = self.split(fee)?;
+        // As `stage` lays the rest out: a Seedelf's deposit, or an address's payment.
         let rest_outputs = match (&self.rest, rest_lovelace) {
+            (
+                Some(
+                    rest @ Rest {
+                        to: RestTo::Seedelf(_),
+                        ..
+                    },
+                ),
+                Some(paid),
+            ) => deposit_layout(&self.chain.params, paid, &rest.tokens)?.len(),
             (Some(rest), Some(_)) => token_chunks(&rest.tokens).len(),
             _ => 0,
         };
@@ -5831,8 +5919,8 @@ fn paying(
 }
 
 /// Each payment's outputs, each under a fresh re-randomization of the
-/// recipient's register, its tokens `MAXIMUM_TOKENS_PER_UTXO` to an output
-/// ([`seedelf_payment`]), and together above its minimum.
+/// recipient's register, laid out as a deposit is ([`seedelf_payment`]), and
+/// together above its minimum.
 fn payment_outputs(chain: &Chain, payments: &[Payment]) -> Result<Vec<(Output, Assets)>> {
     if payments.is_empty() {
         bail!("A transfer pays at least one Seedelf");
@@ -5873,8 +5961,8 @@ fn payment_outputs(chain: &Chain, payments: &[Payment]) -> Result<Vec<(Output, A
 }
 
 /// The least lovelace a payment to a seedelf with `tokens` must carry: its
-/// contract outputs' under the register, the tokens `MAXIMUM_TOKENS_PER_UTXO`
-/// to an output ([`minimum_deposit`]).
+/// contract outputs' under the register, laid out as a deposit is
+/// ([`minimum_deposit`]).
 pub fn minimum_seedelf_payment(params: &ProtocolParameters, tokens: &Assets) -> Result<u64> {
     minimum_deposit(params, tokens)
 }
@@ -6173,45 +6261,69 @@ pub fn sweep_all(
     Ok(ScriptSpend::new(chain, inputs, change_owner, signer)?.change_to(to))
 }
 
-/// The seedelf token in `utxo`, by name: it must hold exactly one.
+/// The Seedelf the wallet lists `utxo` by, by name: the first it holds, as the
+/// web wallet's `seedelfTokenOf` (`chain.ts`) reads the same row. It must hold
+/// exactly one of it ([`remove`]).
 pub fn seedelf_in(chain: &Chain, utxo: &UtxoResponse) -> Result<Vec<u8>> {
     let policy = &chain.config.contract.seedelf_policy_id;
+    let first = utxo
+        .asset_list
+        .iter()
+        .flatten()
+        .find(|a| &a.policy_id == policy)
+        .ok_or_else(|| {
+            anyhow::anyhow!("UTxO {}#{} holds no Seedelf", utxo.tx_hash, utxo.tx_index)
+        })?;
+    let name = hex::decode(&first.asset_name).context("The Seedelf's name isn't hex")?;
+    held_once(chain, utxo, &name)?;
+    Ok(name)
+}
+
+/// That `utxo` holds exactly one of the Seedelf `name`: its policy mints and
+/// burns exactly one, so a row listing two of it is refused, never half burnt.
+fn held_once(chain: &Chain, utxo: &UtxoResponse, name: &[u8]) -> Result<()> {
+    let policy = &chain.config.contract.seedelf_policy_id;
+    let wanted = hex::encode(name);
     let held: Vec<&seedelf_koios::koios::Asset> = utxo
         .asset_list
         .iter()
         .flatten()
-        .filter(|a| &a.policy_id == policy)
+        .filter(|a| &a.policy_id == policy && a.asset_name.eq_ignore_ascii_case(&wanted))
         .collect();
     match held.as_slice() {
-        [one] if one.quantity == "1" => {
-            hex::decode(&one.asset_name).context("The Seedelf's name isn't hex")
-        }
+        [one] if one.quantity == "1" => Ok(()),
         _ => bail!(
-            "UTxO {}#{} doesn't hold exactly one Seedelf",
+            "UTxO {}#{} doesn't hold exactly one Seedelf {wanted}",
             utxo.tx_hash,
             utxo.tx_index
         ),
     }
 }
 
-/// `remove`: spends the UTxO holding a seedelf and burns the token. What
-/// it held, less the fee, goes back into the contract under a fresh
+/// `remove`: spends the UTxO holding the Seedelf `name` and burns it. What it
+/// held besides, less the fee, goes back into the contract under a fresh
 /// re-randomization of `change_owner`, or to an address with
-/// [`ScriptSpend::change_to`].
+/// [`ScriptSpend::change_to`]. That includes any other Seedelf beside it, which
+/// goes back in an output of its own ([`deposit_chunks`]). The wallet's own
+/// deposits put two in one UTxO until a bounty report against 1.11.3 (a
+/// session's return of a stranger's Seedelfs, a move-in or a Send of two),
+/// and this frees one; only a hand-built transaction, or the CLI's `fund`
+/// (built inline), makes one now.
 pub fn remove(
     chain: &Chain,
     seedelf_utxo: &UtxoResponse,
+    name: &[u8],
     change_owner: &Register,
     signer: Hash<28>,
 ) -> Result<ScriptSpend> {
-    let token_name = seedelf_in(chain, seedelf_utxo)?;
+    held_once(chain, seedelf_utxo, name)?;
     ScriptSpend::new(
         chain,
         std::slice::from_ref(seedelf_utxo),
         change_owner,
         signer,
     )?
-    .mint(token_name, -1, create_mint_redeemer(String::new())?)
+    .mint(name.to_vec(), -1, create_mint_redeemer(String::new())?)
 }
 
 // ---------------------------------------------------------------------------
