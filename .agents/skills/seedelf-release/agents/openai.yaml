@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedelf Wallet Release"
+  short_description: "Review, build and resume a Chrome Web Store release"
+  default_prompt: "Use $seedelf-release to check where the Seedelf Wallet release stands and guide me through the next step."
