@@ -25,26 +25,36 @@ decisions for this release.
    unrelated work on its own branch. Once the intended changes land, identify
    the latest published `web-wallet/x.y.z` tag and the full commit ID of the
    current remote `main`. Cross-check the [release table](../../../seedelf-platform/seedelf-web-wallet/docs/releases.md).
-2. Review the entire tag-to-commit diff as a PR, including shared Rust and WASM,
+2. For a full release, create `web-wallet/release-<version>` from that exact
+   `origin/main` commit before review. When resuming, check the existing
+   branch, its commits and any open release PR to avoid repeating work.
+3. Review the entire tag-to-commit diff as a PR, including shared Rust and WASM,
    extension, pay page, data layer, dependencies and workflow changes where
    present. Use the merged PR list for context. Report findings in severity order
    with file and line references, user impact, test evidence and uncovered cases.
    Give the owner the reviewed range and any release blockers.
-3. Keep fixes in focused PRs. Review the resulting changes on `main` and any
-   interactions with earlier changes before proceeding. Recheck the delta if
-   `main` advances before packaging.
+4. For a full release, test each review fix and commit it separately on the
+   release branch. Review how the fixes interact with the rest of the release.
+   Hold the PR until the version bump and list refreshes are ready too.
 
 ## Prepare the release PR
 
-- Use `web-wallet/release-<version>` from reviewed `main`. Bump the extension
-  with `--no-git-tag-version`. Refresh and inspect the token registry, API token
-  decimals, DReps and Lovejoin pools. Cardanoscan updates are a separate owner task.
+- Continue on `web-wallet/release-<version>`. If starting at this stage, create
+  it from the reviewed `main` commit if needed. Bump the extension with
+  `--no-git-tag-version`. Refresh and inspect the token registry, API token
+  decimals, DReps and Lovejoin pools.
+  Commit the version and refreshed lists together, separately from the fixes.
+  Cardanoscan updates are a separate owner task.
 - Follow the [preprod checklist](../../../seedelf-platform/seedelf-web-wallet/docs/development.md#preprod-checklist-before-a-release).
   Run the named suites. A blanket run of ignored tests rewrites a fixture.
   Coordinate manual and funded checks with the owner. Leave secrets with them.
   Check translations, store images, listing and privacy changes as applicable.
-- Keep release preparation in one PR. Wait for successful required checks and
-  the merge before building the upload. Capture the full merge commit ID.
+- Push the prepared commits together and open **one release PR into `main`**
+  covering review fixes and release preparation. If the PR already exists,
+  update it. This avoids a separate full CI run for the version and lists.
+- Wait for successful required checks and the merge. Capture the full merge
+  commit ID and review any changes since the reviewed branch tip, including
+  intervening changes on `main`, before building the upload.
 
 ## Build and verify
 
