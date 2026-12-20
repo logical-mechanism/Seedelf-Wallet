@@ -1,0 +1,28 @@
+# Same command families as the owner's .claude/settings.json.
+prefix_rule(
+    pattern = [["ssh", "scp", "sftp", "sudo", "crontab"]],
+    decision = "forbidden",
+    justification = "Leave remote access and machine administration to the owner.",
+    match = ["ssh host", "sudo true"],
+)
+prefix_rule(
+    pattern = ["gh", ["auth", "secret", "ssh-key", "gpg-key", "gist"]],
+    decision = "forbidden",
+    justification = "Leave GitHub credentials and gists to the owner.",
+    match = ["gh secret list"],
+    not_match = ["gh pr view"],
+)
+prefix_rule(
+    pattern = ["cargo", ["publish", "login", "owner", "yank"]],
+    decision = "forbidden",
+    justification = "Leave Cargo publishing and registry access changes to the owner.",
+    match = ["cargo publish"],
+    not_match = ["cargo test --workspace --locked"],
+)
+prefix_rule(
+    pattern = ["npm", ["publish", "login", "adduser", "token"]],
+    decision = "forbidden",
+    justification = "Leave npm publishing and registry access changes to the owner.",
+    match = ["npm token list"],
+    not_match = ["npm test"],
+)
