@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedelf PR Review"
+  short_description: "Review Seedelf diffs and report actionable regressions"
+  default_prompt: "Use $seedelf-pr-review to review this branch against main and report findings by severity."

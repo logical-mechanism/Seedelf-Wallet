@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedelf Translations"
+  short_description: "Maintain English, Spanish and Japanese wallet copy"
+  default_prompt: "Use $seedelf-i18n to check the changed strings, translations and critical warnings."

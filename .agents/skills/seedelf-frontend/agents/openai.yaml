@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedelf Wallet UI"
+  short_description: "Build and check Seedelf Wallet screens and the pay page"
+  default_prompt: "Use $seedelf-frontend to update this screen and verify the tab and side panel layouts."

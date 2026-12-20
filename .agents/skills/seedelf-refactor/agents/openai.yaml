@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedelf Refactoring"
+  short_description: "Split Rust and TypeScript modules without behavior changes"
+  default_prompt: "Use $seedelf-refactor to plan a behavior-preserving module split and identify its checks."

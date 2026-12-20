@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seedelf Chunk"
+  short_description: "Plan, resume or close a Seedelf work chunk"
+  default_prompt: "Use $seedelf-chunk to resume the selected wallet plan and identify the next unfinished step."
