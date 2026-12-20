@@ -2198,6 +2198,29 @@ mod withdraw {
         utxo
     }
 
+    /// `utxo` with the Seedelf `name` beside what it holds.
+    fn with_seedelf(w: &World, mut utxo: UtxoResponse, name: &str) -> UtxoResponse {
+        utxo.asset_list.get_or_insert_with(Vec::new).push(Asset {
+            decimals: 0,
+            quantity: "1".into(),
+            policy_id: w.chain.config.contract.seedelf_policy_id.clone(),
+            asset_name: name.into(),
+            fingerprint: String::new(),
+        });
+        utxo
+    }
+
+    /// The web wallet's Remove of `utxo`: the Seedelf it lists the UTxO by, burnt.
+    fn removal(w: &World, utxo: &UtxoResponse) -> anyhow::Result<build::ScriptSpend> {
+        build::remove(
+            &w.chain,
+            utxo,
+            &build::seedelf_in(&w.chain, utxo)?,
+            &w.owner,
+            w.signer,
+        )
+    }
+
     fn spends_only(spends: usize) -> Budgets {
         let result: Vec<Value> = (0..spends)
             .map(|i| {
@@ -2232,6 +2255,17 @@ mod withdraw {
         spent: &[UtxoResponse],
         built: &build::FinalSpend,
         script_bytes: u64,
+    ) -> Decoded {
+        assert_spend_within(w, spent, built, script_bytes, 1_000)
+    }
+
+    /// [`assert_spend`], its fee at most `slack` over the ledger's minimum.
+    fn assert_spend_within(
+        w: &World,
+        spent: &[UtxoResponse],
+        built: &build::FinalSpend,
+        script_bytes: u64,
+        slack: u64,
     ) -> Decoded {
         let tx = decode(&built.tx);
         let mut expected: Vec<(String, u64)> = spent
@@ -2314,7 +2348,7 @@ mod withdraw {
         assert_eq!(tx.fee % 2, 0);
         assert!(tx.fee >= needed, "fee {} covers {needed}", tx.fee);
         assert!(
-            tx.fee - needed < 1_000,
+            tx.fee - needed < slack,
             "fee {} is close to {needed}",
             tx.fee
         );
@@ -2562,9 +2596,7 @@ mod withdraw {
 
         // To an address: the token burned, the rest of its ADA there.
         let to = key_address(Network::Testnet);
-        let spend = build::remove(&w.chain, &utxo, &w.owner, w.signer)
-            .unwrap()
-            .change_to(&to);
+        let spend = removal(&w, &utxo).unwrap().change_to(&to);
         let draft = decode(
             &spend
                 .clone()
@@ -2611,7 +2643,7 @@ mod withdraw {
         );
 
         // Back into the Seedelf balance: one owned contract output.
-        let spend = build::remove(&w.chain, &utxo, &w.owner, w.signer).unwrap();
+        let spend = removal(&w, &utxo).unwrap();
         let built = finish(&w, spend, &Budgets::from_ogmios(&measured(1)).unwrap());
         let tx = assert_spend(&w, std::slice::from_ref(&utxo), &built, both_scripts);
         assert_eq!(tx.outputs.len(), 1);
@@ -2680,22 +2712,13 @@ mod withdraw {
         assert!(err(&to, 2_000_000, &tokens(&[("nope", 1)])).contains("doesn't hold the token"));
         assert!(err(&to, 9_900_000, &none).contains("Not enough ADA"));
 
-        // Removing needs exactly one seedelf.
+        // Removing needs a Seedelf (two in one UTxO: remove_burns_one_of_two_seedelfs_and_the_rest_comes_back).
         let plain = owned(&w, 0x02, 0, 5_000_000, &[]);
-        let e = build::remove(&w.chain, &plain, &w.owner, w.signer)
-            .err()
-            .unwrap();
-        assert!(e.to_string().contains("exactly one Seedelf"), "{e}");
-        let mut two = seedelf(&w, 0x03, &format!("5eed0e1f{}", "01".repeat(28)));
-        let second = two.asset_list.as_ref().unwrap()[0].clone();
-        two.asset_list.as_mut().unwrap().push(Asset {
-            asset_name: format!("5eed0e1f{}", "02".repeat(28)),
-            ..second
-        });
-        assert!(build::remove(&w.chain, &two, &w.owner, w.signer).is_err());
+        let e = removal(&w, &plain).err().unwrap();
+        assert!(e.to_string().contains("holds no Seedelf"), "{e}");
         // A burn needs the policy's budget.
         let utxo = seedelf(&w, 0x04, &format!("5eed0e1f{}", "03".repeat(28)));
-        let spend = build::remove(&w.chain, &utxo, &w.owner, w.signer)
+        let spend = removal(&w, &utxo)
             .unwrap()
             .proven(|r, vkh| create_proof(r.clone(), w.sk, vkh.to_string()))
             .unwrap();
@@ -2724,22 +2747,284 @@ mod withdraw {
         assert_eq!(left, 1);
     }
 
-    /// Chunk 51, t1a#14: Remove takes a UTxO holding one of one Seedelf, as its
-    /// policy mints and burns exactly one: one listing two of a Seedelf (which
-    /// no chain holds) is refused, never half burnt.
+    /// Chunk 51, t1a#14: Remove burns one of one Seedelf, as its policy mints
+    /// and burns exactly one: a UTxO listing two of the one it burns (which no
+    /// chain holds) is refused, never half burnt.
     #[test]
     fn remove_takes_only_one_of_one_seedelf() {
         let w = world();
         let name = format!("5eed0e1f{}", "05".repeat(28));
         let mut twice = seedelf(&w, 0x05, &name);
         twice.asset_list.as_mut().unwrap()[0].quantity = "2".into();
-        let refused =
-            build::remove(&w.chain, &twice, &w.owner, w.signer).map(|spend| spend.inputs().len());
+        let refused = removal(&w, &twice).map(|spend| spend.inputs().len());
         assert!(
             matches!(&refused, Err(e) if e.to_string().contains("exactly one Seedelf")),
             "{refused:?}"
         );
-        assert!(build::remove(&w.chain, &seedelf(&w, 0x05, &name), &w.owner, w.signer).is_ok());
+        assert!(removal(&w, &seedelf(&w, 0x05, &name)).is_ok());
+    }
+
+    /// A bounty report against 1.11.3: Remove refused a UTxO holding two
+    /// Seedelfs, so what it held stayed out of the balance for good, and a
+    /// session's return could make one (`a_deposit_puts_each_seedelf_in_an_output_of_its_own`).
+    /// It burns the Seedelf asked for, and everything else comes back: into the
+    /// contract each other Seedelf in an output of its own and the rest in one
+    /// holding none, or to an address as it was.
+    #[test]
+    fn remove_burns_one_of_two_seedelfs_and_the_rest_comes_back() {
+        let w = world();
+        let policy = w.chain.config.contract.seedelf_policy_id.clone();
+        let first = format!("5eed0e1f{}", "06".repeat(28));
+        let second = format!("5eed0e1f{}", "07".repeat(28));
+        let both = with_seedelf(
+            &w,
+            with_seedelf(&w, owned(&w, 0x06, 0, 100_000_000, &[("tok", 9)]), &first),
+            &second,
+        );
+        let both_scripts = 629 + 519;
+        let budgets = Budgets::from_ogmios(&measured(1)).unwrap();
+        let alone = |name: &str| {
+            let seedelf = Token::new(policy.clone(), name.to_string(), 1).unwrap();
+            wallet_minimum_lovelace_with_assets(
+                &w.chain.params,
+                Assets::new().add(seedelf).unwrap(),
+            )
+            .unwrap()
+        };
+        // The wallet burns the Seedelf it lists the UTxO by: the first.
+        assert_eq!(
+            build::seedelf_in(&w.chain, &both).unwrap(),
+            hex::decode(&first).unwrap()
+        );
+
+        // Back into the contract: the second Seedelf alone at its least, the rest beside none.
+        let built = finish(&w, removal(&w, &both).unwrap(), &budgets);
+        let tx = assert_spend(&w, std::slice::from_ref(&both), &built, both_scripts);
+        assert_eq!(
+            tx.mint,
+            BTreeMap::from([((policy.clone(), first.clone()), -1)])
+        );
+        assert_eq!(tx.outputs.len(), 2);
+        let key = (policy.clone(), second.clone());
+        let (kept, rest): (Vec<&Out>, Vec<&Out>) =
+            tx.outputs.iter().partition(|o| o.assets.contains_key(&key));
+        assert_eq!(kept[0].assets, BTreeMap::from([(key.clone(), 1)]));
+        assert_eq!(kept[0].lovelace, alone(&second));
+        assert!(rest[0].assets.keys().all(|(p, _)| *p != policy));
+        assert_eq!(rest[0].assets.values().sum::<u64>(), 9);
+        assert_eq!(
+            rest[0].lovelace,
+            100_000_000 - alone(&second) - built.fee.total
+        );
+        for o in &tx.outputs {
+            assert_eq!(o.address, w.wallet);
+            assert!(o.register.as_ref().unwrap().is_owned(w.sk).unwrap());
+        }
+
+        // To an address: all of it but the burnt Seedelf, there.
+        let to = key_address(Network::Testnet);
+        let built = finish(&w, removal(&w, &both).unwrap().change_to(&to), &budgets);
+        let tx = assert_spend(&w, std::slice::from_ref(&both), &built, both_scripts);
+        assert!(tx.outputs.iter().all(|o| o.address == to));
+        assert!(tx.outputs.iter().any(|o| o.assets.contains_key(&key)));
+
+        // The CLI burns the Seedelf it's named: the second, and the first comes back alone.
+        let spend = build::remove(
+            &w.chain,
+            &both,
+            &hex::decode(&second).unwrap(),
+            &w.owner,
+            w.signer,
+        )
+        .unwrap();
+        let built = finish(&w, spend, &budgets);
+        let tx = assert_spend(&w, std::slice::from_ref(&both), &built, both_scripts);
+        assert_eq!(
+            tx.mint,
+            BTreeMap::from([((policy.clone(), second.clone()), -1)])
+        );
+        assert!(
+            tx.outputs
+                .iter()
+                .any(|o| o.assets == BTreeMap::from([((policy.clone(), first.clone()), 1)]))
+        );
+
+        // A hand-built pair holding the other's least and an output of ADA alone's: past the
+        // fee, the ADA left is too little to stand alone, and rides with the other Seedelf.
+        let ada_alone =
+            wallet_minimum_lovelace_with_assets(&w.chain.params, Assets::new()).unwrap();
+        let mut pair = with_seedelf(&w, seedelf(&w, 0x09, &first), &second);
+        pair.value = (alone(&second) + ada_alone).to_string();
+        let built = finish(&w, removal(&w, &pair).unwrap(), &budgets);
+        let tx = assert_spend(&w, std::slice::from_ref(&pair), &built, both_scripts);
+        assert_eq!(tx.outputs.len(), 1);
+        assert_eq!(tx.outputs[0].assets, BTreeMap::from([(key.clone(), 1)]));
+        assert_eq!(
+            tx.outputs[0].lovelace,
+            alone(&second) + ada_alone - built.fee.total
+        );
+
+        // One it doesn't hold is refused in words.
+        let missing = hex::decode(format!("5eed0e1f{}", "08".repeat(28))).unwrap();
+        let e = build::remove(&w.chain, &both, &missing, &w.owner, w.signer)
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("exactly one Seedelf"), "{e}");
+    }
+
+    /// A deposit of Seedelfs alone has an output fewer when the ADA left past
+    /// the fee can't stand alone, so its drafts can need fees either side of
+    /// each other, which `settle` took for one that never settles (the review
+    /// of the fix for a bounty report against 1.11.3). A Remove of one of two
+    /// settles at every amount across where the two layouts meet.
+    #[test]
+    fn a_remove_settles_where_the_ada_left_meets_an_outputs_least() {
+        let w = world();
+        let policy = w.chain.config.contract.seedelf_policy_id.clone();
+        let first = format!("5eed0e1f{}", "0b".repeat(28));
+        let second = format!("5eed0e1f{}", "0c".repeat(28));
+        let alone = wallet_minimum_lovelace_with_assets(
+            &w.chain.params,
+            Assets::new()
+                .add(Token::new(policy, second.clone(), 1).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let ada_alone =
+            wallet_minimum_lovelace_with_assets(&w.chain.params, Assets::new()).unwrap();
+        let budgets = Budgets::from_ogmios(&measured(1)).unwrap();
+        let mut layouts = std::collections::BTreeSet::new();
+        // The ADA past both outputs' least runs through the fee: below it the rest rides.
+        let mut over = Vec::new();
+        for extra in (190_000..=300_000u64).step_by(500) {
+            let mut pair = with_seedelf(&w, seedelf(&w, 0x0b, &first), &second);
+            pair.value = (alone + ada_alone + extra).to_string();
+            let built = removal(&w, &pair)
+                .unwrap()
+                .proven(|r, vkh| create_proof(r.clone(), w.sk, vkh.to_string()))
+                .unwrap()
+                .finalize(&budgets)
+                .unwrap_or_else(|e| panic!("{extra} past both outputs' least: {e:#}"));
+            // Where the layouts meet, no fee is exactly its own draft's: the higher goes,
+            // paying an output's bytes over at most, never under.
+            let tx =
+                assert_spend_within(&w, std::slice::from_ref(&pair), &built, 629 + 519, 10_000);
+            let (mem, steps) = tx
+                .redeemers
+                .iter()
+                .fold((0, 0), |(m, s), r| (m + r.budget.mem, s + r.budget.steps));
+            let needed = ledger_minimum_fee(&w.chain.params, tx.size_signed, mem, steps, 629 + 519);
+            if tx.fee - needed >= 1_000 {
+                over.push(extra);
+            }
+            layouts.insert(tx.outputs.len());
+        }
+        // Only there: one short run, an output's bytes wide.
+        assert!(!over.is_empty() && over.len() <= 20, "{over:?}");
+        assert!(over.windows(2).all(|p| p[1] - p[0] == 500), "{over:?}");
+        assert_eq!(layouts, std::collections::BTreeSet::from([1, 2]));
+    }
+
+    /// A bounty report against 1.11.3: a deposit put Seedelfs in the output
+    /// carrying its ADA, which the wallet lists rather than counts, and two
+    /// there kept it out for good. Anyone can pay a session's address
+    /// Seedelfs, which its return deposits. Each Seedelf goes in an output of
+    /// its own at its least, and the ADA in one holding none where it can stand
+    /// alone; too little to stand alone rides with the last Seedelf, so a
+    /// deposit never needs more than its Seedelfs' outputs.
+    #[test]
+    fn a_deposit_puts_each_seedelf_in_an_output_of_its_own() {
+        let w = world();
+        let params = &w.chain.params;
+        let policy = w.chain.config.contract.seedelf_policy_id.clone();
+        let seedelf =
+            |b: &str| Token::new(policy.clone(), format!("5eed0e1f{}", b.repeat(28)), 1).unwrap();
+        let token = Token::new(TOKEN_POLICY.to_string(), hex::encode("tok"), 5).unwrap();
+        let assets = |tokens: &[&Token]| {
+            tokens
+                .iter()
+                .fold(Assets::new(), |all, t| all.add((*t).clone()).unwrap())
+        };
+        let least = |tokens: &[&Token]| {
+            wallet_minimum_lovelace_with_assets(params, assets(tokens)).unwrap()
+        };
+        // Each output: the Seedelfs it holds, its other tokens, its lovelace.
+        let laid = |lovelace: u64, tokens: &[&Token]| -> anyhow::Result<Vec<(usize, usize, u64)>> {
+            Ok(
+                build::deposit_outputs(params, &w.wallet, &w.owner, lovelace, &assets(tokens))?
+                    .iter()
+                    .map(|o| {
+                        let (mut seedelfs, mut others) = (0, 0);
+                        for (p, names) in o.assets.iter().flat_map(|a| a.iter()) {
+                            if hex::encode(p.0) == policy {
+                                seedelfs += names.len();
+                            } else {
+                                others += names.len();
+                            }
+                        }
+                        (seedelfs, others, o.lovelace)
+                    })
+                    .collect(),
+            )
+        };
+        let (s1, s2) = (seedelf("01"), seedelf("02"));
+        let (l1, l2, ada) = (least(&[&s1]), least(&[&s2]), least(&[]));
+
+        // Beside another token: each Seedelf alone at its least, the ADA with the token.
+        assert_eq!(
+            laid(50_000_000, &[&s1, &token, &s2]).unwrap(),
+            vec![(1, 0, l1), (1, 0, l2), (0, 1, 50_000_000 - l1 - l2)]
+        );
+        assert_eq!(
+            build::minimum_deposit(params, &assets(&[&s1, &token, &s2])).unwrap(),
+            l1 + l2 + least(&[&token])
+        );
+        // Seedelfs alone: the ADA in an output of its own where it can stand alone,
+        assert_eq!(
+            laid(50_000_000, &[&s1, &s2]).unwrap(),
+            vec![(1, 0, l1), (1, 0, l2), (0, 0, 50_000_000 - l1 - l2)]
+        );
+        assert_eq!(
+            laid(l1 + l2 + ada, &[&s1, &s2]).unwrap(),
+            vec![(1, 0, l1), (1, 0, l2), (0, 0, ada)]
+        );
+        // with the last Seedelf where it can't,
+        assert_eq!(
+            laid(l1 + l2 + ada - 1, &[&s1, &s2]).unwrap(),
+            vec![(1, 0, l1), (1, 0, l2 + ada - 1)]
+        );
+        assert_eq!(
+            laid(l1 + l2, &[&s1, &s2]).unwrap(),
+            vec![(1, 0, l1), (1, 0, l2)]
+        );
+        // and no less than the Seedelfs' outputs.
+        assert_eq!(
+            build::minimum_deposit(params, &assets(&[&s1, &s2])).unwrap(),
+            l1 + l2
+        );
+        let short = laid(l1 + l2 - 1, &[&s1, &s2]).unwrap_err();
+        assert!(short.to_string().contains("needs at least"), "{short}");
+        // Nothing but ADA, or another token: as before.
+        assert_eq!(laid(5_000_000, &[]).unwrap(), vec![(0, 0, 5_000_000)]);
+        assert_eq!(build::minimum_deposit(params, &Assets::new()).unwrap(), ada);
+        assert_eq!(laid(5_000_000, &[&token]).unwrap(), vec![(0, 1, 5_000_000)]);
+        // At its least a deposit builds, and at a lovelace less it doesn't, whatever it holds.
+        for k in 0..=3u8 {
+            for m in [0usize, 1, 20, 21, 45] {
+                let mut tokens: Vec<Token> = (0..k)
+                    .map(|i| seedelf(&format!("{:02x}", 0x10 + i)))
+                    .collect();
+                tokens.extend((0..m).map(|i| {
+                    Token::new(TOKEN_POLICY.to_string(), hex::encode(format!("t{i}")), 3).unwrap()
+                }));
+                let held: Vec<&Token> = tokens.iter().collect();
+                let least = build::minimum_deposit(params, &assets(&held)).unwrap();
+                assert!(laid(least, &held).is_ok(), "{k} Seedelfs, {m} tokens");
+                assert!(laid(least - 1, &held).is_err(), "{k} Seedelfs, {m} tokens");
+            }
+        }
+        // Another policy's token is never taken for a Seedelf.
+        assert!(build::is_seedelf(&s1) && !build::is_seedelf(&token));
     }
 
     /// Chunk 51, t1a#15: a payment to an address of none of a token is

@@ -65,7 +65,7 @@ test("removes a seedelf, and refuses what it must", () => {
 
   assert.throws(() => buildWithdraw(key, "{}"), /bad withdrawal request/);
   assert.throws(() => buildWithdraw(key, JSON.stringify(withdrawal("amount", { to: "nope" }))), /isn't a Cardano address/);
-  assert.throws(() => buildRemove(key, JSON.stringify({ ...request, utxo: owned[0] })), /exactly one Seedelf/);
+  assert.throws(() => buildRemove(key, JSON.stringify({ ...request, utxo: owned[0] })), /holds no Seedelf/);
   assert.throws(() => buildRemove(key, "{}"), /bad removal request/);
   key.free();
 });

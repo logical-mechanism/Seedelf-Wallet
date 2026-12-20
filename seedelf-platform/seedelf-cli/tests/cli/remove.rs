@@ -60,6 +60,57 @@ async fn remove_burns_token_and_returns_ada() {
     assert_eq!(burned, -1, "exactly one seedelf token must be burned");
 }
 
+/// A bounty report against 1.11.3: `remove` refused a UTxO holding two
+/// Seedelfs, which the wallet's deposits made then, so what it held was stuck.
+/// It burns the Seedelf named, and the other goes to the address with the
+/// leftover ADA.
+#[tokio::test]
+#[serial]
+async fn remove_burns_the_seedelf_named_and_the_other_goes_with_the_rest() {
+    let mut scenario = Scenario::start().await;
+    let other = format!("5eed0e1f{}", "0a".repeat(28));
+    let mut both = seedelf_utxo(scenario.scalar, 1, 40_000_000, SAMPLE_SEEDELF);
+    let named = both.asset_list.as_ref().unwrap()[0].clone();
+    both.asset_list
+        .as_mut()
+        .unwrap()
+        .push(seedelf_koios::koios::Asset {
+            asset_name: other.clone(),
+            ..named
+        });
+    scenario.mount_credential_utxos(vec![both]).await;
+    scenario.mount_evaluate_mint(1).await;
+    scenario.mount_collateral().await;
+    scenario.mount_submit().await;
+
+    run(
+        RemoveArgs {
+            own_collateral: false,
+            seedelf: SAMPLE_SEEDELF.to_string(),
+            address: external_address_bech32(),
+        },
+        PREPROD,
+        VARIANT,
+    )
+    .await
+    .expect("remove should succeed");
+
+    let params = protocol_params().await;
+    let tx = decode_tx(&scenario.submitted_cbor().await);
+    assert_sound_transaction(&tx, &scenario, &params);
+    assert_eq!(tx.mint.len(), 1, "one token burned");
+    assert_eq!(
+        tx.mint.get(&(seedelf_policy(), SAMPLE_SEEDELF.to_string())),
+        Some(&-1)
+    );
+    let paid = tx.outputs_to(&external_address());
+    assert!(
+        paid.iter()
+            .any(|o| o.assets.get(&(seedelf_policy(), other.clone())) == Some(&1)),
+        "the other Seedelf goes to the address"
+    );
+}
+
 /// A `remove` scenario with everything a burn needs mounted, the Seedelf
 /// under `owner`'s register (the wallet's own when `None`), paying
 /// `address`: the run's refusal, and how often it evaluated and sent.

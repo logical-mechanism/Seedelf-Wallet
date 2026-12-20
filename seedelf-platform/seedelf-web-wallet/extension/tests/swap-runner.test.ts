@@ -11,11 +11,13 @@ import { describe, expect, it } from "vitest";
 
 import { bodyOutpoints } from "../src/background/cbor";
 import { builtOutputs } from "../src/background/minswap";
+import { bech32 } from "./fixtures/bech32";
 import { txIdOf } from "./fixtures/cbor";
+import { bytes } from "./fixtures/swap-tx";
 import { READ_EVERY_MS, slippageKeeping } from "../src/background/sessions";
 import { t as tr } from "../src/i18n";
 import { lovejoinOf } from "./chain-fixtures";
-import { loadTestWasm } from "./fakes";
+import { loadTestWasm, sessionSwap } from "./fakes";
 import {
   ASK,
   atSession,
@@ -983,6 +985,70 @@ describe("a swap's order found spent (independent review M18)", () => {
       atSession("dd".repeat(32), 0, "1500000"),
     ]);
     expect((await bookOf(t)).sessions[0]!.auto!.fills).toEqual(["aa".repeat(32), "dd".repeat(32)]);
+  });
+
+  describe("what reaches the account after its first return (a bounty report against 1.11.3)", () => {
+    const LATE = "bb".repeat(32);
+    /**
+     * A split route, told filled by its first leg, which its return brought back; then `late` is all that's at the
+     * account: 1.86 ₳ beside its tokens pays a deposit and fee, not a stranger's margin besides.
+     */
+    async function afterTheReturn(late: (now: number) => ReturnType<typeof atSession>) {
+      const t = await unlocked();
+      const sessions = signing(t);
+      const now = t.clock.now;
+      await t.store.set("sessions.preprod", {
+        next: 1,
+        sessions: [
+          {
+            index: 0,
+            ownStake: true,
+            createdAt: now,
+            txs: [
+              { kind: "out", txHash: "01".repeat(32), at: now, confirmed: true },
+              { kind: "swap", txHash: SWAP_TX, at: now, confirmed: true, orders: [`${SWAP_TX}#0`, `${SWAP_TX}#2`], minAmountOut: "902083681" },
+              { kind: "back", txHash: "0b".repeat(32), at: now, confirmed: true },
+            ],
+            swap: { ...ASK, ...buying, amountOut: "906594100", minAmountOut: "902083681" },
+            auto: {
+              approved: { minAmountOut: "902083681", fund: { lovelace: "16000000", tokens: [] } },
+              filled: now,
+              fills: ["aa".repeat(32)],
+            },
+          },
+        ],
+      });
+      t.koios.addedToAccounts.push(atContract(SWAP_TX, 0), atContract(SWAP_TX, 2), late(now));
+      t.koios.spent.add(`${SWAP_TX}#0`);
+      t.koios.spent.add(`${SWAP_TX}#2`);
+      const view = await sessions.advance("preprod", 0, true);
+      return { t, view };
+    }
+    const leg = () => atSession(LATE, 0, "1860000", [[MIN, "456594100"]]);
+
+    it("brings the leg its outcome was told without back alone as the swap's own, never held to a stranger's margin", async () => {
+      const { t, view } = await afterTheReturn(leg);
+      expect(view.txs.map((x) => x.kind)).toEqual(["out", "swap", "back", "back"]);
+      expect(bodyOutpoints(t.koios.submitted.at(-1)!, 0)).toEqual([`${LATE}#0`]);
+    });
+
+    it("keeps to a stranger's margin what isn't a leg: landed after the outcome, another token beside, or under someone else's stake key", async () => {
+      const junk = "77".repeat(28) + "6a756e6b";
+      // The session's payment key, under a stake key of someone else's.
+      const elsewhere = bech32("addr_test", bytes("00" + sessionSwap.keyHash + "5e".repeat(28)));
+      const strangers: Array<(now: number) => ReturnType<typeof atSession>> = [
+        (now) => ({ ...leg(), block_time: Math.floor(now / 1000) + 600 }),
+        // A second policy's token beside: 2.018 ₳ pays the two tokens' deposit and fee (1.998 ₳), not a stranger's
+        // margin besides (2.038 ₳).
+        () => atSession(LATE, 0, "2018000", [[MIN, "456594100"], [junk, "1"]]),
+        () => ({ ...leg(), address: elsewhere }),
+      ];
+      for (const late of strangers) {
+        const { t, view } = await afterTheReturn(late);
+        expect(view.txs.map((x) => x.kind)).toEqual(["out", "swap", "back"]);
+        expect(t.koios.submitted).toHaveLength(0);
+      }
+    });
   });
 });
 

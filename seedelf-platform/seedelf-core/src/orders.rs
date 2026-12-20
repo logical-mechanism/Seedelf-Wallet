@@ -445,7 +445,12 @@ fn fills_once(d: &PlutusData) -> bool {
 /// writes a part-filled order's remnant), and its script reads it as data. So
 /// it's read as the node reads it, a constructor nested in the general form
 /// with an indefinite pair among the rest ([`crate::cbor::definite_pairs`]).
-/// Only the reading: a cancel carries and hashes the datum's own bytes.
+/// Only the reading. A cancel carries the datum as Pallas writes it back
+/// (pallas-txbuilder decodes a witness datum, and `with_integrity` encodes
+/// the transaction again), which is its own bytes for every order seen so far.
+/// An order kept by hash whose datum was spelled otherwise reads as the
+/// session's, but its cancel is refused in the wallet: its datum hashes to
+/// another (a bounty report against 1.11.3; the backlog's line).
 pub fn read(protocol: Protocol, datum: &[u8]) -> Result<OrderRead> {
     let unreadable = || {
         anyhow!(

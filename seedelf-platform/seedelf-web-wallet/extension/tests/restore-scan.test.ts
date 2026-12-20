@@ -14,6 +14,7 @@ import { txInputs } from "../src/background/cbor";
 import { handle, type Context } from "../src/background/handlers";
 import type { KoiosUtxo } from "../src/background/koios";
 import { builtOutputs } from "../src/background/minswap";
+import { CONTRACT_V1 } from "../src/background/balances";
 import { NetworkChoice } from "../src/background/preferences";
 import type { SessionService } from "../src/background/sessions";
 import { WalletLocked } from "../src/background/wallet";
@@ -404,6 +405,60 @@ describe("the restore scan", () => {
     expect(review.inputs).toBe(3);
     expect(review.leftOut ?? []).toEqual([]);
     expect(review.tokens.filter((x) => x.policyId === "cd".repeat(28))).toHaveLength(25);
+  });
+
+  describe("what spent its order (a bounty report against 1.11.3)", () => {
+    const FILL = "f1".repeat(32);
+    /**
+     * Found session 0, whose swap's order a transaction spent that paid the account `paid` on 1.86 ₳: enough for a
+     * deposit and fee, not for a stranger's margin besides. `change` ₳ of the swap's change is still there beside it.
+     */
+    async function filledThenFound(paid: Array<[string, string]>, change?: string) {
+      const t = await unlocked();
+      const sessions = signing(t);
+      const at = { bech32: sessionSwap.address, cred: sessionSwap.keyHash };
+      await usedWith(t, 0, [
+        [FILL, 5_000_200],
+        [SWAP_TX, 5_000_100],
+        [FUNDING_TX, 5_000_000],
+      ]);
+      swapped(t);
+      t.koios.txSpends.set(FILL, [{ payment_addr: { bech32: ORDER_AT, cred: ORDER_SCRIPT }, tx_hash: SWAP_TX, tx_index: 0 }]);
+      t.koios.txOutputs.set(FILL, [{ payment_addr: at, tx_index: 0 }]);
+      t.koios.addedToAccounts.push(orderRow(SWAP_TX), atSession(FILL, 0, "1860000", paid));
+      if (change) t.koios.addedToAccounts.push(atSession(SWAP_TX, 1, change));
+      t.koios.spent.add(`${SWAP_TX}#0`);
+      expect(await sessions.scan("preprod")).toEqual({ used: 1, found: [0] });
+      const [found] = (await bookOf(t))!.sessions;
+      expect(found!.recovered.own).toEqual([SWAP_TX]);
+      expect(found!.recovered.proceeds).toEqual([FILL]);
+      return sessions;
+    }
+
+    it("takes a fill as the session's own: alone, it comes back on what its deposit takes, never held to a stranger's margin", async () => {
+      const sessions = await filledThenFound([[MIN, "906594100"]]);
+      const review = await sessions.backBuild("preprod", 0, true);
+      expect(review.inputs).toBe(1);
+      expect(review.leftOut ?? []).toEqual([]);
+      expect(review.tokens.map((x) => x.policyId + x.assetName)).toEqual([MIN]);
+    });
+
+    it("holds one paying more kinds of token than a swap's proceeds to a stranger's margin: the session's ADA never carries them", async () => {
+      // 24 tokens of someone else's beside the MIN: their deposit takes more than the 1.86 ₳ they came on.
+      const junk = (i: number): [string, string] => ["77".repeat(28) + i.toString(16).padStart(8, "0"), "1"];
+      const sessions = await filledThenFound([[MIN, "906594100"], ...Array.from({ length: 24 }, (_, i) => junk(i))], "5000000");
+      const review = await sessions.backBuild("preprod", 0, true);
+      expect(review.inputs).toBe(1);
+      expect(review.leftOut).toEqual([{ txHash: FILL, txIndex: 0, reason: "cost" }]);
+    });
+
+    it("holds one paying a Seedelf to a stranger's margin: its output of its own would come out of the session's ADA", async () => {
+      const seedelf: [string, string] = [CONTRACT_V1.seedelfPolicyId + "5eed0e1f" + "0f".repeat(28), "1"];
+      const sessions = await filledThenFound([[MIN, "906594100"], seedelf], "5000000");
+      const review = await sessions.backBuild("preprod", 0, true);
+      expect(review.inputs).toBe(1);
+      expect(review.leftOut).toEqual([{ txHash: FILL, txIndex: 0, reason: "cost" }]);
+    });
   });
 
   it("fails, writing nothing, while the server lists money at a used account but none of its transactions", async () => {

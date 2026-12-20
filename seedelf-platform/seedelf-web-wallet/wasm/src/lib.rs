@@ -1074,26 +1074,24 @@ pub mod api {
     /// output, so each one more costs a little to run.
     const STRANGER_MARGIN: u64 = 50_000;
 
-    /// The deposit outputs `tokens` need in a return (`build::deposit_outputs`,
-    /// `MAXIMUM_TOKENS_PER_UTXO` to an output, each with a register): the least
-    /// lovelace they carry, and about their bytes, measured on the same
-    /// stand-in outputs the minimum is.
+    /// The deposit outputs `tokens` need in a return, laid out as
+    /// `build::deposit_outputs` lays them out (`build::deposit_chunks`: each
+    /// Seedelf in an output of its own, the rest `MAXIMUM_TOKENS_PER_UTXO` to an
+    /// output, each with a register): the least lovelace they carry, and about
+    /// their bytes, measured on the same stand-in outputs the minimum is. So a
+    /// stranger's Seedelfs pay for the outputs they take, or stay.
     fn deposit_measure(params: &ProtocolParameters, tokens: &Assets) -> Result<(u64, u64)> {
-        use seedelf_core::constants::{MAXIMUM_TOKENS_PER_UTXO, OVERHEAD_COST};
-        let chunks = if tokens.is_empty() {
-            vec![Assets::new()]
-        } else {
-            tokens.split(MAXIMUM_TOKENS_PER_UTXO as usize)
-        };
+        use seedelf_core::constants::OVERHEAD_COST;
         let per_byte = params.coins_per_utxo_size.max(1);
-        chunks
-            .into_iter()
-            .try_fold((0u64, 0u64), |(lovelace, bytes), chunk| {
+        build::deposit_chunks(tokens).into_iter().try_fold(
+            (0u64, 0u64),
+            |(lovelace, bytes), chunk| {
                 let minimum =
                     seedelf_core::transaction::wallet_minimum_lovelace_with_assets(params, chunk)?;
                 let size = (minimum / per_byte).saturating_sub(OVERHEAD_COST) + AMOUNT_SLACK;
                 Ok((lovelace.saturating_add(minimum), bytes.saturating_add(size)))
-            })
+            },
+        )
     }
 
     /// A return being planned: how many UTxOs it takes, their tokens (with
@@ -5861,9 +5859,10 @@ pub mod api {
         if !owned {
             bail!("That Seedelf isn't this wallet's");
         }
+        // The Seedelf the wallet lists the UTxO by: any other beside it comes back.
         let name = build::seedelf_in(&chain, utxo)?;
         let signer = key_hash(&one_time_key(sk, seed));
-        let mut spend = build::remove(&chain, utxo, &Register::create(*sk)?, signer)?;
+        let mut spend = build::remove(&chain, utxo, &name, &Register::create(*sk)?, signer)?;
         if let Some(to) = &request.to {
             spend = spend.change_to(&payable_address(chain.network_flag, to)?);
         }
