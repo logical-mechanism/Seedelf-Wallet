@@ -1,8 +1,9 @@
 //! Refine a working private spend. The history graph is local to this
 //! decision. The transaction builder remains the authority on feasibility.
 use super::{
-    Assets, Class, Histories, Origin, ProtocolParameters, Purpose, Result, UtxoResponse,
-    eligible_inputs, holds_tokens, lovelace_of, minimum_deposit, ordered_inputs, same_utxo,
+    Assets, Class, Histories, Origin, ProtocolParameters, Purpose, Result, UNKNOWN_CLASS,
+    UtxoResponse, eligible_inputs, holds_tokens, lovelace_of, minimum_deposit, ordered_inputs,
+    same_utxo,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,12 +46,16 @@ impl Graph {
         };
         let mut seen = BTreeMap::new();
         if let Some(part) = own {
-            seen.insert(part, n);
+            seen.insert((part, None), n);
         }
         for (i, class) in classes.iter().enumerate() {
             for part in class.id.split('+') {
                 let part = if part == "public" { "public:0" } else { part };
-                let j = *seen.entry(part).or_insert(i);
+                // Change can retain a bare "unknown" after a spend with no
+                // history. It says nothing about another transaction's
+                // change. A specific "unknown:<tx>" still names a source.
+                let scope = (part == UNKNOWN_CLASS).then_some(available[i].tx_hash.as_str());
+                let j = *seen.entry((part, scope)).or_insert(i);
                 let a = find(&mut parent, i);
                 let b = find(&mut parent, j);
                 parent[a] = b;
@@ -58,7 +63,7 @@ impl Graph {
         }
         let root: Vec<_> = (0..=n).map(|i| find(&mut parent, i)).collect();
         let mut components: Vec<_> = (0..=n).map(|_| Component::default()).collect();
-        for (part, i) in seen {
+        for ((part, _), i) in seen {
             let g = &mut components[root[i]];
             g.labels += 1;
             // Change is an observable event, not an additional payer.

@@ -269,6 +269,42 @@ fn an_equal_score_never_prefers_two_independent_histories_to_one() {
 }
 
 #[test]
+fn missing_history_does_not_link_change_from_separate_spends() {
+    let w = world();
+    let rows = [
+        owned(&w, 1, 0, 8 * ADA, &[]),
+        owned(&w, 2, 0, 8 * ADA, &[]),
+        owned(&w, 3, 0, 6 * ADA, &[]),
+        owned(&w, 4, 0, 6 * ADA, &[]),
+    ];
+    // A and B share a receipt. C and D each spent money whose history
+    // was unavailable. Only a specific common source links C and D.
+    for (source, expected) in [("unknown", 0..2), ("unknown:x", 2..4)] {
+        let h = histories(
+            Purpose::Pay,
+            &[
+                (&rows[0], class("change:a+received:x", Origin::Change)),
+                (&rows[1], class("change:b+received:x", Origin::Change)),
+                (
+                    &rows[2],
+                    class(&format!("change:c+{source}"), Origin::Change),
+                ),
+                (
+                    &rows[3],
+                    class(&format!("change:d+{source}"), Origin::Change),
+                ),
+            ],
+        );
+        let spend = both(&w, &rows, &h, &pay(10 * ADA)).0.unwrap();
+        assert_eq!(
+            outpoints(&spend.inputs()),
+            outpoints(&rows[expected]),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn a_token_top_up_uses_a_receipt_already_linked_to_that_session() {
     let w = world();
     let holder = owned(&w, 1, 0, 2 * ADA, &[("tok", 5)]);
