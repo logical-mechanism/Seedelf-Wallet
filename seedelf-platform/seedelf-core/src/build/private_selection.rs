@@ -15,6 +15,7 @@ struct Component {
     sources: u128,
     labels: u128,
     accounts: u128,
+    has_public_account: bool,
     boxes: u128,
     lovelace: u128,
 }
@@ -68,6 +69,7 @@ impl Graph {
             g.labels += 1;
             // Change is an observable event, not an additional payer.
             g.sources += u128::from(!part.starts_with("change:"));
+            g.has_public_account |= part.starts_with("public:");
             g.accounts += u128::from(
                 part.starts_with("public:")
                     || part.starts_with("session:")
@@ -213,13 +215,21 @@ pub(super) fn select<T>(
     if slots.is_empty() {
         return Ok(original);
     }
-    let pool: Vec<_> = (0..coins.len())
+    let mut pool: Vec<_> = (0..coins.len())
         .filter(|&i| movable(i) && slots.iter().any(|&j| role(i) == role(j)))
         .collect();
     if pool.len() == slots.len() && slots.len() == 1 {
         return Ok(original);
     }
     let graph = Graph::new(&coins, &classes, &h.purpose);
+    // A destination or the collateral can already tie this spend to a
+    // public account. We don't know which one here. Swapping one account
+    // for another can link them even when the account count stays equal.
+    pool.retain(|&i| {
+        let root = graph.root[i];
+        !graph.components[root].has_public_account
+            || original_ids.iter().any(|&j| graph.root[j] == root)
+    });
     let score = |ids: &[usize]| Score {
         token_inputs: ids.iter().filter(|&&i| holds_tokens(&coins[i])).count(),
         ..graph.score(ids)
