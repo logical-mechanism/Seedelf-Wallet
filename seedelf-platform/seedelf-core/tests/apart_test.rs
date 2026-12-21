@@ -130,6 +130,134 @@ fn pay(lovelace: u64) -> Vec<AddressPayment> {
     }]
 }
 
+#[test]
+fn a_send_preserves_the_larger_history_and_avoids_incidental_tokens() {
+    let w = world();
+    let small = owned(&w, 1, 0, 4 * ADA, &[]);
+    let sibling = owned(&w, 2, 0, 10 * ADA, &[]);
+    let other = owned(&w, 3, 0, 6 * ADA, &[]);
+    let h = histories(
+        Purpose::Pay,
+        &[
+            (&small, received(&small)),
+            (&sibling, received(&small)),
+            (&other, received(&other)),
+        ],
+    );
+    let outputs = pay(2 * ADA);
+    for available in [
+        [small.clone(), sibling.clone(), other.clone()],
+        [other.clone(), sibling.clone(), small.clone()],
+    ] {
+        let (guarded, blind) = both(&w, &available, &h, &outputs);
+        let spend = guarded.unwrap();
+        assert_eq!(
+            outpoints(&spend.inputs()),
+            outpoints(std::slice::from_ref(&other))
+        );
+        assert_eq!(
+            outpoints(&blind.unwrap().inputs()),
+            outpoints(std::slice::from_ref(&sibling))
+        );
+        let estimate = spend.estimate().unwrap();
+        assert_eq!(
+            estimate.change_lovelace + estimate.fee.total + 2 * ADA,
+            6 * ADA
+        );
+    }
+    let bundled = owned(&w, 4, 0, 5 * ADA, &[("nft", 1)]);
+    let h = histories(
+        Purpose::Pay,
+        &[(&bundled, received(&bundled)), (&other, received(&other))],
+    );
+    let spend = both(&w, &[bundled, other.clone()], &h, &outputs).0.unwrap();
+    assert_eq!(outpoints(&spend.inputs()), outpoints(&[other]));
+    assert!(spend.estimate().unwrap().change_tokens.is_empty());
+}
+
+#[test]
+fn graph_links_across_an_unspent_bridge_beat_largest_first() {
+    let w = world();
+    let a = owned(&w, 1, 0, 9 * ADA, &[]);
+    let b = owned(&w, 2, 0, 8 * ADA, &[]);
+    let c = owned(&w, 3, 0, 7 * ADA, &[]);
+    let bridge = owned(&w, 4, 0, 2 * ADA, &[]);
+    let h = histories(
+        Purpose::Pay,
+        &[
+            (&a, class("received:a", Origin::Received)),
+            (&b, class("received:b", Origin::Received)),
+            (&c, class("received:c", Origin::Received)),
+            (
+                &bridge,
+                class("received:a+received:c+change:x", Origin::Change),
+            ),
+        ],
+    );
+    let available = [a.clone(), b, c.clone(), bridge];
+    // a+b joins b to two other sources. a+c is already public through
+    // the unspent change. The two received inputs still appear in review.
+    let spend = both(&w, &available, &h, &pay(13 * ADA)).0.unwrap();
+    assert_eq!(outpoints(&spend.inputs()), outpoints(&[a, c]));
+    assert_eq!(h.merged(&spend.inputs()).len(), 2);
+    let draft = spend.estimate().unwrap();
+    assert_eq!(draft.change_lovelace + draft.fee.total + 13 * ADA, 16 * ADA);
+}
+
+#[test]
+fn a_costlier_draft_does_not_displace_a_working_payment() {
+    let w = world();
+    let small = owned(&w, 1, 0, 4 * ADA, &[]);
+    let sibling = owned(&w, 2, 0, 8 * ADA, &[]);
+    let mut other = owned(&w, 3, 0, 5 * ADA, &[]);
+    other.tx_index = 24; // A wider index costs an extra byte.
+    let h = histories(
+        Purpose::Pay,
+        &[
+            (&small, received(&small)),
+            (&sibling, received(&small)),
+            (&other, received(&other)),
+        ],
+    );
+    let spend = both(&w, &[small.clone(), sibling, other], &h, &pay(2 * ADA))
+        .0
+        .unwrap();
+    assert_eq!(outpoints(&spend.inputs()), outpoints(&[small]));
+}
+
+#[test]
+fn a_fragmented_wallet_prices_up_to_six_alternatives_and_keeps_a_fallback() {
+    let w = world();
+    let first = owned(&w, 1, 0, 4 * ADA, &[]);
+    let other = owned(&w, 2, 0, 6 * ADA, &[]);
+    for wider in [5, 6] {
+        let mut available = vec![first.clone(), other.clone()];
+        let mut h = histories(
+            Purpose::Pay,
+            &[(&first, received(&first)), (&other, received(&other))],
+        );
+        for i in 1..=32 {
+            let sibling = owned(&w, 1, i, 10 * ADA, &[]);
+            h = h.with(&sibling.tx_hash, sibling.tx_index, received(&first));
+            available.push(sibling);
+        }
+        // Each of these distinct histories would be better than the
+        // 6 ADA one, but the wider index raises the estimated fee.
+        for i in 0..wider {
+            let mut u = owned(&w, 3, i, 5 * ADA, &[]);
+            u.tx_index = 24;
+            h = h.with(&u.tx_hash, u.tx_index, received(&u));
+            available.push(u);
+        }
+        let spend = both(&w, &available, &h, &pay(2 * ADA)).0.unwrap();
+        let expected = if wider == 5 { &other } else { &first };
+        assert_eq!(
+            outpoints(&spend.inputs()),
+            outpoints(std::slice::from_ref(expected))
+        );
+    }
+}
+
 /// A session's funding: `lovelace` and `tokens`, and its 5 ₳ collateral.
 fn funding(lovelace: u64, tokens: Assets) -> Vec<AddressPayment> {
     vec![

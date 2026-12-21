@@ -1014,6 +1014,51 @@ mod mint {
     }
 
     #[test]
+    fn private_mint_keeps_the_larger_history_and_names_the_input_actually_spent() {
+        let sk = seedelf_key_v1(PHRASE, 0).unwrap();
+        let mut req = request(vec![], "history");
+        for (hash, index, ada) in [("a1", 0, 4), ("a1", 1, 10), ("a2", 0, 6)] {
+            let mut coin = owned().remove(0);
+            coin.value = (ada * 1_000_000).to_string();
+            coin.tx_hash = hash.repeat(32);
+            coin.tx_index = index;
+            req.classes.insert(
+                format!("{}#{index}", coin.tx_hash),
+                api::ClassIn {
+                    id: format!("received:{}", coin.tx_hash),
+                    origin: "received".into(),
+                },
+            );
+            req.utxos.push(coin);
+        }
+        let coins = req.utxos.clone();
+        let result = api::build_mint(sk, req).unwrap();
+        assert_eq!(
+            result.inputs,
+            vec![OutRef {
+                tx_hash: "a2".repeat(32),
+                tx_index: 0
+            }]
+        );
+        assert_eq!(
+            result.token_name,
+            format!("5eed0e1f{}00{}", hex::encode("history"), "a2".repeat(32))[..64]
+        );
+        assert!(result.classes_mixed.is_empty());
+        assert_eq!(
+            result.lovelace.parse::<u64>().unwrap()
+                + result.fee.total.parse::<u64>().unwrap()
+                + result.change_lovelace.parse::<u64>().unwrap(),
+            6_000_000
+        );
+        assert!(crate::covers(&result.tx_cbor, &coins, &params()));
+        let bytes = hex::decode(result.tx_cbor).unwrap();
+        let tx = MultiEraTx::decode(&bytes).unwrap();
+        assert_eq!(tx.inputs().len(), 1);
+        assert_eq!(hex::encode(tx.inputs()[0].hash()), "a2".repeat(32));
+    }
+
+    #[test]
     fn drafts_and_finishes_a_mint_under_one_one_time_key() {
         let sk = seedelf_key_v1(PHRASE, 0).unwrap();
         let draft = api::draft_mint(sk, request(spendable(), "web-wallet")).unwrap();

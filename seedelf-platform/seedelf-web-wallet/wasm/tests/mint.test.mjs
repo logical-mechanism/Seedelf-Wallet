@@ -51,6 +51,27 @@ test("builds a mint, measured in the wallet, and prepares it for signing", () =>
   key.free();
 });
 
+test("a private mint leaves a larger connected balance available", () => {
+  const key = SeedelfKey.fromPhrase(phrase, 0);
+  const a = "a1".repeat(32);
+  const b = "a2".repeat(32);
+  const coins = [
+    { ...utxos[0], tx_hash: a, tx_index: 0, value: "4000000" },
+    { ...utxos[0], tx_hash: a, tx_index: 1, value: "10000000" },
+    { ...utxos[0], tx_hash: b, tx_index: 0, value: "6000000" },
+  ];
+  const classes = Object.fromEntries(coins.map((u) => [
+    `${u.tx_hash}#${u.tx_index}`, { id: `received:${u.tx_hash}`, origin: "received" },
+  ]));
+  const request = { network: "preprod", params, utxos: coins, label: "", classes };
+  const final = JSON.parse(buildMint(key, JSON.stringify(request)));
+  assert.deepEqual(final.inputs, [{ txHash: b, txIndex: 0 }]);
+  assert.equal(final.tokenName, `5eed0e1f00${b}`.slice(0, 64));
+  assert.deepEqual(final.classesMixed, []);
+  assert.equal(Number(final.changeLovelace) + Number(final.fee.total) + Number(final.lovelace), 6_000_000);
+  key.free();
+});
+
 test("explains a bad mint", () => {
   const key = SeedelfKey.fromPhrase(phrase, 0);
   assert.throws(() => buildMint(key, "{}"), /bad mint request/);
