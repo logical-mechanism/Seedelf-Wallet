@@ -205,6 +205,108 @@ fn graph_links_across_an_unspent_bridge_beat_largest_first() {
 }
 
 #[test]
+fn reviews_that_would_add_a_class_do_not_use_up_the_six_builds() {
+    let w = world();
+    // A's two outputs cover the payment. B also covers it with fewer event
+    // links. The four C outputs are connected but have distinct review
+    // classes. All six pairs from C score ahead of B and fail the class cap.
+    let rows = [
+        (
+            8,
+            "change:a1+change:a2+change:a3+change:a4+change:a5+change:a6+received:a",
+        ),
+        (
+            8,
+            "change:a1+change:a2+change:a3+change:a4+change:a5+change:a6+received:a",
+        ),
+        (
+            7,
+            "change:b1+change:b2+change:b3+change:b4+change:b5+received:b",
+        ),
+        (
+            7,
+            "change:b1+change:b2+change:b3+change:b4+change:b5+received:b",
+        ),
+        (6, "change:c1+received:c"),
+        (6, "change:c2+received:c"),
+        (6, "change:c3+received:c"),
+        (6, "change:c4+received:c"),
+    ];
+    let mut h = Histories::new(Purpose::Pay);
+    let mut available = Vec::new();
+    for (i, (ada, id)) in rows.into_iter().enumerate() {
+        let u = owned(&w, i as u8, 0, ada * ADA, &[]);
+        h = h.with(&u.tx_hash, u.tx_index, class(id, Origin::Change));
+        available.push(u);
+    }
+    let spend = both(&w, &available, &h, &pay(10 * ADA)).0.unwrap();
+    assert_eq!(outpoints(&spend.inputs()), outpoints(&available[2..4]));
+    assert_eq!(h.ties(&spend.inputs()), 0);
+}
+
+#[test]
+fn an_equal_score_never_prefers_two_independent_histories_to_one() {
+    let w = world();
+    // Both choices have zero new source pairs and three event links.
+    // A+B are already linked. C and D are separate change events with
+    // no recorded source. A merge mustn't look like a zero balance.
+    let a = owned(&w, 1, 0, 8 * ADA, &[]);
+    let b = owned(&w, 2, 0, 8 * ADA, &[]);
+    let c = owned(&w, 3, 0, 6 * ADA, &[]);
+    let d = owned(&w, 4, 0, 6 * ADA, &[]);
+    let h = histories(
+        Purpose::Pay,
+        &[
+            (&a, class("change:a+received:x", Origin::Change)),
+            (&b, class("change:b+received:x", Origin::Change)),
+            (&c, class("change:c", Origin::Change)),
+            (&d, class("change:d", Origin::Change)),
+        ],
+    );
+    let rows = [a, b, c, d];
+    let spend = both(&w, &rows, &h, &pay(10 * ADA)).0.unwrap();
+    assert_eq!(outpoints(&spend.inputs()), outpoints(&rows[..2]));
+}
+
+#[test]
+fn a_token_top_up_uses_a_receipt_already_linked_to_that_session() {
+    let w = world();
+    let holder = owned(&w, 1, 0, 2 * ADA, &[("tok", 5)]);
+    let independent = owned(&w, 2, 0, 10 * ADA, &[]);
+    let linked = owned(&w, 3, 0, 12 * ADA, &[]);
+    // The earlier funding's change can't pay, but links the 12 ADA
+    // receipt to session 3. Its history matters even when left alone.
+    let change = owned(&w, 4, 0, 2 * ADA, &[]);
+    let rows = [holder, independent, linked, change];
+    let prior = class(
+        &format!("received:{}+session:3", rows[2].tx_hash),
+        Origin::Session,
+    );
+    for (session, companion) in [("session:3", 2), ("session:4", 1)] {
+        let h = histories(
+            Purpose::Fund {
+                session: Some(session.into()),
+            },
+            &[
+                (&rows[0], received(&rows[0])),
+                (&rows[1], received(&rows[1])),
+                (&rows[2], received(&rows[2])),
+                (&rows[3], prior.clone()),
+            ],
+        );
+        let spend = both(&w, &rows, &h, &funding(3 * ADA, token("tok", 5)))
+            .0
+            .unwrap();
+        assert_eq!(
+            outpoints(&spend.inputs()),
+            outpoints(&[rows[0].clone(), rows[companion].clone()]),
+            "{session}"
+        );
+        assert!(spend.estimate().unwrap().change_tokens.is_empty());
+    }
+}
+
+#[test]
 fn a_costlier_draft_does_not_displace_a_working_payment() {
     let w = world();
     let small = owned(&w, 1, 0, 4 * ADA, &[]);

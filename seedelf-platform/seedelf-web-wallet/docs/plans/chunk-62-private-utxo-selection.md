@@ -1,6 +1,6 @@
 # Chunk 62 · Private input selection
 
-🚧 Implemented locally on `web-wallet/private-utxo-selection` from `3b597375`, ready for review.
+🚧 Integration reviewed on `web-wallet/private-utxo-selection` from `3b597375`. Awaiting the PR's checks and merge.
 
 On 2026-12-20 the owner asked for the selector to work in Seedelf and for the independent algorithm, Lean proofs and paper to live outside the wallet. The wallet must build on its own.
 
@@ -18,6 +18,12 @@ On 2026-12-20 the owner asked for the selector to work in Seedelf and for the in
 - ✅ Exercise the core selector, including transitive overlap, fees, assets, session and return protections, the six-build cap and fallback on a fragmented wallet. The unchanged box reference suite passes.
 - ✅ Check the private mint through both the Rust API and built WebAssembly, including the selected input, mint name, change and fee. Check the CLI transfer, extension history and payment tests. Update [architecture](../architecture.md#transaction-building), [flows](../flows.md) and [privacy](../privacy.md#known-links). No live transaction or release.
 - ✅ Formatting and Clippy on the changed Rust targets pass. A broader Clippy run with all test targets reports an existing `unnecessary_unwrap` in `seedelf-core/tests/exact_after_too_large_test.rs` at line 421.
+
+## Integration review
+
+- ✅ Two regressions reproduced on `41093262`. A merge could win a tie because its balance was recorded as zero. Six candidates with extra review classes could displace a valid alternative before the wallet applied its class limit. Prefer a single connected history on ties and apply the limit before keeping candidates.
+- ✅ Build private mints, Sends and Make public transactions through the worker with two synthetic receipt histories. Check the stored transaction inputs, review, fee, change history and requests. Run with recorded parameters and [live preprod parameters](../development.md#testing-layers). The separate read-only Koios test now compares the public account's balance with the actual rows, since anyone can empty the public test account.
+- ✅ Run the preprod-only worker tests and Chromium flows for public and private payments, session funding, Lovejoin and Max over recorded responses. No test submits a transaction to the network.
 
 ## Local timing
 

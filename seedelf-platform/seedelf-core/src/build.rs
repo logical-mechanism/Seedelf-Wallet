@@ -3118,18 +3118,26 @@ impl Histories {
     /// top-up's own session among them: its funding ties that session to whatever it spends, so another session's
     /// money alone ties two (1.9.3's review, F4).
     pub fn ties(&self, inputs: &[UtxoResponse]) -> usize {
-        let mut ids: Vec<String> = Vec::new();
-        for class in inputs.iter().map(|u| self.class_of(u)) {
-            if !ids.contains(&class.id) {
-                ids.push(class.id);
+        self.ties_among(inputs.iter().map(|u| self.class_of(u).id))
+    }
+
+    // The selector can compare borrowed IDs before cloning any candidate inputs.
+    fn ties_among<S: AsRef<str> + Eq>(&self, classes: impl Iterator<Item = S>) -> usize {
+        let mut ids = Vec::new();
+        for id in classes {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
+        let mut count = ids.len();
         if let Purpose::Fund { session: Some(own) } = &self.purpose
-            && !ids.iter().any(|id| id.split('+').any(|part| part == own))
+            && !ids
+                .iter()
+                .any(|id| id.as_ref().split('+').any(|part| part == own))
         {
-            ids.push(own.clone());
+            count += 1;
         }
-        if ids.len() > 1 { ids.len() } else { 0 }
+        if count > 1 { count } else { 0 }
     }
 
     /// Whether nothing is known of any of `utxos`.

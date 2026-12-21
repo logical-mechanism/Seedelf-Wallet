@@ -106,18 +106,25 @@ impl Graph {
             score.accounts += c.accounts;
             score.box_links += boxes * c.labels + (labels - boxes) * c.boxes;
             score.boxes += c.boxes;
-            score.balance += c.lovelace;
             sources += c.sources;
             labels += c.labels;
             boxes += c.boxes;
         }
-        // The smallest sufficient history preserves larger independent
-        // balances. That argument doesn't order competing merges.
-        if touched.len() > 1 {
-            score.balance = 0;
+        if let [only] = touched.as_slice() {
+            score.balance = Balance::Single(self.components[*only].lovelace);
         }
         score
     }
+}
+
+// At equal exposure keep one history together, smallest sufficient first.
+// A merge never beats a single history on balance alone, and we don't
+// compare the balances of competing merges.
+#[derive(Default, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Balance {
+    Single(u128),
+    #[default]
+    Multiple,
 }
 
 #[derive(Default, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -128,7 +135,7 @@ struct Score {
     box_links: u128,
     boxes: u128,
     token_inputs: usize,
-    balance: u128,
+    balance: Balance,
 }
 
 impl Score {
@@ -184,8 +191,8 @@ pub(super) fn select<T>(
     {
         return Ok(original);
     }
-    // Hold unclassified money and a token send's
-    // token inputs fixed. Other spends may leave an incidental bundle
+    // Hold unclassified money and a token send's token inputs fixed.
+    // Other spends may leave an incidental bundle
     // behind but can never pick up a new one.
     // For the other inputs, spend at most the original number of each
     // origin and purpose rank, including a top-up's own session.
@@ -235,7 +242,10 @@ pub(super) fn select<T>(
         }
         let key = (score, held, ids.to_vec());
         let pos = best.partition_point(|k| k < &key);
-        if pos < MAX_BUILDS {
+        // Ineligible choices mustn't crowd eligible ones out of the six
+        // drafts. In particular, connected histories can still have
+        // different classes on the review screen.
+        if pos < MAX_BUILDS && h.ties_among(ids.iter().map(|&i| classes[i].id.as_str())) <= ties {
             best.insert(pos, key);
             best.truncate(MAX_BUILDS);
         }
@@ -294,8 +304,7 @@ pub(super) fn select<T>(
     }
     for (_, _, ids) in best {
         let trial: Vec<_> = ids.into_iter().map(|i| coins[i].clone()).collect();
-        if h.ties(&trial) <= ties
-            && let Ok((better, cost)) = build(&trial)
+        if let Ok((better, cost)) = build(&trial)
             && cost <= fee
         {
             return Ok(better);
