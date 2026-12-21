@@ -3,10 +3,10 @@
 // Skipped by default, so CI never depends on the network.
 import { describe, expect, it } from "vitest";
 
-import { BalanceService } from "../src/background/balances";
+import { BalanceService, CONTRACT_V1 } from "../src/background/balances";
 import { CoinControlService } from "../src/background/coin-control";
 import { Collateral } from "../src/background/collateral";
-import { Koios } from "../src/background/koios";
+import { Koios, type KoiosUtxo } from "../src/background/koios";
 import { ADA_HANDLE_POLICY } from "../src/background/destination";
 import { PrivateStore } from "../src/background/private-store";
 import { WithdrawService } from "../src/background/withdraw";
@@ -27,11 +27,21 @@ describe.skipIf(!process.env.LIVE_KOIOS)("live preprod Koios", () => {
     const t = testWallet();
     await t.wallet.create(v.phrase, "correct horse battery");
     const urls: string[] = [];
+    // Anyone can empty this public account. Compare the wallet with the rows
+    // Koios returned in the same read, including a genuinely empty balance.
+    let accountRows: KoiosUtxo[] | undefined;
+    class ObservedKoios extends Koios {
+      override async credentialUtxos(credentials: string[], after?: number) {
+        const rows = await super.credentialUtxos(credentials, after);
+        if (!credentials.includes(CONTRACT_V1.walletContractHash)) accountRows = rows;
+        return rows;
+      }
+    }
     const balances = new BalanceService({
       wasm: loadTestWasm(),
       wallet: t.wallet,
       session: t.session,
-      koios: () => new Koios(NETWORKS.preprod.koios, (url, init) => (urls.push(url), fetch(url, init))),
+      koios: () => new ObservedKoios(NETWORKS.preprod.koios, (url, init) => (urls.push(url), fetch(url, init))),
       now: Date.now,
       coins: coinsOf(t),
     });
@@ -39,7 +49,8 @@ describe.skipIf(!process.env.LIVE_KOIOS)("live preprod Koios", () => {
     const b = await balances.get("preprod", true);
     console.log(`live preprod in ${Math.round(performance.now() - started)} ms:`, JSON.stringify(b.cardano), JSON.stringify(b.seedelf));
     expect(b.cardano.addressesUsed).toBeGreaterThanOrEqual(4);
-    expect(b.cardano.utxos).toBeGreaterThan(0);
+    expect(b.cardano.utxos).toBe(accountRows?.length);
+    expect(BigInt(b.cardano.lovelace)).toBe(accountRows?.reduce((total, row) => total + BigInt(row.value), 0n));
     // Since 2026-09-24 this public phrase owns real contract UTxOs: the first
     // live move-in and seedelf mint. Anyone can spend them, so check their
     // shape, not how many there are.

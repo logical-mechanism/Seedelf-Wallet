@@ -40,6 +40,8 @@ use crate::transaction::{
 };
 use crate::utxos::{assets_of, fitting, reference_script_bytes, reference_script_size};
 
+mod private_selection;
+
 /// A throwaway ed25519 key, used to sign a draft so its size includes a
 /// realistic witness. The signature is discarded.
 pub fn fake_signer() -> PrivateKey {
@@ -3116,18 +3118,26 @@ impl Histories {
     /// top-up's own session among them: its funding ties that session to whatever it spends, so another session's
     /// money alone ties two (1.9.3's review, F4).
     pub fn ties(&self, inputs: &[UtxoResponse]) -> usize {
-        let mut ids: Vec<String> = Vec::new();
-        for class in inputs.iter().map(|u| self.class_of(u)) {
-            if !ids.contains(&class.id) {
-                ids.push(class.id);
+        self.ties_among(inputs.iter().map(|u| self.class_of(u).id))
+    }
+
+    // The selector can compare borrowed IDs before cloning any candidate inputs.
+    fn ties_among<S: AsRef<str> + Eq>(&self, classes: impl Iterator<Item = S>) -> usize {
+        let mut ids = Vec::new();
+        for id in classes {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
+        let mut count = ids.len();
         if let Purpose::Fund { session: Some(own) } = &self.purpose
-            && !ids.iter().any(|id| id.split('+').any(|part| part == own))
+            && !ids
+                .iter()
+                .any(|id| id.as_ref().split('+').any(|part| part == own))
         {
-            ids.push(own.clone());
+            count += 1;
         }
-        if ids.len() > 1 { ids.len() } else { 0 }
+        if count > 1 { count } else { 0 }
     }
 
     /// Whether nothing is known of any of `utxos`.
@@ -3223,8 +3233,13 @@ pub(crate) fn select_script_inputs<T>(
     needed: &Assets,
     floor: u64,
     histories: &Histories,
-    mut attempt: impl FnMut(&[UtxoResponse]) -> Result<T>,
+    attempt: impl FnMut(&[UtxoResponse]) -> Result<T>,
 ) -> Result<T> {
+    let available = eligible_inputs(available, needed)?;
+    ordered_inputs(params, &available, needed, floor, histories, attempt)
+}
+
+fn eligible_inputs(available: &[UtxoResponse], needed: &Assets) -> Result<Vec<UtxoResponse>> {
     let holds_needed = |u: &UtxoResponse| {
         needed.items.iter().any(|want| {
             quantity_in(
@@ -3240,7 +3255,17 @@ pub(crate) fn select_script_inputs<T>(
         .cloned()
         .collect();
     let (available, _) = fitting(&evaluable, &Assets::new(), holds_needed)?;
-    let available = available.as_slice();
+    Ok(available)
+}
+
+fn ordered_inputs<T>(
+    params: &ProtocolParameters,
+    available: &[UtxoResponse],
+    needed: &Assets,
+    floor: u64,
+    histories: &Histories,
+    mut attempt: impl FnMut(&[UtxoResponse]) -> Result<T>,
+) -> Result<T> {
     let mandatory = holding(available, needed)?;
     let mut rest: Vec<UtxoResponse> = available
         .iter()
@@ -5719,7 +5744,7 @@ pub fn mint_apart(
     signer: Hash<28>,
 ) -> Result<SeedelfMint> {
     let floor = seedelf_minimum_lovelace(&chain.params)?;
-    select_script_inputs(
+    private_selection::select(
         &chain.params,
         available,
         &Assets::new(),
@@ -5727,8 +5752,8 @@ pub fn mint_apart(
         histories,
         |inputs| {
             let built = mint_from(chain, inputs, label, seedelf, change_owner, signer)?;
-            built.spend.estimate()?;
-            Ok(built)
+            let fee = built.spend.estimate()?.fee.total;
+            Ok((built, fee))
         },
     )
 }
@@ -5854,7 +5879,7 @@ pub fn transfer_apart(
     let needed = payments
         .iter()
         .try_fold(Assets::new(), |all, p| all.merge(p.tokens.clone()))?;
-    select_script_inputs(
+    private_selection::select(
         &chain.params,
         available,
         &needed,
@@ -5862,8 +5887,8 @@ pub fn transfer_apart(
         histories,
         |inputs| {
             let spend = paying(chain, inputs, &outputs, change_owner, signer)?;
-            spend.estimate()?;
-            Ok(spend)
+            let fee = spend.estimate()?.fee.total;
+            Ok((spend, fee))
         },
     )
 }
@@ -6149,7 +6174,7 @@ pub fn sweep_many_apart(
     let needed = payments
         .iter()
         .try_fold(Assets::new(), |all, p| all.merge(p.tokens.clone()))?;
-    select_script_inputs(
+    private_selection::select(
         &chain.params,
         available,
         &needed,
@@ -6157,8 +6182,8 @@ pub fn sweep_many_apart(
         histories,
         |inputs| {
             let spend = paying(chain, inputs, &outputs, change_owner, signer)?;
-            spend.estimate()?;
-            Ok(spend)
+            let fee = spend.estimate()?.fee.total;
+            Ok((spend, fee))
         },
     )
 }
