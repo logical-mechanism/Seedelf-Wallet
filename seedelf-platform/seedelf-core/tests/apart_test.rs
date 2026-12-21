@@ -343,6 +343,68 @@ fn a_token_top_up_uses_a_receipt_already_linked_to_that_session() {
 }
 
 #[test]
+fn a_token_send_returns_exactly_the_change_that_fits() {
+    use pallas_traverse::MultiEraTx;
+
+    let w = world();
+    let mut payments = pay(2 * ADA);
+    payments[0].tokens = token("A", 1);
+    for kinds in [20u8, 21] {
+        // Sending A leaves either a full change output or one more token
+        // than fits in it. Price the boundary with the actual output builder.
+        let names: Vec<_> = (b'A'..=b'A' + kinds).map(|n| vec![n]).collect();
+        let mut u = holding_names(owned(&w, 1, 0, 15 * ADA, &[]), &names);
+        let h = histories(Purpose::Pay, &[(&u, received(&u))]);
+        let send = |row: &UtxoResponse| {
+            build::sweep_many_apart(
+                &w.chain,
+                std::slice::from_ref(row),
+                &h,
+                &payments,
+                &w.owner,
+                w.signer,
+            )
+        };
+        let draft = send(&u).unwrap().estimate().unwrap();
+        let least = build::minimum_deposit(&w.chain.params, &draft.change_tokens).unwrap();
+        let exact = 2 * ADA + draft.fee.total + least;
+        u.value = exact.to_string();
+        let built = send(&u).unwrap().estimate().unwrap();
+        assert_eq!(built.change_lovelace, least);
+        assert_eq!(built.change_outputs, usize::from(kinds).div_ceil(20));
+        let tx = MultiEraTx::decode(&built.tx.tx_bytes.0).unwrap();
+        assert_eq!(tx.fee(), Some(draft.fee.total));
+        let mut returned = Vec::new();
+        let mut paid = Vec::new();
+        let mut total = 0;
+        for output in tx.outputs() {
+            total += output.value().coin();
+            let tokens = if output.address().unwrap() == key_address() {
+                assert_eq!(output.value().coin(), 2 * ADA);
+                &mut paid
+            } else {
+                assert_eq!(output.address().unwrap(), w.wallet);
+                &mut returned
+            };
+            for policy in output.value().assets() {
+                assert_eq!(hex::encode(*policy.policy()), TOKEN_POLICY);
+                for a in policy.assets() {
+                    assert_eq!(a.output_coin(), Some(1));
+                    tokens.push(a.name().to_vec());
+                }
+            }
+        }
+        returned.sort();
+        assert_eq!(paid, names[..1]);
+        assert_eq!(returned, names[1..]);
+        assert_eq!(total + built.fee.total, exact);
+
+        u.value = (exact - 1).to_string();
+        assert!(build::is_short(&send(&u).err().unwrap()));
+    }
+}
+
+#[test]
 fn a_costlier_draft_does_not_displace_a_working_payment() {
     let w = world();
     let small = owned(&w, 1, 0, 4 * ADA, &[]);

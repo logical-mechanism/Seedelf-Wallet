@@ -168,13 +168,14 @@ pub(super) fn select<T>(
     h: &Histories,
     mut build: impl FnMut(&[UtxoResponse]) -> Result<(T, u64)>,
 ) -> Result<T> {
-    let coins = eligible_inputs(available, needed)?;
-    if h.blind(&coins) {
-        return ordered_inputs(params, &coins, needed, floor, h, |us| {
+    let eligible = eligible_inputs(params, available, needed)?;
+    let coins = &eligible.coins;
+    if h.blind(coins) {
+        return ordered_inputs(params, &eligible, needed, floor, h, |us| {
             build(us).map(|(t, _)| t)
         });
     }
-    let (original, fee, inputs) = ordered_inputs(params, &coins, needed, floor, h, |us| {
+    let (original, fee, inputs) = ordered_inputs(params, &eligible, needed, floor, h, |us| {
         let (tx, cost) = build(us)?;
         Ok((tx, cost, us.to_vec()))
     })?;
@@ -221,7 +222,7 @@ pub(super) fn select<T>(
     if pool.len() == slots.len() && slots.len() == 1 {
         return Ok(original);
     }
-    let graph = Graph::new(&coins, &classes, &h.purpose);
+    let graph = Graph::new(coins, &classes, &h.purpose);
     // A destination or the collateral can already tie this spend to a
     // public account. We don't know which one here. Swapping one account
     // for another can link them even when the account count stays equal.

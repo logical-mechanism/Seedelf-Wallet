@@ -2474,7 +2474,11 @@ impl ScriptSpend {
         } else if let Some(addr) = &self.change_addr {
             change_outputs(params, addr, change_lovelace, &change_tokens, SEEDELF_SHORT)?
         } else {
-            if change_lovelace < minimum_deposit(params, &change_tokens)? {
+            // The remainder has already merged duplicates and subtracted the
+            // payment. Reject a short draft before constructing its token
+            // outputs. deposit_outputs still checks every output that goes out.
+            let empty = minimum_deposit(params, &Assets::new())?;
+            if change_lovelace < token_minimum(params, empty, &change_tokens)? {
                 bail!(SEEDELF_SHORT);
             }
             deposit_outputs(
@@ -3156,18 +3160,29 @@ fn holds_tokens(utxo: &UtxoResponse) -> bool {
     utxo.asset_list.as_ref().is_some_and(|a| !a.is_empty())
 }
 
-/// The outpoints of `utxos` that add less than nothing to a spend ([`adds`]):
-/// a stranger's pile of tokens at their least on chain, say. One whose value
-/// can't be read keeps its place.
-fn less_than_nothing(
-    params: &ProtocolParameters,
-    utxos: &[UtxoResponse],
-) -> BTreeSet<(String, u64)> {
-    utxos
-        .iter()
-        .filter(|u| adds(params, u).is_ok_and(|a| a < 0))
-        .map(|u| (u.tx_hash.clone(), u.tx_index))
-        .collect()
+/// The inputs that fit together, with the outpoints whose tokens cost
+/// more to return than they hold. Selection takes those last (see [`adds`]).
+struct EligibleInputs {
+    coins: Vec<UtxoResponse>,
+    piles: BTreeSet<(String, u64)>,
+}
+
+/// Price ordinary token change from the encoded lengths, as the box search
+/// does. Callers have already combined equal assets in first-seen order.
+/// Seedelfs have their own layout. Leave unusual values to the builder too.
+fn token_minimum(params: &ProtocolParameters, empty: u64, tokens: &Assets) -> Result<u64> {
+    if tokens.is_empty() {
+        return Ok(empty);
+    }
+    if params.coins_per_utxo_size == 0
+        || tokens
+            .items
+            .iter()
+            .any(|a| a.amount == 0 || a.token_name.len() > 32 || is_seedelf(a))
+    {
+        return minimum_deposit(params, tokens);
+    }
+    Ok(change_cost(params.coins_per_utxo_size, empty, tokens).0)
 }
 
 /// Picks as few of `available` as it can, keeping different histories apart
@@ -3235,11 +3250,15 @@ pub(crate) fn select_script_inputs<T>(
     histories: &Histories,
     attempt: impl FnMut(&[UtxoResponse]) -> Result<T>,
 ) -> Result<T> {
-    let available = eligible_inputs(available, needed)?;
+    let available = eligible_inputs(params, available, needed)?;
     ordered_inputs(params, &available, needed, floor, histories, attempt)
 }
 
-fn eligible_inputs(available: &[UtxoResponse], needed: &Assets) -> Result<Vec<UtxoResponse>> {
+fn eligible_inputs(
+    params: &ProtocolParameters,
+    available: &[UtxoResponse],
+    needed: &Assets,
+) -> Result<EligibleInputs> {
     let holds_needed = |u: &UtxoResponse| {
         needed.items.iter().any(|want| {
             quantity_in(
@@ -3254,26 +3273,43 @@ fn eligible_inputs(available: &[UtxoResponse], needed: &Assets) -> Result<Vec<Ut
         .filter(|u| crate::eval::refusal(u).is_none())
         .cloned()
         .collect();
-    let (available, _) = fitting(&evaluable, &Assets::new(), holds_needed)?;
-    Ok(available)
+    let values = crate::utxos::fitting_values(&evaluable, &Assets::new(), holds_needed)?;
+    let mut coins = Vec::with_capacity(evaluable.len());
+    let mut piles = BTreeSet::new();
+    let empty = std::cell::OnceCell::new();
+    for (u, value) in evaluable.into_iter().zip(values) {
+        let Some((lovelace, tokens)) = value else {
+            continue;
+        };
+        // Size the empty output once, only if there are tokens. As with
+        // adds(), a row whose minimum can't be read keeps its place.
+        if !tokens.is_empty()
+            && let Some(least) = *empty.get_or_init(|| minimum_deposit(params, &Assets::new()).ok())
+            && token_minimum(params, least, &tokens).is_ok_and(|cost| cost > lovelace)
+        {
+            piles.insert((u.tx_hash.clone(), u.tx_index));
+        }
+        coins.push(u);
+    }
+    Ok(EligibleInputs { coins, piles })
 }
 
 fn ordered_inputs<T>(
     params: &ProtocolParameters,
-    available: &[UtxoResponse],
+    eligible: &EligibleInputs,
     needed: &Assets,
     floor: u64,
     histories: &Histories,
     mut attempt: impl FnMut(&[UtxoResponse]) -> Result<T>,
 ) -> Result<T> {
+    let available = &eligible.coins;
     let mandatory = holding(available, needed)?;
     let mut rest: Vec<UtxoResponse> = available
         .iter()
         .filter(|u| !mandatory.iter().any(|m| same_utxo(m, u)))
         .cloned()
         .collect();
-    let piles = less_than_nothing(params, available);
-    let last = |u: &UtxoResponse| piles.contains(&(u.tx_hash.clone(), u.tx_index));
+    let last = |u: &UtxoResponse| eligible.piles.contains(&(u.tx_hash.clone(), u.tx_index));
     if !histories.blind(available) {
         let ruled = holding_by_rule(available, needed, histories)?;
         if ruled.len() == mandatory.len()
