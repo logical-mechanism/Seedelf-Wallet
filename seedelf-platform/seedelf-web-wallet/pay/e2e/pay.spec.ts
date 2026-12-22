@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
+import { ADA_HANDLE_POLICY, CIP68_USER_TOKEN } from "../../extension/src/shared/handles";
 import { ALICE, CHANGE, fakeServer, fakeWallet, MAINNET, MAINNET_CHANGE, TEST_NAME, utxo, UTXOS, WITNESSES } from "./support";
 
 const read = (path: string): unknown => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -85,6 +86,57 @@ test("pays two Seedelfs in one transaction, one with a token", async ({ page }) 
   await expect(page.getByTestId("paid-1-name")).toHaveText(inEights(ALICE));
   await expect(page.getByTestId("paid-1")).toContainText("3 ₳");
   expect((await seen(page)).submitted).toHaveLength(1);
+});
+
+test("warns about ADA Handles per recipient when picked and together before signing", async ({ page }) => {
+  await fakeServer(page);
+  const address = MAINNET ? MAINNET_CHANGE : CHANGE;
+  const token = (index: number, policy: string, name: string) =>
+    utxo(address, { index, lovelace: 5_000_000, token: { policy, name, quantity: 1 } });
+  await fakeWallet(page, {
+    networkId: MAINNET ? 1 : 0,
+    utxos: [
+      token(0, ADA_HANDLE_POLICY, Buffer.from("cedar").toString("hex")),
+      token(1, ADA_HANDLE_POLICY, CIP68_USER_TOKEN + Buffer.from("maple").toString("hex")),
+      token(2, "ab".repeat(28), Buffer.from("pine").toString("hex")),
+    ],
+  });
+  await page.goto(`./#to=${TEST_NAME}&ada=2`);
+  await page.getByTestId("connect-demo").click();
+  const pick = async (row: number, name: string) => {
+    await page.getByTestId(`add-token-${row}`).click();
+    const picker = page.getByRole("dialog", { name: "Add tokens" });
+    await picker.getByRole("button", { name, exact: true }).click();
+    await picker.getByRole("button", { name: "Add 1 token" }).click();
+  };
+  const warning = "handle-into-seedelf";
+  await pick(0, "cedar");
+  // As soon as it's picked, even with its amount still blank.
+  await expect(page.getByTestId("recipient-0").getByTestId(warning)).toBeVisible();
+  await expect(page.getByTestId("recipient-0").getByTestId(warning)).toContainText("$cedar is an ADA Handle");
+  await page.getByRole("textbox", { name: "cedar" }).fill("1");
+  await page.getByTestId("add-recipient").click();
+  await page.getByTestId("name-1").fill(ALICE);
+  await pick(1, "maple");
+  await expect(page.getByTestId("recipient-1").getByTestId(warning)).toContainText("$maple is an ADA Handle");
+  await page.getByRole("textbox", { name: "maple" }).fill("1");
+  await page.getByTestId("review-button").click();
+  const review = page.getByTestId("review");
+  await expect(review.getByTestId(warning)).toBeVisible();
+  await expect(review.getByTestId(warning)).toContainText("$cedar, $maple are ADA Handles");
+  await expect(review.getByTestId(warning)).toContainText("anyone can take payments to them");
+  expect((await seen(page)).signed).toEqual([]);
+
+  // The wallet still holds both handles. Only an ordinary token is going now.
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Remove cedar" }).click();
+  await page.getByRole("button", { name: "Remove maple" }).click();
+  await pick(1, "pine");
+  await page.getByRole("textbox", { name: "pine" }).fill("1");
+  await expect(page.getByTestId(warning)).toHaveCount(0);
+  await page.getByTestId("review-button").click();
+  await expect(review.getByTestId("review-1")).toContainText("1 pine");
+  await expect(review.getByTestId(warning)).toHaveCount(0);
 });
 
 // A <select> listed every token the wallet holds, and a click could land on one: a token picked that wasn't chosen.

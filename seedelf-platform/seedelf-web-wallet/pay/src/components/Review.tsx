@@ -4,6 +4,7 @@
 
 import type { NetworkName } from "../../../extension/src/networks";
 import { Callout } from "../../../extension/src/ui/components/Callout";
+import { HandleWarning } from "../../../extension/src/ui/components/HandleWarning";
 import { ExternalIcon } from "../../../extension/src/ui/components/Icons";
 import { explorerUrl } from "../../../extension/src/ui/format";
 import { usePt } from "../i18n";
@@ -43,6 +44,7 @@ export function Review({
     <section className="review" aria-labelledby="review-heading" data-testid="review">
       <h2 id="review-heading">{pt("pay.review.heading")}</h2>
       <Summary result={result} asked={asked} units={units} network={network} testId="review" notes />
+      <HandleWarning tokens={result.payments.flatMap((p) => p.tokens)} />
       <Callout tone="privacy" testId="privacy-what-shows">
         {pt("pay.privacy.whatShows")}
       </Callout>

@@ -34,6 +34,8 @@
   "format.warn.ambiguousComma": "{{typed}} は {{thousands}} とも {{decimal}} とも読めます。{{thousands}} か {{decimal}} を入力してください。",
   "format.withRewards": "（{{amount}} ₳ の報酬を含む）",
   "format.yesterday": "昨日 {{time}}",
+  "handleWarning.note_other": "{{names}} は ADA Handle です。プライベート残高にあると、これへの支払いは誰でも取れてしまいます。ADA Handle は公開アカウントに置いてください。",
+  "handleWarning.returning_other": "{{names}} は ADA Handle で、この返却によってプライベート残高に入ります。そこでは、これへの支払いは誰でも取れてしまいます。戻ってきたら、公開アカウントへ公開してください。",
   "histories.kind.privacy.boxes_other": "Lovejoin から戻った {{count}} 件のボックス",
   "histories.kind.privacy.change_other": "以前の {{count}} 件の支払いのおつり",
   "histories.kind.privacy.madePrivate": "あなたがプライベートにしたお金",
