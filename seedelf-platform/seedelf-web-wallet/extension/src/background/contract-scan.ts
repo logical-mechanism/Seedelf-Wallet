@@ -1,7 +1,7 @@
 // The wallet contract, read so it scales. Koios's public tier allows 5,000
 // requests a day and 1,000 rows a request, and the contract only grows, so a
 // full read costs a request per 1,000 UTxOs. So it's read in full only after
-// an unlock, every 30 minutes, or after the network refused a spent input;
+// an unlock, every 30 minutes, after a refused spent input or a name move;
 // otherwise only the UTxOs newer than the last block seen, usually one request.
 // Both reads check mint counts for every name seen since the last full read,
 // one more request per 39 names, regardless of who owns or spends them.
@@ -144,29 +144,28 @@ export async function readContractView(
   network: NetworkName,
   { full = false } = {},
 ): Promise<ContractView> {
-  const index = deps.store && (await deps.index?.(network));
-  if (index && deps.store) {
-    try {
-      return await readIndexView(deps, deps.store, index, network);
-    } catch (e) {
-      // Its part is down now: Koios's scan, which never moves the sealed cursor, so the index catches up later.
-      if (!(e instanceof IndexDown)) throw e;
-    }
-  }
-  return readKoiosView(deps, network, { full });
-}
-
-/** The contract from Koios: today's scan, in full when due, otherwise from the last block seen. */
-async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = false } = {}): Promise<ContractView> {
-  const { wasm, wallet, session, now, contract = CONTRACT_V1 } = deps;
-  const key = SESSION_CONTRACT_PREFIX + network;
-  // Every step runs with the keys it started with: a lock (or another wallet
-  // restored) partway through ends the read, with nothing kept.
+  // Keep the original unlock across the index fallback and any full rescan.
   let started: Keys | undefined;
   const same = (keys: Keys) => {
     started ??= keys;
     if (keys !== started) throw new WalletLocked(t("worker.locked"));
   };
+  const index = deps.store && (await deps.index?.(network));
+  if (index && deps.store) {
+    try {
+      return await readIndexView(deps, deps.store, index, network, same);
+    } catch (e) {
+      // Its part is down now: Koios's scan, which never moves the sealed cursor, so the index catches up later.
+      if (!(e instanceof IndexDown)) throw e;
+    }
+  }
+  return readKoiosView(deps, network, full, same);
+}
+
+/** The contract from Koios: today's scan, in full when due, otherwise from the last block seen. */
+async function readKoiosView(deps: ScanDeps, network: NetworkName, full: boolean, same: (keys: Keys) => void): Promise<ContractView> {
+  const { wasm, wallet, session, now, contract = CONTRACT_V1 } = deps;
+  const key = SESSION_CONTRACT_PREFIX + network;
   const [saved, spent] = await wallet.withKeys(async (keys) => {
     same(keys);
     return [await session.get<Kept>(key), await spentSet(session)] as const;
@@ -188,7 +187,7 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
     return asset.policy_id === contract.seedelfPolicyId && at &&
       (at.txHash !== u.tx_hash || at.txIndex !== u.tx_index);
   }))) {
-    return readKoiosView(deps, network, { full: true });
+    return readKoiosView(deps, network, true, same);
   }
   const names = new Set<string>(catchUp ? [...Object.keys(kept.seedelfs), ...kept.ambiguous, ...(kept.historyOnly ?? [])] : []);
   for (const u of rows) for (const asset of u.asset_list ?? []) {
@@ -303,15 +302,12 @@ const settledRow = ({ spent: _spent, ...row }: IndexRow): IndexRow => row;
  * there's no record (a restore) or the feed says its cursor was rolled back.
  * Throws IndexDown when the index can't answer, and the caller reads Koios.
  */
-async function readIndexView(deps: ScanDeps, store: PrivateStore, index: PrivateIndex, network: NetworkName): Promise<ContractView> {
+async function readIndexView(
+  deps: ScanDeps, store: PrivateStore, index: PrivateIndex, network: NetworkName, same: (keys: Keys) => void,
+): Promise<ContractView> {
   const { wasm, wallet, session, contract = CONTRACT_V1 } = deps;
   const record = `contract.${network}` as RecordName;
   const key = SESSION_CONTRACT_PREFIX + network;
-  let started: Keys | undefined;
-  const same = (keys: Keys) => {
-    started ??= keys;
-    if (keys !== started) throw new WalletLocked(t("worker.locked"));
-  };
   // The phrase it reads for: what a spend it folds in left goes into that phrase's history alone (`arrived`).
   const pin = phrasePin();
   const owner = await wallet.withKeys((keys) => {

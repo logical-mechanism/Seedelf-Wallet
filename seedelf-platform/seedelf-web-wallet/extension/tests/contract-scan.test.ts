@@ -96,6 +96,24 @@ describe("the contract scan", () => {
     expect(t.koios.calls.at(-1)!.body._asset_list).not.toContainEqual([CONTRACT_V1.seedelfPolicyId, name]);
   });
 
+  it("keeps a moved name's full rescan in the unlock that started it", async () => {
+    const t = await unlocked();
+    const first = await readContractView(t.deps, "preprod");
+    const at = first.seedelfs[transferPreprod.to]!;
+    t.koios.spent.add(outpoint(at));
+    t.koios.added.push({ ...at, tx_hash: "ef".repeat(32), block_height: TOP + 1 });
+    const koios = t.deps.koios();
+    const read = koios.credentialUtxos.bind(koios);
+    vi.spyOn(koios, "credentialUtxos").mockImplementationOnce(async (...args) => {
+      const rows = await read(...args);
+      await t.wallet.lock();
+      await t.wallet.unlock(PASSWORD);
+      return rows;
+    });
+    await expect(readContractView({ ...t.deps, koios: () => koios }, "preprod")).rejects.toBeInstanceOf(WalletLocked);
+    expect(await keptContractView(t.session, "preprod")).toBeUndefined();
+  });
+
   it("reads in full again after 30 minutes, after a lock, and after the network refused an input", async () => {
     const t = await unlocked();
     await readContractView(t.deps, "preprod");
