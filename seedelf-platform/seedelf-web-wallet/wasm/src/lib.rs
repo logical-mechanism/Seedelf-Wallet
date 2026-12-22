@@ -5439,11 +5439,11 @@ pub mod api {
             carried.note(&classes, &part.inputs, part.carry.as_ref());
             Ok(part)
         };
-        let chain = chain_of(&request.network, &request.params)?;
-        let worth = Worth::of(&chain, &request.utxos, None);
         if let [only] = request.payments.as_slice()
             && only.lovelace.is_none()
         {
+            let chain = chain_of(&request.network, &request.params)?;
+            let worth = Worth::of(&chain, &request.utxos, None);
             // Asked for more of a token than the UTxOs hold, refused in core's words, as one transaction's Max is: its
             // parts sent what they held, and left the rest put down to tokens, or refused it as short of ADA (chunk 51,
             // w1a#1).
@@ -5472,6 +5472,10 @@ pub mod api {
             Err(e) if too_much(&e) && request.payments.len() == 1 => e,
             Err(e) => return Err(e),
         };
+        // Like withdrawals, price every input for splitting only when a
+        // single transaction couldn't carry the payment.
+        let chain = chain_of(&request.network, &request.params)?;
+        let worth = Worth::of(&chain, &request.utxos, None);
         let pay = &request.payments[0];
         let least = |tokens: &[TokenAmount]| {
             build::minimum_seedelf_payment(&chain.params, &assets_of(tokens)?)
