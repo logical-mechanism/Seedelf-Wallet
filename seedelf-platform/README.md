@@ -145,12 +145,21 @@ Use `seedelf-cli help` to view all available commands and the `--help` option to
 | `util extract` | Sends a UTxO at the contract that has no datum to an address. A payment sent to the contract without a datum has no register, so the contract lets anyone spend it. The address pays the fee and needs a 5 ADA collateral UTxO, and its browser wallet signs. | `-u, --utxo`, `-a, --address` |
 | `util migrate` | For moving funds to a newer contract variant. Variant 1 is the only one, so it does nothing yet. | `--from-variant` |
 | `external balance` | The external wallet's address and balance (see below). | |
-| `external sweep` | Sends what the external wallet holds into your balance, as much as one transaction takes, and says what it left. | |
+| `external sweep` | Sends as much of the external wallet as one transaction takes into your balance. Lists the tokens going in and says what it left. | |
 
 - **Amounts:** `--lovelace` (`--lovelaces` for `transfer`) is in lovelace: 1 ADA is 1,000,000. `--asset` is `<policy_id>.<token_name>=<amount>`, both in hex. For `fund` and `sweep`, repeat it, or comma-separate several tokens in one; `transfer` takes one per Seedelf, below.
 - **Several Seedelfs at once:** `transfer` takes `-s` once for each Seedelf, `-l` once for each, in the same order, and `--asset` once for each if any has tokens, comma-separating that Seedelf's tokens (`--asset ""` for one that has none).
 - **`--utxo`** for `transfer`, `sweep` and `util mint` is `<tx_hash>#<index>`, repeatable: the UTxOs to spend, in place of the CLI's own pick. It picks among all your UTxOs that hold no Seedelf, and silently skips any other; `sweep --all` ignores it. `util extract`'s `-u, --utxo` is the one UTxO it extracts.
 - **Addresses:** `sweep` and `remove` pay any Shelley address on the network, never a stake address or a Byron one. A script's address (a multisig's, a contract's) they pay too, as the ledger does, saying first that the payment carries no datum, which some scripts can never spend and some let anyone take. The browser wallet's address for `create`, `fund` and `util extract` needs a key's payment part, whatever its stake part.
+
+### ADA Handles
+
+Keep an ADA Handle in a public wallet if you expect payments to it. A wallet paying `$name` pays the address holding its token. In your private balance that's the Seedelf contract. The handle itself stays under your register. If a later payment arrives without a datum, anyone can spend that payment.
+
+- `external sweep`, `fund` and `transfer` name the handles going into Seedelf and ask before signing or opening the signing page. The CLI recognises plain handles and CIP-68 user tokens under the same policy as Seedelf Wallet. `balance` warns about handles already in your private balance.
+- `sweep` asks if a handle points to a script. Both `sweep` and `remove` ask before paying the Seedelf contract's address directly, even with a stake key. To pay someone privately, use their Seedelf name.
+
+At these prompts, type `yes` to proceed. Pressing Enter, closing the input or giving any other answer cancels the whole transaction.
 
 ### dApp Interactions: The Sweep-Fund Flow
 

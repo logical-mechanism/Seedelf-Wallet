@@ -52,6 +52,7 @@ pub async fn run(network_flag: bool, variant: u64) -> Result<()> {
         format!("{:.6}", totals.lovelace as f64 / 1_000_000.0).bright_yellow()
     );
     rows::print_tokens(&totals);
+    super::review::Handles::held(&totals).warn_in_balance();
 
     Ok(())
 }

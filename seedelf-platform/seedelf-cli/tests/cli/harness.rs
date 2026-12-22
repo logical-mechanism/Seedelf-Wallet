@@ -1111,16 +1111,31 @@ pub fn is_child(test: &str) -> bool {
 /// `within`: what it printed to stdout and to stderr, colours stripped. What
 /// a command prints, a test in its own process can't read.
 pub fn run_child(test: &str, within: std::time::Duration) -> (String, String) {
-    use std::io::Read;
+    run_child_with_input(test, within, "")
+}
+
+/// As run_child, with answers to the CLI's confirmation prompts, then EOF.
+pub fn run_child_with_input(
+    test: &str,
+    within: std::time::Duration,
+    input: &str,
+) -> (String, String) {
+    use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     let mut child = Command::new(std::env::current_exe().expect("the test binary"))
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
         .env(CHILD, test)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|e| panic!("start {test}: {e}"));
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(input.as_bytes())
+        .expect("test answers");
     let mut out = child.stdout.take().expect("stdout");
     let mut err = child.stderr.take().expect("stderr");
     let out_reader = std::thread::spawn(move || {

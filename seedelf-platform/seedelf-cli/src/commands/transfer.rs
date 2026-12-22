@@ -157,5 +157,7 @@ pub async fn run(args: TransforArgs, network_flag: bool, variant: u64) -> Result
         }
     };
 
+    super::review::Handles::sent(payments.iter().flat_map(|p| &p.tokens.items))
+        .confirm_deposit()?;
     spend::prove_and_submit(spend, scalar, key, network_flag, args.own_collateral).await
 }
