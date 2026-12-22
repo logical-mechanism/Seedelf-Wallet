@@ -20,7 +20,7 @@ pub struct RemoveArgs {
     #[arg(
         short = 'a',
         long,
-        help = "The address receiving the leftover ADA.",
+        help = "Receives the remaining ADA and every other token in the deposit. Extra tokens require confirmation.",
         display_order = 2
     )]
     pub address: String,
@@ -70,8 +70,7 @@ pub async fn run(args: RemoveArgs, network_flag: bool, variant: u64) -> Result<(
         );
     };
 
-    // The Seedelf asked for is burnt, and the leftover goes to the address, any other Seedelf
-    // its UTxO held with it.
+    // Only the named Seedelf burns. Every other token goes to the address.
     let key = OneTimeKey::new();
     let spend = build::remove(
         &chain,
@@ -82,5 +81,11 @@ pub async fn run(args: RemoveArgs, network_flag: bool, variant: u64) -> Result<(
     )?
     .change_to(&addr);
 
+    super::review::removal(
+        &addr,
+        &chain.config.contract.seedelf_policy_id,
+        &name,
+        super::rows::totals(&[seedelf_utxo])?,
+    )?;
     spend::prove_and_submit(spend, scalar, key, network_flag, args.own_collateral).await
 }

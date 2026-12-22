@@ -1,5 +1,5 @@
-//! Warnings before a handle goes into the contract or a payment goes to a
-//! script. The choice belongs to the user, before signing or opening the
+//! Warnings before moving handles, paying a script or returning tokens with
+//! a removal. The choice belongs to the user, before signing or opening the
 //! browser wallet. No handle lookup is needed to recognise a token.
 
 use super::rows::Totals;
@@ -109,6 +109,47 @@ pub(super) fn destination(addr: &Address, wallet_hash: [u8; 28], via_handle: boo
         confirm(&format!("{}\n{risk}", addr.to_bech32()?))?;
     }
     Ok(())
+}
+
+/// Remove spends a single deposit. The builder has checked it holds one
+/// copy of the burnt token. Show everything else in canonical hex, even
+/// when the same name occurs under another policy.
+pub(super) fn removal(
+    addr: &Address,
+    policy: &str,
+    name: &[u8],
+    mut deposit: Totals,
+) -> Result<()> {
+    let name = hex::encode(name);
+    deposit
+        .tokens
+        .retain(|t| t.policy_id != policy || t.name != name);
+    if deposit.tokens.is_empty() {
+        return Ok(());
+    }
+    let mut warning = format!(
+        "Burn Seedelf {name}\nThe remaining ADA and all tokens below will go to\n{}",
+        addr.to_bech32()?
+    );
+    let mut moves_seedelf = false;
+    for token in deposit.tokens {
+        let kind = if token.policy_id == policy {
+            moves_seedelf = true;
+            " (Seedelf)"
+        } else {
+            ""
+        };
+        warning.push_str(&format!(
+            "\n{} {}.{}{kind}",
+            token.amount, token.policy_id, token.name
+        ));
+    }
+    if moves_seedelf {
+        warning.push_str(
+            "\nA Seedelf moved to a public address can no longer receive payments by name.",
+        );
+    }
+    confirm(&warning)
 }
 
 fn confirm(warning: &str) -> Result<()> {

@@ -134,7 +134,7 @@ Use `seedelf-cli help` to view all available commands and the `--help` option to
 | `fund` | An address pays a Seedelf, yours or anyone's. The browser wallet signs it. It never spends a UTxO of exactly 5 ADA with no tokens: that's the collateral `create` and `util extract` put up. | `-a, --address`, `-s, --seedelf`, `-l, --lovelace`, `--asset` |
 | `transfer` | Your balance pays one or more Seedelfs. | `-s, --seedelfs`, `-l, --lovelaces`, `--asset`, `--utxo`, `--own-collateral` |
 | `sweep` | Your balance pays an address. | `-a, --address` or `--ada-handle`; `-l, --lovelace` and `--asset`, or `--all`; `--utxo`; `--own-collateral` |
-| `remove` | Burns one of your Seedelfs and sends the ADA it held to an address. | `-s, --seedelf`, `-a, --address`, `--own-collateral` |
+| `remove` | Burns the named Seedelf and sends the remaining ADA and every other token in its deposit to the address. | `-s, --seedelf`, `-a, --address`, `--own-collateral` |
 | `util expose-key` | Prints your secret key. Anyone who sees it can spend everything you hold. | |
 | `util base` | Prints your base register, the one every register of yours is re-randomized from. | |
 | `util find` | Lists every Seedelf, or, with `--label`, only those whose token name contains it. The label is matched in hex, as the token name holds it. | `-l, --label` |
@@ -151,6 +151,10 @@ Use `seedelf-cli help` to view all available commands and the `--help` option to
 - **Several Seedelfs at once:** `transfer` takes `-s` once for each Seedelf, `-l` once for each, in the same order, and `--asset` once for each if any has tokens, comma-separating that Seedelf's tokens (`--asset ""` for one that has none).
 - **`--utxo`** for `transfer`, `sweep` and `util mint` is `<tx_hash>#<index>`, repeatable: the UTxOs to spend, in place of the CLI's own pick. It picks among all your UTxOs that hold no Seedelf, and silently skips any other; `sweep --all` ignores it. `util extract`'s `-u, --utxo` is the one UTxO it extracts.
 - **Addresses:** `sweep` and `remove` pay any Shelley address on the network, never a stake address or a Byron one. A script's address (a multisig's, a contract's) they pay too, as the ledger does, saying first that the payment carries no datum, which some scripts can never spend and some let anyone take. The browser wallet's address for `create`, `fund` and `util extract` needs a key's payment part, whatever its stake part.
+
+### Removing a Seedelf
+
+If the deposit holds other tokens, `remove` shows the destination and lists each token's quantity alongside its hex policy ID and token name. This includes any other Seedelf in that deposit. Moving it to a public address takes it out of the contract, so it can no longer receive payments by name. Type `yes` to continue. Enter, end of input or any other answer cancels the removal before signing. An ADA-only refund needs no extra confirmation for tokens.
 
 ### ADA Handles
 
