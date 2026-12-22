@@ -452,7 +452,7 @@ mod tests {
             let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
             assert_eq!(answer["mintHistoryComplete"], true);
             assert_eq!(answer["names"].as_array().unwrap().len() == 1, payable);
-            assert_eq!(answer["ambiguous"].as_array().unwrap().len() == 0, payable);
+            assert_eq!(answer["ambiguous"].as_array().unwrap().is_empty(), payable);
         }
     }
 }
