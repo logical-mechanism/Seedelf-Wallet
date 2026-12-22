@@ -110,6 +110,27 @@ describe("the contract scan", () => {
     await expect(t.transfer.lookup("preprod", `5eed0e1f${"00".repeat(28)}`)).rejects.toThrow("No Seedelf with that name");
     expect(reads(t)).toEqual([null, `gt.${TOP - 2}`, `gt.${TOP - 2}`, `gt.${TOP - 2}`]);
   });
+
+  it("refuses a name when another holder arrives after the full read", async () => {
+    const t = await unlocked();
+    const name = transferPreprod.to;
+    await readContractView(t.deps, "preprod");
+    const first = koiosPreprod.contract_utxos.find((u) => u.asset_list?.some((a) => a.asset_name === name))!;
+    const token = first.asset_list!.find((a) => a.asset_name === name)!;
+    // Its duplicate is the second token in a row, so inspecting only the
+    // first Seedelf asset in each UTxO would miss it.
+    t.koios.added.push({
+      ...first,
+      tx_hash: "ef".repeat(32),
+      block_height: TOP + 1,
+      asset_list: [{ ...token, asset_name: `5eed0e1f${"ab".repeat(28)}` }, token],
+    });
+    const view = await readContractView(t.deps, "preprod");
+    expect(view.ambiguous).toContain(name);
+    expect(view.seedelfs[name]).toBeUndefined();
+    await expect(t.transfer.lookup("preprod", name)).rejects.toThrow("More than one Seedelf");
+    await expect(t.send.build("preprod", [{ to: name, lovelace: "5000000", tokens: [] }])).rejects.toThrow("More than one Seedelf");
+  });
 });
 
 describe("the contract scan at scale", () => {

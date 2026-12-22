@@ -211,8 +211,10 @@ export class WithdrawService {
     // Under giveme.my's collateral, or the account's where Settings has it (chunk 58).
     const own = await privateCollateral(this.deps, network);
     const { view, params } = await readContract(this.deps, network);
-    // Any seedelf is found; WebAssembly refuses one that isn't this wallet's.
-    const utxo = view.seedelfs[seedelf];
+    // Payment lookup refuses duplicates; Remove selects this wallet's own
+    // holder so another holder cannot stop the owner retiring a v1 name.
+    const utxo = view.owned.find((u) => u.asset_list?.some((a) =>
+      a.policy_id === CONTRACT_V1.seedelfPolicyId && a.asset_name === seedelf)) ?? view.seedelfs[seedelf];
     if (!utxo) throw new Error(t("worker.seedelf.notFoundMaybeRemoved", { network }));
     const request = await wallet.withKeys((keys) => ({
       network,

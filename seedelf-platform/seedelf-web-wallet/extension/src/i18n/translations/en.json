@@ -3174,6 +3174,7 @@
   "worker.record.warn.unreadable": "Seedelf Wallet couldn't open its record of {{what}} on this device, so it won't write over it.",
   "worker.remove.stillOpen": "Something removing the wallet would leave behind is still open. Check the list again first.",
   "worker.seedelf.notFound": "No Seedelf with that name on {{network}}.",
+  "worker.seedelf.warn.ambiguous": "More than one Seedelf has this name on {{network}}. Don't pay it. Ask the recipient for a new name.",
   "worker.seedelf.notFoundMaybeRemoved": "No Seedelf with that name on {{network}}. It may be removed already.",
   "worker.send.empty": "Your public account is empty, so there's nothing to send.",
   "worker.short.mint": "Not enough ADA in your public account for the Seedelf and its fee.",

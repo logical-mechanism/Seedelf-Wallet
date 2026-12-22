@@ -105,6 +105,8 @@ const tipTime = 1_797_417_073;
 const names = {
   network: "preprod",
   tip: { slot: slotOf(tipTime), hash: "ab".repeat(32), time: tipTime },
+  complete: true,
+  ambiguous: [],
   names: [recipient, alice].map((utxo) => ({ name: utxo.asset_list.find((a) => a.asset_name.startsWith("5eed0e1f")).asset_name, row: row(utxo) })),
 };
 writeFileSync(join(here, "names.json"), `${JSON.stringify(names, null, 2)}\n`);
@@ -124,6 +126,8 @@ const mainnetSlotOf = (time) => time - 1_591_566_291;
 const mainnetNames = {
   network: "mainnet",
   tip: { slot: mainnetSlotOf(tipTime), hash: "cd".repeat(32), time: tipTime },
+  complete: true,
+  ambiguous: [],
   names: names.names.map(({ name, row: r }) => ({
     name,
     row: { ...r, address: onMainnet(r.address), created: { slot: mainnetSlotOf(r.created.time), time: r.created.time } },

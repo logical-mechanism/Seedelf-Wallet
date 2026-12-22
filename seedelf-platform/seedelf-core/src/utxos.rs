@@ -95,63 +95,70 @@ pub fn find_seedelf_datum(
     contract: &Contract,
     utxos: Vec<UtxoResponse>,
 ) -> Result<Option<Register>> {
-    let seedelf_policy_id: &str = &contract.seedelf_policy_id;
-    let mut seedelf_datum: Option<Register> = None;
+    Ok(find_unique_seedelf_utxo(seedelf, contract, utxos)?
+        .and_then(|utxo| extract_bytes_with_logging(&utxo.inline_datum)))
+}
 
+/// A payment recipient's UTxO. Refuse a name held more than once, even if
+/// one holder has no readable Register: choosing either row could pay someone
+/// other than the intended owner.
+pub fn find_unique_seedelf_utxo(
+    seedelf: String,
+    contract: &Contract,
+    utxos: Vec<UtxoResponse>,
+) -> Result<Option<UtxoResponse>> {
+    let mut found = None;
     for utxo in utxos {
         if !at_wallet_contract(&utxo, contract.wallet_contract_hash) {
             continue;
         }
-        // Extract bytes
-        if let Some(inline_datum) = extract_bytes_with_logging(&utxo.inline_datum)
-            && contains_policy_id(&utxo.asset_list, seedelf_policy_id)
-        {
-            let asset_name = utxo
-                .asset_list
-                .as_ref()
-                .and_then(|vec| {
-                    vec.iter()
-                        .find(|asset| asset.policy_id == seedelf_policy_id)
-                        .map(|asset| &asset.asset_name)
-                })
-                .context("Can't Produce Asset Name")?;
-            if asset_name == &seedelf {
-                seedelf_datum = Some(inline_datum.clone());
+        if let Some(asset) = utxo.asset_list.as_ref().and_then(|assets| {
+            assets.iter().find(|asset| {
+                asset.policy_id == contract.seedelf_policy_id && asset.asset_name == seedelf
+            })
+        }) {
+            if found.is_some() || asset.quantity != "1" {
+                bail!("More than one Seedelf holds this name; payment is unsafe");
             }
+            found = Some(utxo);
         }
     }
-    Ok(seedelf_datum)
+    Ok(found)
 }
 
-/// Find a specific seedelf: the contract's UTxO ([`at_wallet_contract`])
-/// holding it.
+/// A Seedelf's UTxO only when it has one holder. Kept for callers that ask
+/// for the row rather than its Register; Remove uses an owned-row lookup.
 pub fn find_seedelf_utxo(
     seedelf: String,
     contract: &Contract,
     utxos: Vec<UtxoResponse>,
 ) -> Result<Option<UtxoResponse>> {
-    let seedelf_policy_id: &str = &contract.seedelf_policy_id;
+    find_unique_seedelf_utxo(seedelf, contract, utxos)
+}
+
+/// Remove's row: one holding the name under this wallet's own Register. A
+/// duplicate held by another key does not stop the owner burning their token.
+pub fn find_owned_seedelf_utxo(
+    seedelf: &str,
+    contract: &Contract,
+    utxos: Vec<UtxoResponse>,
+    sk: Scalar,
+) -> Option<UtxoResponse> {
     for utxo in utxos {
         if !at_wallet_contract(&utxo, contract.wallet_contract_hash) {
             continue;
         }
-        if contains_policy_id(&utxo.asset_list, seedelf_policy_id) {
-            let asset_name = utxo
-                .asset_list
-                .as_ref()
-                .and_then(|vec| {
-                    vec.iter()
-                        .find(|asset| asset.policy_id == seedelf_policy_id)
-                        .map(|asset| &asset.asset_name)
-                })
-                .context("Can't Produce Asset Name")?;
-            if asset_name == &seedelf {
-                // we found it so stop searching
-                return Ok(Some(utxo));
-            }
+        if utxo.asset_list.as_ref().is_some_and(|assets| {
+            assets.iter().any(|asset| {
+                asset.policy_id == contract.seedelf_policy_id && asset.asset_name == seedelf
+            })
+        }) && extract_bytes_with_logging(&utxo.inline_datum)
+            .is_some_and(|register| register.is_owned(sk).unwrap_or(false))
+        {
+            return Some(utxo);
         }
     }
-    Ok(None)
+    None
 }
 
 // Find wallet utxos owned by some scalar: the contract's ([`at_wallet_contract`]),

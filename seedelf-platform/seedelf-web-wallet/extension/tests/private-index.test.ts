@@ -7,6 +7,7 @@ import type * as Wasm from "@seedelf/wasm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OWNED_BATCH, readContractView, SESSION_CONTRACT_PREFIX } from "../src/background/contract-scan";
+import { CONTRACT_V1 } from "../src/background/balances";
 import { DATA_LIMIT, DataParts, DOWN_MS } from "../src/background/data-layer";
 import type { RateLimit } from "../src/background/koios";
 import { privateIndexClient, utxoOf, type IndexRow } from "../src/background/private-index";
@@ -55,6 +56,58 @@ async function onIndex() {
 }
 
 describe("the private index", () => {
+  it("uses Koios when the server still sends the old collision-blind names answer", async () => {
+    const { t, index, deps, contractReads } = await onIndex();
+    const fetch = async (url: string) => {
+      if (!url.endsWith("/names")) return index.fetch(url);
+      const answer = await (await index.fetch(url)).json() as Record<string, unknown>;
+      delete answer.complete;
+      delete answer.ambiguous;
+      return Response.json(answer);
+    };
+    const view = await readContractView({
+      ...deps,
+      index: privateIndexClient(
+        { koiosOnly: async () => false, parts: new DataParts(t.session, () => t.clock.now), fetch, limits: {} },
+        () => "https://data.test",
+      ),
+    }, "mainnet");
+    expect(contractReads()).toBe(1);
+    expect(Object.keys(view.seedelfs).length).toBeGreaterThan(0);
+  });
+
+  it("uses Koios when the names answer is behind the change feed", async () => {
+    const { t, index, deps, contractReads } = await onIndex();
+    const fetch = async (url: string) => {
+      const response = await index.fetch(url);
+      if (!url.endsWith("/names")) return response;
+      const answer = await response.json() as { tip: { slot: number } };
+      answer.tip.slot -= 1;
+      return Response.json(answer);
+    };
+    const view = await readContractView({
+      ...deps,
+      index: privateIndexClient(
+        { koiosOnly: async () => false, parts: new DataParts(t.session, () => t.clock.now), fetch, limits: {} },
+        () => "https://data.test",
+      ),
+    }, "mainnet");
+    expect(contractReads()).toBe(1);
+    expect(Object.keys(view.seedelfs).length).toBeGreaterThan(0);
+  });
+
+  it("refuses a duplicate name even when one holder is this wallet's", async () => {
+    const { index, deps } = await onIndex();
+    const owned = index.contract.find((entry) => OURS.includes(entry.row.ref) &&
+      entry.row.assets?.some(([policy]) => policy === CONTRACT_V1.seedelfPolicyId))!;
+    const name = owned.row.assets!.find(([policy]) => policy === CONTRACT_V1.seedelfPolicyId)?.[1];
+    if (!name) throw new Error("the fixture has no owned Seedelf");
+    index.contract.push({ row: { ...owned.row, ref: `${"ef".repeat(32)}#0` } });
+    const view = await readContractView(deps, "mainnet");
+    expect(view.ambiguous).toContain(name);
+    expect(view.seedelfs[name]).toBeUndefined();
+  });
+
   it("reads a restore from a snapshot, then what changed since it, and never scans Koios", async () => {
     const { t, index, deps, record, contractReads } = await onIndex();
     const view = await readContractView(deps, "mainnet");

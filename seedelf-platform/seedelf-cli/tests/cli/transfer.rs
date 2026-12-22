@@ -7,6 +7,37 @@ use seedelf_cli::commands::transfer::{TransforArgs, run};
 
 use crate::harness::*;
 
+#[tokio::test]
+#[serial]
+async fn transfer_refuses_a_name_held_by_two_contract_outputs() {
+    let mut scenario = Scenario::start().await;
+    scenario
+        .mount_credential_utxos(vec![
+            wallet_utxo(scenario.scalar, 1, 10_000_000, &[]),
+            seedelf_utxo(scenario.scalar, 2, 1_500_000, SAMPLE_SEEDELF),
+            seedelf_utxo(scenario.scalar, 3, 1_500_000, SAMPLE_SEEDELF),
+        ])
+        .await;
+    let result = run(
+        TransforArgs {
+            own_collateral: false,
+            seedelfs: vec![SAMPLE_SEEDELF.to_string()],
+            lovelaces: Some(vec![2_000_000]),
+            assets: vec![],
+            utxos: None,
+        },
+        PREPROD,
+        VARIANT,
+    )
+    .await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("More than one Seedelf")
+    );
+}
+
 /// A single-recipient transfer must conserve value and leave both the
 /// recipient output and the change output owned, datum-bearing, and at the
 /// wallet contract.

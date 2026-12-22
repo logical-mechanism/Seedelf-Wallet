@@ -9,6 +9,35 @@ use seedelf_crypto::register::Register;
 
 use crate::harness::*;
 
+#[tokio::test]
+#[serial]
+async fn fund_refuses_a_name_held_by_two_contract_outputs() {
+    let mut scenario = Scenario::start().await;
+    scenario
+        .mount_credential_utxos(vec![
+            seedelf_utxo(scenario.scalar, 1, 1_500_000, SAMPLE_SEEDELF),
+            seedelf_utxo(scenario.scalar, 2, 1_500_000, SAMPLE_SEEDELF),
+        ])
+        .await;
+    let result = run(
+        FundArgs {
+            address: external_address_bech32(),
+            seedelf: SAMPLE_SEEDELF.to_string(),
+            lovelace: Some(2_000_000),
+            assets: vec![],
+        },
+        PREPROD,
+        VARIANT,
+    )
+    .await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("More than one Seedelf")
+    );
+}
+
 /// What `fund` hands core's selection puts first the holders of the token
 /// sent that the selection takes, then the rest in the selection's own
 /// order, within the kinds of token core adds up (chunk 51, l4cli#2). It put

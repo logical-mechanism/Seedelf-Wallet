@@ -94,11 +94,20 @@ export function fakeIndex(tip = 200_000_000): FakeIndex {
       const rows = tokens ? fake.tokens : kind === "lovejoin" ? fake.pool : fake.contract;
       const covered = tokens ? { pools: fake.tokenPools } : {};
       if (path === "names") {
-        const names = unspentAsOf(fake.contract, fake.tip).flatMap((row) => {
+        const live = unspentAsOf(fake.contract, fake.tip);
+        const seen = new Set<string>();
+        const ambiguous = new Set<string>();
+        for (const row of live) for (const [policy, name, quantity] of row.assets ?? []) {
+          if (policy !== SEEDELF_POLICY || !name.startsWith("5eed0e1f")) continue;
+          if (seen.has(name) || quantity !== "1") ambiguous.add(name);
+          seen.add(name);
+        }
+        const names = live.flatMap((row) => {
+          if (row.assets?.some(([policy, name]) => policy === SEEDELF_POLICY && ambiguous.has(name))) return [];
           const name = row.assets?.find(([p, n]) => p === SEEDELF_POLICY && n.startsWith("5eed0e1f"))?.[1];
           return name ? [{ name, row }] : [];
         });
-        return Response.json({ network: "mainnet", tip: tipView, names });
+        return Response.json({ network: "mainnet", tip: tipView, complete: true, ambiguous: [...ambiguous].sort(), names });
       }
       if (route === "snapshot" || route === "pool") {
         return Response.json({ network: "mainnet", tip: tipView, cursor: cursorAt(stable), ...covered, rows: unspentAsOf(rows, stable) });

@@ -3354,6 +3354,7 @@
   "worker.record.warn.unreadable": "Seedelf Wallet no pudo abrir su registro de {{what}} en este dispositivo, así que no lo sobrescribirá.",
   "worker.remove.stillOpen": "Sigue abierto algo que eliminar la billetera dejaría atrás. Revisa la lista otra vez primero.",
   "worker.seedelf.notFound": "No hay ningún Seedelf con ese nombre en {{network}}.",
+  "worker.seedelf.warn.ambiguous": "Hay más de un Seedelf con este nombre en {{network}}. No le envíes fondos. Pide al destinatario un nombre nuevo.",
   "worker.seedelf.notFoundMaybeRemoved": "No hay ningún Seedelf con ese nombre en {{network}}. Puede que ya se haya eliminado.",
   "worker.send.empty": "Tu cuenta pública está vacía, así que no hay nada que enviar.",
   "worker.short.mint": "No hay suficiente ADA en tu cuenta pública para el Seedelf y su comisión.",

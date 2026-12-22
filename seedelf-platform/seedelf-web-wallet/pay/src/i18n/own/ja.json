@@ -8,6 +8,7 @@
   "pay.recipient.found": "{{network}} で見つかりました",
   "pay.recipient.foundTag": "{{network}} で見つかりました: {{tag}}",
   "pay.recipient.notFound": "{{network}} にその名前の Seedelf はありません。",
+  "pay.recipient.warn.ambiguous": "この名前の Seedelf は複数あります。送金せず、受取人に新しい名前を確認してください。",
   "pay.recipient.lookAgain": "もう一度探す",
   "pay.recipient.amount": "金額",
   "pay.recipient.remove": "削除",

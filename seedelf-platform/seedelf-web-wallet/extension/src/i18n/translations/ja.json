@@ -2994,6 +2994,7 @@
   "worker.record.warn.unreadable": "Seedelf Wallet はこの端末上の{{what}}の記録を開けなかったため、上書きしません。",
   "worker.remove.stillOpen": "ウォレットを削除すると取り残されるものがまだ残っています。先にもう一度リストを確認してください。",
   "worker.seedelf.notFound": "{{network}} にその名前の Seedelf はありません。",
+  "worker.seedelf.warn.ambiguous": "{{network}} にはこの名前の Seedelf が複数あります。送金せず、受取人に新しい名前を確認してください。",
   "worker.seedelf.notFoundMaybeRemoved": "{{network}} にその名前の Seedelf はありません。すでに削除されている可能性があります。",
   "worker.send.empty": "公開アカウントが空なので、送るものがありません。",
   "worker.short.mint": "公開アカウントの ADA が、Seedelf と手数料には足りません。",

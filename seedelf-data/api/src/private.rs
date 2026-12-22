@@ -19,6 +19,7 @@
 //! Every answer is read from db-sync, or from Kupo when db-sync is down or
 //! behind ([`crate::source`]); a source whose read fails passes the request to the other.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,7 +33,7 @@ use serde::Serialize;
 use tracing::warn;
 
 use crate::chain::Block;
-use crate::constants::{CONTRACT_HASH, MIXBOX_HASH, slot_time};
+use crate::constants::{CONTRACT_HASH, MIXBOX_HASH, SEEDELF_POLICY, SEEDELF_PREFIX, slot_time};
 use crate::cursor::{Cursor, CursorError, stable_slot};
 use crate::row::{Row, Spent};
 use crate::source::Source;
@@ -147,6 +148,9 @@ struct Name {
 struct Names {
     network: &'static str,
     tip: TipView,
+    /// Clients must refuse an older names answer that cannot report collisions.
+    complete: bool,
+    ambiguous: Vec<String>,
     names: Vec<Name>,
 }
 
@@ -325,25 +329,47 @@ pub(crate) async fn names_answer(state: &AppState) -> Result<Bytes, ApiError> {
     .await
 }
 
-/// The names answer of `network` at `tip`: each Seedelf name among `rows`
-/// with the row that holds it, the first if two do. Mainnet's from the
-/// private index, preprod's from Koios's rows (the pay page's, `pay.rs`).
+/// The names answer of `network` at `tip`. A duplicate name is reported but
+/// none of its rows is offered for payment, including through another token
+/// in the same row. Mainnet's from the private index, preprod's from Koios.
 pub(crate) fn names_json(
     network: &'static str,
     tip: TipView,
     rows: impl IntoIterator<Item = Row>,
 ) -> Result<Bytes, ApiError> {
-    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<Row> = rows.into_iter().collect();
+    let mut seen = HashSet::new();
+    let mut ambiguous = HashSet::new();
+    for row in &rows {
+        for crate::row::Asset(policy, name, quantity, _) in &row.assets {
+            if policy == SEEDELF_POLICY
+                && name.starts_with(SEEDELF_PREFIX)
+                && (!seen.insert(name.clone()) || quantity != "1")
+            {
+                ambiguous.insert(name.clone());
+            }
+        }
+    }
     let names = rows
         .into_iter()
         .filter_map(|row| {
             let name = row.seedelf_name()?.to_string();
-            seen.insert(name.clone()).then_some(Name { name, row })
+            // A row that also carries a duplicate must not leak that token
+            // through another name's entry to an older pay-page client.
+            (!row
+                .assets
+                .iter()
+                .any(|asset| asset.0 == SEEDELF_POLICY && ambiguous.contains(&asset.1)))
+            .then_some(Name { name, row })
         })
         .collect();
+    let mut ambiguous: Vec<String> = ambiguous.into_iter().collect();
+    ambiguous.sort();
     to_json(&Names {
         network,
         tip,
+        complete: true,
+        ambiguous,
         names,
     })
 }

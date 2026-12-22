@@ -154,7 +154,7 @@ Every route is under `/seedelf/v1/mainnet/`, and every answer carries `network` 
 |---|---|
 | `contract/snapshot` | the contract's rows unspent as of the stable `cursor` |
 | `contract/since/{cursor}` | what changed after that cursor, which the answer repeats as `from`: `created` (each with its `spent`, if it's gone since) and `spent` (older rows spent after it, each its `ref`, `slot`, `time` and `by`), plus the new stable `cursor` |
-| `names` | every Seedelf unspent at the tip, with the row that holds it. A Seedelf is a token under the Seedelf policy, `84967d911e1a10d5b4a38441879f374a07f340945bcf9e7697485255`, whose name starts with `5eed0e1f` |
+| `names` | unambiguous Seedelfs unspent at the tip, each with its holding row; `complete: true` and `ambiguous` list names held more than once, including a quantity over one. A row carrying an ambiguous name is omitted even if it also carries another name, so an older client cannot pick it through that other entry. A Seedelf is a token under the Seedelf policy, `84967d911e1a10d5b4a38441879f374a07f340945bcf9e7697485255`, whose name starts with `5eed0e1f` |
 | `lovejoin/pool` and `lovejoin/since/{cursor}` | the same for Lovejoin's classic pool, at its mix box. Each box carries `made_by`: whether its transaction spent a box itself, and each input's payment and stake credentials |
 
 For example, the contract's rows, then what changed since:
@@ -312,7 +312,7 @@ The pay page (`seedelf-platform/seedelf-web-wallet/pay/`) is a static page on Gi
 
 | Route | What it answers | Mainnet | Preprod |
 | --- | --- | --- | --- |
-| `GET /pay/v1/{network}/names` | every Seedelf name unspent at the contract with the row that holds it, and the tip, in the [names](#the-private-index) answer's JSON | the private index's names answer, kept a block | Koios's `tip`, then the contract's `credential_utxos` (`_extended`, 1,000 rows a request, each page after the last row of the one before), made into the same answer: a row's slot from its time |
+| `GET /pay/v1/{network}/names` | unambiguous Seedelf names and their rows, the tip, `complete: true` and `ambiguous`, in the [names](#the-private-index) answer's JSON | the private index's names answer, kept a block | Koios's `tip`, then the contract's `credential_utxos` (`_extended`, 1,000 rows a request, each page after the last row of the one before), made into the same answer: a row's slot from its time |
 | `GET /pay/v1/{network}/params` | the newest epoch's protocol parameters, one `epoch_params` row | `epoch_params`' own, kept a block; while db-sync can't give them, the last ones read | Koios's `epoch_params?limit=1` |
 
 - **The page finds the Seedelf it pays among the names on the payer's device,** so no request names one, and the payer's UTxOs come from their wallet, not this server.

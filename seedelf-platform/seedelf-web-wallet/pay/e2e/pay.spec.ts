@@ -197,6 +197,17 @@ test("says when a name isn't a whole one, or isn't on the network, and waits", a
   await expect(page.getByTestId("review-button")).toBeDisabled();
 });
 
+test("refuses to review a name held twice", async ({ page }) => {
+  const server = await fakeServer(page);
+  server.ambiguous = [TEST_NAME];
+  await fakeWallet(page);
+  await page.goto(`./#to=${TEST_NAME}&ada=2&network=preprod`);
+  await page.getByTestId("connect-demo").click();
+  await expect(page.getByTestId("name-0-lookup")).toHaveText(WORDS["pay.recipient.warn.ambiguous"]!);
+  await expect(page.getByTestId("review-button")).toBeDisabled();
+  expect((await seen(page)).signed).toEqual([]);
+});
+
 test("sends nothing when the wallet doesn't sign", async ({ page }) => {
   await fakeServer(page);
   await fakeWallet(page, { signError: { code: 2, info: "user declined" } });

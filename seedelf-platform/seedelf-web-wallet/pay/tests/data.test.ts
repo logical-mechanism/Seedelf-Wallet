@@ -4,6 +4,7 @@ import { NETWORKS } from "../../extension/src/networks";
 import { utxoOf } from "../../extension/src/background/private-index";
 import { contractRow, protocolParams, seedelfNames, SERVER, ServerDown, type NameRow } from "../src/lib/data";
 import { WALLET_CONTRACT_HASH } from "../src/lib/contract";
+import { seedelfRow } from "../src/lib/seedelfs";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const NAMES = JSON.parse(read("../e2e/fixtures/names.json")) as { names: Array<{ name: string; row: NameRow }> };
@@ -31,7 +32,7 @@ describe("the page's server", () => {
   });
 
   it("is read with GETs a browser sends without a preflight, carrying nothing but the network", async () => {
-    const asked = answering(200, { network: "preprod", tip: { slot: 7, hash: "ab", time: 9 }, names: NAMES.names });
+    const asked = answering(200, { network: "preprod", tip: { slot: 7, hash: "ab", time: 9 }, complete: true, ambiguous: [], names: NAMES.names });
     const names = await seedelfNames("preprod");
     expect(asked).toEqual([
       {
@@ -40,6 +41,7 @@ describe("the page's server", () => {
       },
     ]);
     expect(names.tipSlot).toBe(7);
+    expect(names.ambiguous).toEqual([]);
     expect(names.rows.map((r) => r.asset_list?.[0]?.asset_name)).toEqual(NAMES.names.map((n) => n.name));
   });
 
@@ -47,6 +49,8 @@ describe("the page's server", () => {
     answering(503, { error: "unavailable" });
     await expect(seedelfNames("preprod")).rejects.toBeInstanceOf(ServerDown);
     answering(200, { network: "mainnet", tip: { slot: 7, hash: "ab", time: 9 }, names: [] });
+    await expect(seedelfNames("preprod")).rejects.toBeInstanceOf(ServerDown);
+    answering(200, { network: "preprod", tip: { slot: 7, hash: "ab", time: 9 }, names: NAMES.names });
     await expect(seedelfNames("preprod")).rejects.toBeInstanceOf(ServerDown);
     answering(200, { error: "no" });
     await expect(protocolParams("preprod")).rejects.toBeInstanceOf(ServerDown);
@@ -60,6 +64,19 @@ describe("the page's server", () => {
 });
 
 describe("a names answer's row", () => {
+  it("never chooses one of two holders, in either row order", () => {
+    const name = NAMES.names[0]!.name;
+    const first = contractRow(NAMES.names[0]!.row, "preprod");
+    const second = { ...first, tx_hash: "ef".repeat(32) };
+    expect(seedelfRow([first], name)).toEqual(first);
+    expect(seedelfRow([first, second], name)).toBeUndefined();
+    expect(seedelfRow([second, first], name)).toBeUndefined();
+    const doubled = { ...first, asset_list: first.asset_list?.map((a) => ({ ...a, quantity: "2" })) };
+    expect(seedelfRow([doubled], name)).toBeUndefined();
+    expect(seedelfRow([first, doubled], name)).toBeUndefined();
+    expect(seedelfRow([doubled, first], name)).toBeUndefined();
+  });
+
   it("is the row the wallet's worker makes from it, on either network", () => {
     for (const network of ["preprod", "mainnet"] as const) {
       for (const { row } of NAMES.names) {
