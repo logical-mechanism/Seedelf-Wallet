@@ -223,6 +223,13 @@ async fn preprods_names_are_the_contracts_rows_that_hold_a_seedelf() {
         .push(json!({ "policy_id": "ab".repeat(28), "asset_name": "", "quantity": "7" }));
     let mut not_hex = row(7, seedelf(&name(7)));
     not_hex["inline_datum"] = json!({ "bytes": "zz" });
+    let mut coheld = row(8, seedelf(&name(8)));
+    coheld["asset_list"]
+        .as_array_mut()
+        .unwrap()
+        .push(seedelf(&name(1))[0].clone());
+    let mut doubled = row(9, seedelf(&name(9)));
+    doubled["asset_list"][0]["quantity"] = json!("2");
     let koios = Koios::start(vec![
         row(1, seedelf(&name(1))),
         // ADA alone, and a token that isn't a Seedelf: no name.
@@ -231,11 +238,14 @@ async fn preprods_names_are_the_contracts_rows_that_hold_a_seedelf() {
             3,
             json!([{ "policy_id": "ab".repeat(28), "asset_name": "5eed0e1f00", "quantity": "1" }]),
         ),
-        // The same name again: the first row is the one.
+        // The same name again: neither holder may be offered for payment.
         row(4, seedelf(&name(1))),
         script,
         two_tokens,
         not_hex,
+        // Even another name must not expose the duplicate in its row.
+        coheld,
+        doubled,
     ])
     .await;
     let app = pay(&koios, KEEP, 100);
@@ -243,6 +253,8 @@ async fn preprods_names_are_the_contracts_rows_that_hold_a_seedelf() {
     let (status, answer) = read(&app, "/pay/v1/preprod/names").await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["network"], "preprod");
+    assert_eq!(answer["complete"], true);
+    assert_eq!(answer["ambiguous"], json!([name(1), name(9)]));
     assert_eq!(
         answer["tip"],
         json!({ "slot": 141_733_873, "hash": TIP_HASH, "time": 1_797_417_073 })
@@ -253,18 +265,18 @@ async fn preprods_names_are_the_contracts_rows_that_hold_a_seedelf() {
         .iter()
         .map(|n| n["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, [name(1), name(5), name(6)]);
+    assert_eq!(names, [name(5), name(6)]);
     assert_eq!(
         answer["names"][0]["row"],
         json!({
-            "ref": format!("{:064x}#0", 1), "address": ADDRESS, "lovelace": "5000000",
-            "assets": [[POLICY, name(1), "1", 0]], "datum": "d8799f4100ff",
+            "ref": format!("{:064x}#0", 5), "address": ADDRESS, "lovelace": "5000000",
+            "assets": [[POLICY, name(5), "1", 0]], "datum": "d8799f4100ff",
+            "script": true,
             "created": { "slot": 141_716_800, "time": 1_797_400_000 }
         })
     );
-    assert_eq!(answer["names"][1]["row"]["script"], true);
     assert_eq!(
-        answer["names"][2]["row"]["assets"][1],
+        answer["names"][1]["row"]["assets"][1],
         json!(["ab".repeat(28), "", "7", 0])
     );
 

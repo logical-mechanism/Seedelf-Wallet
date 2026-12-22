@@ -185,6 +185,7 @@
   "pay.recipient.name": "Seedelf name",
   "pay.recipient.notFound": "No Seedelf by that name on {{network}}.",
   "pay.recipient.remove": "Remove",
+  "pay.recipient.warn.ambiguous": "More than one Seedelf has this name. Don't pay it. Ask the recipient for a new name.",
   "pay.review.building": "Building the payment…",
   "pay.review.button": "Review",
   "pay.review.fee": "Fee",

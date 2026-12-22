@@ -602,5 +602,6 @@
   "worker.collateral.orAccount",
   "worker.messaging.warn.otherKey",
   "worker.record.warn.unreadable",
+  "worker.seedelf.warn.ambiguous",
   "worker.staking.warn.rewardsOnTheWay"
 ]

@@ -8,6 +8,7 @@
   "pay.recipient.found": "Found on {{network}}",
   "pay.recipient.foundTag": "Found on {{network}}: {{tag}}",
   "pay.recipient.notFound": "No Seedelf by that name on {{network}}.",
+  "pay.recipient.warn.ambiguous": "More than one Seedelf has this name. Don't pay it. Ask the recipient for a new name.",
   "pay.recipient.lookAgain": "Look again",
   "pay.recipient.amount": "Amount",
   "pay.recipient.remove": "Remove",

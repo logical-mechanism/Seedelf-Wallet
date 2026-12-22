@@ -43,6 +43,8 @@ export interface NameRow {
 interface NamesAnswer {
   network: string;
   tip: { slot: number; hash: string; time: number };
+  complete: true;
+  ambiguous: string[];
   names: Array<{ name: string; row: NameRow }>;
 }
 
@@ -50,6 +52,7 @@ interface NamesAnswer {
 export interface Names {
   tipSlot: number;
   rows: ContractRow[];
+  ambiguous: string[];
 }
 
 /**
@@ -79,10 +82,12 @@ async function read<T>(network: NetworkName, route: "names" | "params"): Promise
 /** Every Seedelf at the contract with the row that holds it, as the page's WebAssembly takes them, and the tip. */
 export async function seedelfNames(network: NetworkName): Promise<Names> {
   const answer = await read<NamesAnswer>(network, "names");
-  if (answer?.network !== network || typeof answer.tip?.slot !== "number" || !Array.isArray(answer.names)) {
+  if (answer?.network !== network || typeof answer.tip?.slot !== "number" || answer.complete !== true ||
+      !Array.isArray(answer.ambiguous) || !answer.ambiguous.every((name) => typeof name === "string") ||
+      !Array.isArray(answer.names)) {
     throw new ServerDown("the server's names aren't this network's");
   }
-  return { tipSlot: answer.tip.slot, rows: answer.names.map(({ row }) => contractRow(row, network)) };
+  return { tipSlot: answer.tip.slot, rows: answer.names.map(({ row }) => contractRow(row, network)), ambiguous: answer.ambiguous };
 }
 
 /**

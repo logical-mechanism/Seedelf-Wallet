@@ -3,9 +3,12 @@ import { SEEDELF_POLICY_ID } from "./contract";
 
 /**
  * The contract UTxO holding the Seedelf `name`, found among the contract's rows on this device, as the wallet's
- * worker finds one (background/transfer.ts `seedelfUtxo`). `buildPayment` checks the row before paying its register
- * (`recipient_register`: at the contract's own address, holding that Seedelf), so a wrong row is refused, never paid.
+ * worker finds one (background/transfer.ts `seedelfUtxo`). A duplicate cannot
+ * choose its recipient by row order. `buildPayment` also checks the selected
+ * row before paying its register (`recipient_register`).
  */
 export function seedelfRow(rows: readonly ContractRow[], name: string): ContractRow | undefined {
-  return rows.find((row) => row.asset_list?.some((a) => a.policy_id === SEEDELF_POLICY_ID && a.asset_name === name));
+  const holders = rows.filter((row) => row.asset_list?.some((a) =>
+    a.policy_id === SEEDELF_POLICY_ID && a.asset_name === name && a.quantity === "1"));
+  return holders.length === 1 ? holders[0] : undefined;
 }

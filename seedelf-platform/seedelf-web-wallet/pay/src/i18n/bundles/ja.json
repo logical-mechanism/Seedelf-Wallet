@@ -174,6 +174,7 @@
   "pay.recipient.name": "Seedelf の名前",
   "pay.recipient.notFound": "{{network}} にその名前の Seedelf はありません。",
   "pay.recipient.remove": "削除",
+  "pay.recipient.warn.ambiguous": "この名前の Seedelf は複数あります。送金せず、受取人に新しい名前を確認してください。",
   "pay.review.building": "支払いを作成しています…",
   "pay.review.button": "確認",
   "pay.review.fee": "手数料",

@@ -192,6 +192,7 @@ export class TransferService {
 
 /** The contract UTxO holding the seedelf `name`, found locally. Send from the Cardano account pays it too. */
 export function seedelfUtxo(view: ContractView, name: string, network: NetworkName): KoiosUtxo {
+  if (view.ambiguous?.includes(name)) throw new Error(t("worker.seedelf.warn.ambiguous", { network }));
   const utxo = view.seedelfs[name];
   if (!utxo) throw new Error(t("worker.seedelf.notFound", { network }));
   return utxo;

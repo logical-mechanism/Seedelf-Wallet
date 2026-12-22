@@ -41,6 +41,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import type * as Wasm from "@seedelf/wasm";
 
 import type { NetworkName } from "../networks";
+import { SEEDELF_PREFIX } from "../shared/seedelf-name";
 import type { ActivityService } from "./activity";
 import { atContract, CONTRACT_V1, ownedUtxos, type ContractConfig } from "./balances";
 import { registerOf, seedelfTokenOf, type RegisterHex } from "./chain";
@@ -84,6 +85,8 @@ export interface ContractView {
    * wallet's as only what paying it reads (`seedelfRow`).
    */
   seedelfs: Record<string, KoiosUtxo>;
+  /** Names with more than one live holder; none may be used as a recipient. */
+  ambiguous?: string[];
   /**
    * The transactions this read's answer from the private index named as spending this wallet's own rows: a spend made
    * with this phrase in another profile or on another device, whose change the balance reading then notes as the
@@ -103,8 +106,11 @@ interface Locator {
 }
 
 interface Kept {
+  /** Old session views collapsed duplicate holders and must be read again. */
+  v: 2;
   owned: KoiosUtxo[];
   seedelfs: Record<string, Locator>;
+  ambiguous: string[];
   /** The highest block a read has seen. */
   height: number;
   /** When the contract was last read in full (ms since the epoch); 0 forces the next read to be full. */
@@ -157,10 +163,11 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
     started ??= keys;
     if (keys !== started) throw new WalletLocked(t("worker.locked"));
   };
-  const [kept, spent] = await wallet.withKeys(async (keys) => {
+  const [saved, spent] = await wallet.withKeys(async (keys) => {
     same(keys);
     return [await session.get<Kept>(key), await spentSet(session)] as const;
   });
+  const kept = saved?.v === 2 ? saved : undefined;
   const catchUp = !full && kept !== undefined && now() - kept.fullAt < FULL_EVERY_MS;
   const after = catchUp ? Math.max(0, kept.height - OVERLAP) : undefined;
 
@@ -189,17 +196,28 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
     same(keys);
     const owned = new Map(catchUp ? kept.owned.map((u) => [outpoint(u), u]) : []);
     const seedelfs: Record<string, Locator> = catchUp ? { ...kept.seedelfs } : {};
+    const ambiguous = new Set(catchUp ? kept.ambiguous : []);
     for (const u of mine) owned.set(outpoint(u), u);
     for (const u of rows) {
-      const name = seedelfTokenOf(u, contract.seedelfPolicyId);
-      if (name) seedelfs[name] = locatorOf(u);
+      for (const asset of u.asset_list ?? []) {
+        if (asset.policy_id !== contract.seedelfPolicyId || !asset.asset_name.startsWith(SEEDELF_PREFIX)) continue;
+        const name = asset.asset_name;
+        if (asset.quantity !== "1") {
+          delete seedelfs[name];
+          ambiguous.add(name);
+        } else {
+          noteHolder(seedelfs, ambiguous, name, locatorOf(u));
+        }
+      }
     }
     for (const [name, at] of Object.entries(seedelfs)) if (spent.has(`${at.txHash}#${at.txIndex}`)) delete seedelfs[name];
     let height = catchUp ? kept.height : 0;
     for (const u of rows) height = Math.max(height, u.block_height ?? 0);
     const next: Kept = {
+      v: 2,
       owned: [...owned.values()].filter((u) => !spent.has(outpoint(u))),
       seedelfs,
+      ambiguous: [...ambiguous],
       height,
       fullAt: catchUp ? kept.fullAt : now(),
     };
@@ -394,20 +412,22 @@ async function readIndexView(deps: ScanDeps, store: PrivateStore, index: Private
     const spent = await spentSet(session);
     const owned = ownedAtTip(spent);
     const seedelfs: Record<string, Locator> = {};
+    const ambiguous = new Set(named.ambiguous);
     for (const { name, row } of named.names) {
       const at = utxoOf(row, contract.walletContractHash, network);
-      if (seedelfTokenOf(at, contract.seedelfPolicyId) === name && atContract(wasm, at, contract) && !spent.has(outpoint(at))) {
-        seedelfs[name] = locatorOf(at);
+      if (seedelfTokenOf(at, contract.seedelfPolicyId) === name && atContract(wasm, at, contract) &&
+          !spent.has(outpoint(at)) && !gone.has(outpoint(at))) {
+        noteHolder(seedelfs, ambiguous, name, locatorOf(at));
       }
     }
     // This wallet's own, where the feed just put them: `names` may be from another block than `since`, and one of ours
     // that moved between the two would read as another's for this reading, and Remove couldn't build (26b's review).
     for (const u of owned) {
       const name = seedelfTokenOf(u, contract.seedelfPolicyId);
-      if (name) seedelfs[name] = locatorOf(u);
+      if (name) noteHolder(seedelfs, ambiguous, name, locatorOf(u));
     }
     // Kept for what reads the view without reading (keptContractView); a Koios read after it reads in full.
-    const view: Kept = { owned, seedelfs, height: 0, fullAt: 0 };
+    const view: Kept = { v: 2, owned, seedelfs, ambiguous: [...ambiguous], height: 0, fullAt: 0 };
     await keep(session, key, view);
     // With this answer's spenders, for the balance reading's `arrived`: never kept.
     return { ...viewOf(view, contract), ...(ownSpends.length ? { spentBy } : {}) };
@@ -435,7 +455,7 @@ export async function keptContractView(
   contract: ContractConfig = CONTRACT_V1,
 ): Promise<ContractView | undefined> {
   const kept = await session.get<Kept>(SESSION_CONTRACT_PREFIX + network);
-  return kept && viewOf(kept, contract);
+  return kept?.v === 2 ? viewOf(kept, contract) : undefined;
 }
 
 /**
@@ -469,13 +489,25 @@ function locatorOf(u: KoiosUtxo): Locator {
   return { txHash: u.tx_hash, txIndex: u.tx_index, address: u.address, ...(register ? { register } : {}) };
 }
 
+/** Keep only a unique holder. A row's order never decides where a payment goes. */
+function noteHolder(seedelfs: Record<string, Locator>, ambiguous: Set<string>, name: string, at: Locator): void {
+  if (ambiguous.has(name)) return;
+  const before = seedelfs[name];
+  if (before && (before.txHash !== at.txHash || before.txIndex !== at.txIndex)) {
+    delete seedelfs[name];
+    ambiguous.add(name);
+  } else {
+    seedelfs[name] = at;
+  }
+}
+
 function viewOf(kept: Kept, contract: ContractConfig): ContractView {
   const owned = new Map(kept.owned.map((u) => [outpoint(u), u]));
   const seedelfs: Record<string, KoiosUtxo> = {};
   for (const [name, at] of Object.entries(kept.seedelfs)) {
     seedelfs[name] = owned.get(`${at.txHash}#${at.txIndex}`) ?? seedelfRow(contract, name, at);
   }
-  return { owned: kept.owned, seedelfs };
+  return { owned: kept.owned, seedelfs, ambiguous: kept.ambiguous };
 }
 
 /**

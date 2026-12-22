@@ -25,7 +25,7 @@ import type { Row, RowCheck } from "../form";
 import { usePt } from "../i18n";
 
 /** What the contract says of a whole name: still reading, there, not there, or unread (the server didn't answer). */
-export type Lookup = "reading" | "found" | "missing" | "unread";
+export type Lookup = "reading" | "found" | "missing" | "ambiguous" | "unread";
 
 /**
  * The wallet's settings, as the picker reads them: read, and amounts shown. Unread, `useAmounts` masks every amount,
@@ -125,14 +125,15 @@ export function Recipient({
         </p>
       )}
       {check.name && lookup && (
-        <p className={`field-note${lookup === "missing" ? " field-note--warn" : ""}`} data-testid={`name-${index}-lookup`}>
+        <p className={`field-note${lookup === "missing" || lookup === "ambiguous" ? " field-note--warn" : ""}`} data-testid={`name-${index}-lookup`}>
           {lookup === "reading" && pt("pay.recipient.looking")}
           {lookup === "found" && (tag ? pt("pay.recipient.foundTag", { network: where, tag }) : pt("pay.recipient.found", { network: where }))}
           {lookup === "missing" && pt("pay.recipient.notFound", { network: where })}
+          {lookup === "ambiguous" && pt("pay.recipient.warn.ambiguous")}
         </p>
       )}
       {/* The names are read once a network: a Seedelf made a moment ago stayed missing until the page was reloaded. */}
-      {check.name && lookup === "missing" && (
+      {check.name && (lookup === "missing" || lookup === "ambiguous") && (
         <button type="button" className="text-button add" onClick={onLookAgain} data-testid={`look-again-${index}`}>
           {pt("pay.recipient.lookAgain")}
         </button>

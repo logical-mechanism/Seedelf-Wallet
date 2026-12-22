@@ -130,6 +130,8 @@ export interface FakeServer {
   down: boolean;
   /** It answers the names with none: a Seedelf made a moment ago isn't among them yet. */
   empty: boolean;
+  /** Names the chain found in more than one contract output. */
+  ambiguous?: string[];
   /** The parameters wait for it: an answer on a slow connection. */
   slow?: Promise<void>;
 }
@@ -152,7 +154,9 @@ export async function fakeServer(page: Page): Promise<FakeServer> {
       route.fulfill({ status, contentType: "application/json", headers: cors, body: JSON.stringify(body) });
     if (server.down) return json(503, { error: "unavailable" });
     if (url.search) return json(400, { error: "no query here" });
-    const names = (all: typeof NAMES) => (server.empty ? { ...all, names: [] } : all);
+    const names = (all: typeof NAMES) => server.empty ? { ...all, names: [] } : server.ambiguous?.length
+      ? { ...all, ambiguous: server.ambiguous, names: all.names.filter((n) => !server.ambiguous!.includes(n.name)) }
+      : all;
     if (url.pathname.endsWith("/params")) await server.slow;
     if (url.pathname === "/pay/v1/preprod/names") return json(200, names(NAMES));
     if (url.pathname === "/pay/v1/preprod/params") return json(200, PARAMS);

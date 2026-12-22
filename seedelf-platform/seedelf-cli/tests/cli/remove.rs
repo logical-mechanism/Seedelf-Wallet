@@ -8,6 +8,42 @@ use seedelf_cli::commands::remove::{RemoveArgs, run};
 
 use crate::harness::*;
 
+#[tokio::test]
+#[serial]
+async fn remove_finds_its_own_holder_after_a_duplicate_under_another_key() {
+    let mut scenario = Scenario::start().await;
+    scenario
+        .mount_credential_utxos(vec![
+            seedelf_utxo(
+                seedelf_crypto::schnorr::random_scalar(),
+                2,
+                5_000_000,
+                SAMPLE_SEEDELF,
+            ),
+            seedelf_utxo(scenario.scalar, 1, 5_000_000, SAMPLE_SEEDELF),
+        ])
+        .await;
+    scenario.mount_evaluate_mint(1).await;
+    scenario.mount_collateral().await;
+    scenario.mount_submit().await;
+
+    run(
+        RemoveArgs {
+            own_collateral: false,
+            seedelf: SAMPLE_SEEDELF.to_string(),
+            address: external_address_bech32(),
+        },
+        PREPROD,
+        VARIANT,
+    )
+    .await
+    .expect("the owner can still remove their own token");
+    assert_eq!(
+        decode_tx(&scenario.submitted_cbor().await).inputs,
+        vec![(tx_hash(1), 0)]
+    );
+}
+
 /// Removing a seedelf must conserve value, burn exactly one identity token,
 /// and pay the leftover ADA out to the address.
 #[tokio::test]
@@ -246,7 +282,7 @@ async fn remove_finds_no_seedelf_at_the_key_address_carrying_the_contracts_hash(
     .await
     .expect_err("no Seedelf at the contract");
     assert!(
-        refused.to_string().contains("not found on chain"),
+        refused.to_string().contains("is no longer on chain"),
         "{refused:#}"
     );
     assert_eq!(

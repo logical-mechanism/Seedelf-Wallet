@@ -8,6 +8,7 @@
   "pay.recipient.found": "Encontrado en {{network}}",
   "pay.recipient.foundTag": "Encontrado en {{network}}: {{tag}}",
   "pay.recipient.notFound": "No hay ningún Seedelf con ese nombre en {{network}}.",
+  "pay.recipient.warn.ambiguous": "Hay más de un Seedelf con este nombre. No le envíes fondos. Pide al destinatario un nombre nuevo.",
   "pay.recipient.lookAgain": "Buscar de nuevo",
   "pay.recipient.amount": "Cantidad",
   "pay.recipient.remove": "Quitar",

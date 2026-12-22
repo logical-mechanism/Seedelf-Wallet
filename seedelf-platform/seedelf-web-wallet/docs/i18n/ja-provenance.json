@@ -2694,6 +2694,7 @@
   "worker.record.warn.unreadable": "mtpe",
   "worker.remove.stillOpen": "machine",
   "worker.seedelf.notFound": "machine",
+  "worker.seedelf.warn.ambiguous": "mtpe",
   "worker.seedelf.notFoundMaybeRemoved": "machine",
   "worker.send.empty": "machine",
   "worker.short.mint": "machine",

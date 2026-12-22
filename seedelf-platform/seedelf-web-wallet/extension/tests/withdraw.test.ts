@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import { Collateral } from "../src/background/collateral";
+import { readContractView } from "../src/background/contract-scan";
 import { Koios } from "../src/background/koios";
 import { mintedAt, rememberRegister } from "../src/background/minted-by";
 import { pendingKey } from "../src/background/pending";
@@ -249,6 +250,20 @@ describe("withdraw", () => {
 });
 
 describe("removing a Seedelf", () => {
+  it("can remove its own holder while another Register holds the same name", async () => {
+    const t = await unlocked();
+    const theirs = koiosPreprod.contract_utxos.find((u) => u.asset_list?.some((a) => a.asset_name === transferPreprod.to))!;
+    t.koios.added.push({
+      ...theirs,
+      tx_hash: "ee".repeat(32),
+      asset_list: theirs.asset_list!.map((a) => ({ ...a, asset_name: MINE })),
+    });
+    const view = await readContractView(t.deps, "preprod");
+    expect(view.ambiguous).toContain(MINE);
+    expect(view.seedelfs[MINE]).toBeUndefined();
+    expect(await t.withdraw.buildRemove("preprod", MINE, "account")).toMatchObject({ name: MINE });
+  });
+
   it("burns it and sends its ADA to the Cardano account", async () => {
     const t = await unlocked();
     const summary = await t.withdraw.buildRemove("preprod", MINE, "account");

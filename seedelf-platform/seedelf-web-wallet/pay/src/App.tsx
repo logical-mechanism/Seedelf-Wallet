@@ -50,7 +50,7 @@ type Stage =
   | ({ kind: "review"; signing?: boolean; problem?: string; maybeSent?: boolean } & Built)
   | ({ kind: "paid" } & Built);
 
-type Contract = { network: NetworkName; rows?: ContractRow[]; down?: boolean };
+type Contract = { network: NetworkName; rows?: ContractRow[]; ambiguous?: string[]; down?: boolean };
 
 /** When the page looks again for wallets, which put themselves in `window.cardano` as they load. */
 const LOOK_AGAIN_MS = [300, 1000, 2500];
@@ -172,7 +172,7 @@ export function App() {
       window.setTimeout(show, Math.max(0, SHOW_READING_MS - (Date.now() - started)));
     };
     seedelfNames(on).then(
-      ({ rows }) => settle({ network: on, rows }),
+      ({ rows, ambiguous }) => settle({ network: on, rows, ambiguous }),
       () => settle({ network: on, down: true }),
     );
   }, []);
@@ -186,6 +186,7 @@ export function App() {
     if (!name || contract?.network !== network) return undefined;
     if (contract.down) return "unread";
     if (!contract.rows) return "reading";
+    if (contract.ambiguous?.includes(name)) return "ambiguous";
     return seedelfRow(contract.rows, name) ? "found" : "missing";
   };
 
@@ -254,7 +255,11 @@ export function App() {
       if (dropped()) return;
       const utxos = withDecimals(walletUtxos(cbors ?? [], network), network, decimals);
       setConnected({ ...connected, utxos, change });
-      setContract({ network, rows: names.rows });
+      setContract({ network, rows: names.rows, ambiguous: names.ambiguous });
+      if (checks.some((c) => c.name && names.ambiguous.includes(c.name))) {
+        setStage({ kind: "form" });
+        return;
+      }
       const recipients = checks.map((c) => seedelfRow(names.rows, c.name!));
       // One no longer on the network: back to the form, which says which.
       if (recipients.some((r) => !r)) {

@@ -702,6 +702,31 @@ fn a_row_at_the_key_address_carrying_the_contracts_hash_isnt_the_contracts() {
         "util find names none at the key address"
     );
     assert_eq!(named("cd"), vec![live.clone()]);
+    let mut duplicate = register_utxo(0x05, &Register::create(random_scalar()).unwrap());
+    duplicate.asset_list = rows[3].asset_list.clone();
+    for pair in [
+        vec![rows[3].clone(), duplicate.clone()],
+        vec![duplicate.clone(), rows[3].clone()],
+    ] {
+        assert!(
+            utxos::find_unique_seedelf_utxo(live.clone(), contract, pair.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("More than one Seedelf"),
+            "both row orders refuse a duplicate"
+        );
+        assert!(utxos::find_seedelf_datum(live.clone(), contract, pair).is_err());
+    }
+    assert_eq!(
+        utxos::find_owned_seedelf_utxo(&live, contract, vec![duplicate, rows[3].clone()], sk,)
+            .unwrap()
+            .tx_hash,
+        rows[3].tx_hash,
+        "Remove finds the owner's row after an attacker-controlled one"
+    );
+    let mut doubled = rows[3].clone();
+    doubled.asset_list.as_mut().unwrap()[0].quantity = "2".to_string();
+    assert!(utxos::find_unique_seedelf_utxo(live.clone(), contract, vec![doubled]).is_err());
     assert_eq!(
         utxos::owned_seedelfs(sk, contract, &rows),
         vec![live.clone()],

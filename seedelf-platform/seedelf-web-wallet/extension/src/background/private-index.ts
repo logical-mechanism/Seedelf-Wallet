@@ -74,6 +74,8 @@ export type IndexTokensSince =
 
 export interface IndexNames {
   tip: IndexTip;
+  complete: true;
+  ambiguous: string[];
   names: Array<{ name: string; row: IndexRow }>;
 }
 
@@ -221,7 +223,10 @@ export class PrivateIndex {
   /** Every Seedelf name unspent at the tip, with its row. */
   async names(): Promise<IndexNames> {
     const answer = await this.get<IndexNames>("names");
-    if (!isTip(answer?.tip) || !Array.isArray(answer.names)) throw await this.failed();
+    if (!isTip(answer?.tip) || answer.complete !== true || !Array.isArray(answer.ambiguous) || !Array.isArray(answer.names)) {
+      throw await this.failed();
+    }
+    if (!answer.ambiguous.every((name) => typeof name === "string" && HEX.test(name))) throw await this.failed();
     if (!answer.names.every((n) => typeof n?.name === "string" && HEX.test(n.name) && isRow(n.row))) throw await this.failed();
     return answer;
   }

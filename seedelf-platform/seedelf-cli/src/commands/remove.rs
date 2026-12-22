@@ -9,7 +9,7 @@ use seedelf_core::constants::get_config;
 use seedelf_core::utxos;
 use seedelf_crypto::register::Register;
 use seedelf_display::display;
-use seedelf_koios::koios::{UtxoResponse, epoch_params, extract_bytes_with_logging};
+use seedelf_koios::koios::{UtxoResponse, epoch_params};
 
 /// Struct to hold command-specific arguments
 #[derive(Args)]
@@ -61,19 +61,14 @@ pub async fn run(args: RemoveArgs, network_flag: bool, variant: u64) -> Result<(
     let every_utxo: Vec<UtxoResponse> =
         utxos::get_credential_utxos(chain.config.contract.wallet_contract_hash, network_flag)
             .await?;
-    let seedelf_utxo: UtxoResponse =
-        match utxos::find_seedelf_utxo(args.seedelf.clone(), &chain.config.contract, every_utxo) {
-            Ok(Some(utxo)) => utxo,
-            Ok(None) => bail!("Seedelf {} not found on chain", args.seedelf),
-            Err(e) => bail!("Failed to look up seedelf {}: {e}", args.seedelf),
-        };
-
-    // Say so here, rather than have the wallet script refuse the proof.
-    let owned: bool = extract_bytes_with_logging(&seedelf_utxo.inline_datum)
-        .is_some_and(|register| register.is_owned(scalar).unwrap_or(false));
-    if !owned {
-        bail!("Seedelf {} isn't this wallet's", args.seedelf);
-    }
+    let Some(seedelf_utxo): Option<UtxoResponse> =
+        utxos::find_owned_seedelf_utxo(&args.seedelf, &chain.config.contract, every_utxo, scalar)
+    else {
+        bail!(
+            "Seedelf {} isn't this wallet's or is no longer on chain",
+            args.seedelf
+        );
+    };
 
     // The Seedelf asked for is burnt, and the leftover goes to the address, any other Seedelf
     // its UTxO held with it.
