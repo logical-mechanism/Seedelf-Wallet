@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OWNED_BATCH, readContractView, SESSION_CONTRACT_PREFIX } from "../src/background/contract-scan";
 import { CONTRACT_V1 } from "../src/background/balances";
-import { DATA_LIMIT, DataParts, DOWN_MS } from "../src/background/data-layer";
+import { chainClient, DATA_LIMIT, DataParts, DOWN_MS } from "../src/background/data-layer";
 import type { RateLimit } from "../src/background/koios";
 import { privateIndexClient, utxoOf, type IndexRow } from "../src/background/private-index";
 import { outpoint, SESSION_SPENT } from "../src/background/spent";
@@ -56,6 +56,27 @@ async function onIndex() {
 }
 
 describe("the private index", () => {
+  it("takes both holders and mint counts from Koios when only the private index is behind", async () => {
+    const { t, index, deps } = await onIndex();
+    index.fail = Response.json({ error: "behind" }, { status: 503 });
+    const mine = ownedUtxos[2]!;
+    const name = mine.asset_list![0]!.asset_name;
+    // Koios has seen the removal. The data layer's public routes still serve
+    // the previous block, and a burn leaves the positive mint count at one.
+    t.koios.spent.add(outpoint(mine));
+    const koios = chainClient({
+      koiosOnly: async () => false,
+      parts: new DataParts(t.session, () => t.clock.now),
+      fetch: (url, init) => url.startsWith("https://data.test/")
+        ? Promise.resolve(Response.json([...koiosPreprod.contract_utxos, ...ownedUtxos]))
+        : t.koios.fetch(url, init),
+      limits: {},
+    }, () => "https://data.test");
+    const view = await readContractView({ ...deps, koios }, "mainnet");
+    expect(view.seedelfs[name]).toBeUndefined();
+    expect(t.koios.calls.map((c) => c.path)).toEqual(["credential_utxos", "asset_info"]);
+  });
+
   it("uses Koios when the server cannot certify mint history", async () => {
     const { t, index, deps, contractReads } = await onIndex();
     const fetch = async (url: string) => {

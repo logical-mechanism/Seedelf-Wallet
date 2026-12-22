@@ -175,7 +175,9 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, full: boolean
   const after = catchUp ? Math.max(0, kept.height - OVERLAP) : undefined;
 
   // Read outside the wallet's queue, so it never holds up a lock.
-  const koios = deps.koios(network);
+  // A lagging private index can still answer public credential_utxos from
+  // the same old block. Get holders and mint counts from Koios together.
+  const koios = deps.koios(network).koiosAlone();
   const read = () => koios.credentialUtxos([contract.walletContractHash], after);
   // The contract's own rows: Koios lists a KEY address with the contract's 28 bytes beside them, which isn't the
   // contract's, nor any Seedelf's place (`atContract`, chunk 51, x2#2).
