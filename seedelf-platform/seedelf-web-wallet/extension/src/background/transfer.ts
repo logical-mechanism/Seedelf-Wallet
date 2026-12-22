@@ -6,8 +6,8 @@
 // lookup  a seedelf is found by its full name in the wallet contract, as
 //         the balance reading sees it (contract-scan.ts): in the view the
 //         last reading kept when it's there, otherwise after reading what's
-//         new. Koios is never asked about the recipient's token (asset_utxos
-//         and the like): that would tell it exactly who is being paid.
+//         new. Koios gets the same mint history requests for the whole scan
+//         whichever Seedelf is being paid.
 // build   the same lookup, fresh, for every recipient. WebAssembly checks
 //         each recipient's UTxO (in the contract, holding that seedelf, under
 //         a register), pays a new re-randomization of each register, picks

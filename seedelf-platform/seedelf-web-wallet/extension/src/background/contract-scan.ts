@@ -3,6 +3,8 @@
 // full read costs a request per 1,000 UTxOs. So it's read in full only after
 // an unlock, every 30 minutes, or after the network refused a spent input;
 // otherwise only the UTxOs newer than the last block seen, usually one request.
+// Both reads check mint counts for every name seen since the last full read,
+// one more request per 39 names, regardless of who owns or spends them.
 //
 // Koios is asked the same thing either way, the whole contract (from a block
 // on), so it still can't tell which UTxOs are ours: that's decided here, in
@@ -85,7 +87,7 @@ export interface ContractView {
    * wallet's as only what paying it reads (`seedelfRow`).
    */
   seedelfs: Record<string, KoiosUtxo>;
-  /** Names with more than one live holder; none may be used as a recipient. */
+  /** Names without a unique holder and a unique mint. None may be used as a recipient. */
   ambiguous?: string[];
   /**
    * The transactions this read's answer from the private index named as spending this wallet's own rows: a spend made
@@ -111,6 +113,8 @@ interface Kept {
   owned: KoiosUtxo[];
   seedelfs: Record<string, Locator>;
   ambiguous: string[];
+  /** Locally spent names still in the public scan, for history requests alone. */
+  historyOnly?: string[];
   /** The highest block a read has seen. */
   height: number;
   /** When the contract was last read in full (ms since the epoch); 0 forces the next read to be full. */
@@ -186,7 +190,7 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
   }))) {
     return readKoiosView(deps, network, { full: true });
   }
-  const names = new Set<string>(catchUp ? [...Object.keys(kept.seedelfs), ...kept.ambiguous] : []);
+  const names = new Set<string>(catchUp ? [...Object.keys(kept.seedelfs), ...kept.ambiguous, ...(kept.historyOnly ?? [])] : []);
   for (const u of rows) for (const asset of u.asset_list ?? []) {
     if (asset.policy_id === contract.seedelfPolicyId && asset.asset_name.startsWith(SEEDELF_PREFIX)) names.add(asset.asset_name);
   }
@@ -236,6 +240,8 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
       owned: [...owned.values()].filter((u) => !spent.has(outpoint(u))),
       seedelfs,
       ambiguous: [...ambiguous],
+      // Dropping just our spends from the next asset_info request would identify them to Koios.
+      historyOnly: [...names].filter((name) => !seedelfs[name] && !ambiguous.has(name)),
       height,
       fullAt: catchUp ? kept.fullAt : now(),
     };
