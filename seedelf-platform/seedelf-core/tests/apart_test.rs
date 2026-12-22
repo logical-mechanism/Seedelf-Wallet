@@ -269,6 +269,42 @@ fn an_equal_score_never_prefers_two_independent_histories_to_one() {
 }
 
 #[test]
+fn missing_history_does_not_link_change_from_separate_spends() {
+    let w = world();
+    let rows = [
+        owned(&w, 1, 0, 8 * ADA, &[]),
+        owned(&w, 2, 0, 8 * ADA, &[]),
+        owned(&w, 3, 0, 6 * ADA, &[]),
+        owned(&w, 4, 0, 6 * ADA, &[]),
+    ];
+    // A and B share a receipt. C and D each spent money whose history
+    // was unavailable. Only a specific common source links C and D.
+    for (source, expected) in [("unknown", 0..2), ("unknown:x", 2..4)] {
+        let h = histories(
+            Purpose::Pay,
+            &[
+                (&rows[0], class("change:a+received:x", Origin::Change)),
+                (&rows[1], class("change:b+received:x", Origin::Change)),
+                (
+                    &rows[2],
+                    class(&format!("change:c+{source}"), Origin::Change),
+                ),
+                (
+                    &rows[3],
+                    class(&format!("change:d+{source}"), Origin::Change),
+                ),
+            ],
+        );
+        let spend = both(&w, &rows, &h, &pay(10 * ADA)).0.unwrap();
+        assert_eq!(
+            outpoints(&spend.inputs()),
+            outpoints(&rows[expected]),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn a_token_top_up_uses_a_receipt_already_linked_to_that_session() {
     let w = world();
     let holder = owned(&w, 1, 0, 2 * ADA, &[("tok", 5)]);
@@ -303,6 +339,68 @@ fn a_token_top_up_uses_a_receipt_already_linked_to_that_session() {
             "{session}"
         );
         assert!(spend.estimate().unwrap().change_tokens.is_empty());
+    }
+}
+
+#[test]
+fn a_token_send_returns_exactly_the_change_that_fits() {
+    use pallas_traverse::MultiEraTx;
+
+    let w = world();
+    let mut payments = pay(2 * ADA);
+    payments[0].tokens = token("A", 1);
+    for kinds in [20u8, 21] {
+        // Sending A leaves either a full change output or one more token
+        // than fits in it. Price the boundary with the actual output builder.
+        let names: Vec<_> = (b'A'..=b'A' + kinds).map(|n| vec![n]).collect();
+        let mut u = holding_names(owned(&w, 1, 0, 15 * ADA, &[]), &names);
+        let h = histories(Purpose::Pay, &[(&u, received(&u))]);
+        let send = |row: &UtxoResponse| {
+            build::sweep_many_apart(
+                &w.chain,
+                std::slice::from_ref(row),
+                &h,
+                &payments,
+                &w.owner,
+                w.signer,
+            )
+        };
+        let draft = send(&u).unwrap().estimate().unwrap();
+        let least = build::minimum_deposit(&w.chain.params, &draft.change_tokens).unwrap();
+        let exact = 2 * ADA + draft.fee.total + least;
+        u.value = exact.to_string();
+        let built = send(&u).unwrap().estimate().unwrap();
+        assert_eq!(built.change_lovelace, least);
+        assert_eq!(built.change_outputs, usize::from(kinds).div_ceil(20));
+        let tx = MultiEraTx::decode(&built.tx.tx_bytes.0).unwrap();
+        assert_eq!(tx.fee(), Some(draft.fee.total));
+        let mut returned = Vec::new();
+        let mut paid = Vec::new();
+        let mut total = 0;
+        for output in tx.outputs() {
+            total += output.value().coin();
+            let tokens = if output.address().unwrap() == key_address() {
+                assert_eq!(output.value().coin(), 2 * ADA);
+                &mut paid
+            } else {
+                assert_eq!(output.address().unwrap(), w.wallet);
+                &mut returned
+            };
+            for policy in output.value().assets() {
+                assert_eq!(hex::encode(*policy.policy()), TOKEN_POLICY);
+                for a in policy.assets() {
+                    assert_eq!(a.output_coin(), Some(1));
+                    tokens.push(a.name().to_vec());
+                }
+            }
+        }
+        returned.sort();
+        assert_eq!(paid, names[..1]);
+        assert_eq!(returned, names[1..]);
+        assert_eq!(total + built.fee.total, exact);
+
+        u.value = (exact - 1).to_string();
+        assert!(build::is_short(&send(&u).err().unwrap()));
     }
 }
 

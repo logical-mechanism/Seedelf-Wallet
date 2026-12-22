@@ -8,6 +8,7 @@ import { SESSION_MINT } from "../src/background/mint";
 import { SESSION_TRANSFER } from "../src/background/transfer";
 import { SESSION_WITHDRAW } from "../src/background/withdraw";
 import { NETWORKS } from "../src/networks";
+import { madePrivate } from "../src/shared/histories";
 import { ownedUtxos, testBalances, transferPreprod, vectors } from "./fakes";
 import { txIdOf } from "./fixtures/cbor";
 
@@ -18,6 +19,30 @@ beforeAll(async () => {
 
 const account = (words: number) =>
   vectors("cardano_account.json").find((v) => v.account === 0 && v.phrase.split(" ").length === words)!;
+
+it("Make public to account 0 keeps a working payment from that account's own history", async () => {
+  const t = testBalances({ owned: false });
+  await t.wallet.create(account(12).phrase, "correct horse battery");
+  // Account 0 has 4 + 10 ADA. Replacing its 4 with account 1's 6
+  // would connect the two accounts through the destination.
+  const a = { ...ownedUtxos[0]!, block_height: 9_000_001, value: "4000000", asset_list: [] };
+  const b = { ...ownedUtxos[1]!, block_height: 9_000_002, value: "6000000", asset_list: [] };
+  for (const [index, row] of [a, b].entries()) {
+    await t.activity.sent(
+      "preprod",
+      { kind: "move-in", network: "preprod", txHash: row.tx_hash, submittedAt: t.clock.now, confirmations: null },
+      { origin: madePrivate(index), lovelace: index === 0 ? "14000000" : row.value },
+    );
+  }
+  t.koios.added.push(a, { ...a, tx_index: 1, value: "10000000" }, b);
+  if (params) t.koios.params = params;
+  const summary = await t.withdraw.build("preprod", [{ to: account(12).preprod.receive_0, lovelace: "2000000", tokens: [] }]);
+  const built = (await t.session.get<{ txCbor: string; origin: { id: string } }>(SESSION_WITHDRAW))!;
+  expect(summary.payments[0]!.ownAccount).toBe(0);
+  expect(built.origin.id).toBe("public:0");
+  expect(summary.histories).toEqual([madePrivate(0)]);
+  expect(txInputs(Uint8Array.from(Buffer.from(built.txCbor, "hex")))).toEqual([`${a.tx_hash}#${a.tx_index}`]);
+});
 
 it.each([SESSION_MINT, SESSION_TRANSFER, SESSION_WITHDRAW])(
   "%s leaves the larger receipt intact and keeps the selected history with the reviewed bytes",

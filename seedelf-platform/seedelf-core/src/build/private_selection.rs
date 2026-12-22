@@ -1,8 +1,9 @@
 //! Refine a working private spend. The history graph is local to this
 //! decision. The transaction builder remains the authority on feasibility.
 use super::{
-    Assets, Class, Histories, Origin, ProtocolParameters, Purpose, Result, UtxoResponse,
-    eligible_inputs, holds_tokens, lovelace_of, minimum_deposit, ordered_inputs, same_utxo,
+    Assets, Class, Histories, Origin, ProtocolParameters, Purpose, Result, UNKNOWN_CLASS,
+    UtxoResponse, eligible_inputs, holds_tokens, lovelace_of, minimum_deposit, ordered_inputs,
+    same_utxo,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +15,7 @@ struct Component {
     sources: u128,
     labels: u128,
     accounts: u128,
+    has_public_account: bool,
     boxes: u128,
     lovelace: u128,
 }
@@ -45,12 +47,16 @@ impl Graph {
         };
         let mut seen = BTreeMap::new();
         if let Some(part) = own {
-            seen.insert(part, n);
+            seen.insert((part, None), n);
         }
         for (i, class) in classes.iter().enumerate() {
             for part in class.id.split('+') {
                 let part = if part == "public" { "public:0" } else { part };
-                let j = *seen.entry(part).or_insert(i);
+                // Change can retain a bare "unknown" after a spend with no
+                // history. It says nothing about another transaction's
+                // change. A specific "unknown:<tx>" still names a source.
+                let scope = (part == UNKNOWN_CLASS).then_some(available[i].tx_hash.as_str());
+                let j = *seen.entry((part, scope)).or_insert(i);
                 let a = find(&mut parent, i);
                 let b = find(&mut parent, j);
                 parent[a] = b;
@@ -58,11 +64,12 @@ impl Graph {
         }
         let root: Vec<_> = (0..=n).map(|i| find(&mut parent, i)).collect();
         let mut components: Vec<_> = (0..=n).map(|_| Component::default()).collect();
-        for (part, i) in seen {
+        for ((part, _), i) in seen {
             let g = &mut components[root[i]];
             g.labels += 1;
             // Change is an observable event, not an additional payer.
             g.sources += u128::from(!part.starts_with("change:"));
+            g.has_public_account |= part.starts_with("public:");
             g.accounts += u128::from(
                 part.starts_with("public:")
                     || part.starts_with("session:")
@@ -161,13 +168,14 @@ pub(super) fn select<T>(
     h: &Histories,
     mut build: impl FnMut(&[UtxoResponse]) -> Result<(T, u64)>,
 ) -> Result<T> {
-    let coins = eligible_inputs(available, needed)?;
-    if h.blind(&coins) {
-        return ordered_inputs(params, &coins, needed, floor, h, |us| {
+    let eligible = eligible_inputs(params, available, needed)?;
+    let coins = &eligible.coins;
+    if h.blind(coins) {
+        return ordered_inputs(params, &eligible, needed, floor, h, |us| {
             build(us).map(|(t, _)| t)
         });
     }
-    let (original, fee, inputs) = ordered_inputs(params, &coins, needed, floor, h, |us| {
+    let (original, fee, inputs) = ordered_inputs(params, &eligible, needed, floor, h, |us| {
         let (tx, cost) = build(us)?;
         Ok((tx, cost, us.to_vec()))
     })?;
@@ -208,13 +216,21 @@ pub(super) fn select<T>(
     if slots.is_empty() {
         return Ok(original);
     }
-    let pool: Vec<_> = (0..coins.len())
+    let mut pool: Vec<_> = (0..coins.len())
         .filter(|&i| movable(i) && slots.iter().any(|&j| role(i) == role(j)))
         .collect();
     if pool.len() == slots.len() && slots.len() == 1 {
         return Ok(original);
     }
-    let graph = Graph::new(&coins, &classes, &h.purpose);
+    let graph = Graph::new(coins, &classes, &h.purpose);
+    // A destination or the collateral can already tie this spend to a
+    // public account. We don't know which one here. Swapping one account
+    // for another can link them even when the account count stays equal.
+    pool.retain(|&i| {
+        let root = graph.root[i];
+        !graph.components[root].has_public_account
+            || original_ids.iter().any(|&j| graph.root[j] == root)
+    });
     let score = |ids: &[usize]| Score {
         token_inputs: ids.iter().filter(|&&i| holds_tokens(&coins[i])).count(),
         ..graph.score(ids)

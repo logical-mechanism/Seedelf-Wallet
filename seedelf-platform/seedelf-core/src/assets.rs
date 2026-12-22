@@ -205,15 +205,21 @@ impl Assets {
     ///
     /// * A new `Assets` instance with the updated list of assets.
     pub fn add(&self, other: Asset) -> Result<Self> {
-        let mut new_items: Vec<Asset> = self.items.clone();
-        if let Some(existing) = new_items.iter_mut().find(|existing| {
+        let mut added = self.clone();
+        added.add_in_place(other)?;
+        Ok(added)
+    }
+
+    /// Keep the first occurrence in place. Its position determines the change output.
+    pub(crate) fn add_in_place(&mut self, other: Asset) -> Result<()> {
+        if let Some(existing) = self.items.iter_mut().find(|existing| {
             existing.policy_id == other.policy_id && existing.token_name == other.token_name
         }) {
             *existing = existing.add(&other).context("Can't Add Asset To Assets")?;
         } else {
-            new_items.push(other);
+            self.items.push(other);
         }
-        Ok(Self { items: new_items })
+        Ok(())
     }
 
     /// Subtracts an asset from the collection, removing it if the amount becomes zero.
@@ -310,10 +316,11 @@ impl Assets {
 
     /// Merges two collections of assets, combining amounts of matching assets.
     pub fn merge(&self, other: Assets) -> Result<Self> {
-        let mut merged: Assets = self.clone(); // Clone the current `Assets` as a starting point
-
+        let mut merged = self.clone();
         for other_asset in other.items {
-            merged = merged.add(other_asset).context("Can't Merge Assets")?; // Use `add` to handle merging logic
+            merged
+                .add_in_place(other_asset)
+                .context("Can't Merge Assets")?;
         }
 
         Ok(merged)
