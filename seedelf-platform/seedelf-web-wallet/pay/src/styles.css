@@ -235,6 +235,7 @@ select {
 
 .picked-token__label {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .picked-token__sub {
@@ -331,6 +332,7 @@ select {
 
 .summary__token {
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .summary__totals {
@@ -379,6 +381,7 @@ select {
 .callout__body {
   min-width: 0;
   flex: 1;
+  overflow-wrap: anywhere;
 }
 
 .callout--privacy {

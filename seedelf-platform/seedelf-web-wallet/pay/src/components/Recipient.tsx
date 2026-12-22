@@ -15,6 +15,7 @@ import type { TokenAmount } from "../../../extension/src/shared/rpc";
 import { seedelfLabel } from "../../../extension/src/shared/seedelf-name";
 import { AdaInput } from "../../../extension/src/ui/components/AdaInput";
 import { AmountField } from "../../../extension/src/ui/components/AmountField";
+import { HandleWarning } from "../../../extension/src/ui/components/HandleWarning";
 import { CloseIcon, PlusIcon } from "../../../extension/src/ui/components/Icons";
 import { tokenRules, TokenPicker } from "../../../extension/src/ui/components/TokenAmounts";
 import { sanitizeAmount, tokenKey } from "../../../extension/src/ui/format";
@@ -185,6 +186,9 @@ export function Recipient({
           </div>
         );
       })}
+
+      {/* Warn as soon as a handle is picked, before its amount puts it in check.tokens. */}
+      <HandleWarning tokens={picked.map((view) => view.token)} />
 
       {/* Picked, and no longer in the wallet: no box to fill, so it says so and waits to be taken off. */}
       {check.gone.map((key) => {
