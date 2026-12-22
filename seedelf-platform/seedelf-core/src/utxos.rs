@@ -8,10 +8,10 @@ use pallas_addresses::{Address, ShelleyPaymentPart};
 use seedelf_crypto::register::Register;
 use seedelf_koios::koios::{
     ProtocolParameters, UtxoResponse, address_utxos, addresses_utxos, contains_policy_id,
-    credential_utxos, extract_bytes_with_logging,
+    credential_utxos, extract_bytes_with_logging, minted_once,
 };
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub async fn get_credential_utxos(
     wallet_contract_hash: [u8; 28],
@@ -94,9 +94,12 @@ pub fn find_seedelf_datum(
     seedelf: String,
     contract: &Contract,
     utxos: Vec<UtxoResponse>,
+    minted_once: &HashSet<String>,
 ) -> Result<Option<Register>> {
-    Ok(find_unique_seedelf_utxo(seedelf, contract, utxos)?
-        .and_then(|utxo| extract_bytes_with_logging(&utxo.inline_datum)))
+    Ok(
+        find_unique_seedelf_utxo(seedelf, contract, utxos, minted_once)?
+            .and_then(|utxo| extract_bytes_with_logging(&utxo.inline_datum)),
+    )
 }
 
 /// A payment recipient's UTxO. Refuse a name held more than once, even if
@@ -106,6 +109,7 @@ pub fn find_unique_seedelf_utxo(
     seedelf: String,
     contract: &Contract,
     utxos: Vec<UtxoResponse>,
+    minted_once: &HashSet<String>,
 ) -> Result<Option<UtxoResponse>> {
     let mut found = None;
     for utxo in utxos {
@@ -123,6 +127,9 @@ pub fn find_unique_seedelf_utxo(
             found = Some(utxo);
         }
     }
+    if found.is_some() && !minted_once.contains(&seedelf) {
+        bail!("Seedelf name lacks a unique mint history; payment is unsafe");
+    }
     Ok(found)
 }
 
@@ -132,8 +139,27 @@ pub fn find_seedelf_utxo(
     seedelf: String,
     contract: &Contract,
     utxos: Vec<UtxoResponse>,
+    minted_once: &HashSet<String>,
 ) -> Result<Option<UtxoResponse>> {
-    find_unique_seedelf_utxo(seedelf, contract, utxos)
+    find_unique_seedelf_utxo(seedelf, contract, utxos, minted_once)
+}
+
+/// Check every name visible at the wallet contract in one Koios history scan.
+/// This includes names besides the intended recipient so the query does not
+/// reveal which recipient was chosen. Koios errors stop the payment.
+pub async fn names_minted_once(
+    contract: &Contract,
+    utxos: &[UtxoResponse],
+    network_flag: bool,
+) -> Result<HashSet<String>> {
+    let names: HashSet<String> = utxos
+        .iter()
+        .filter(|utxo| at_wallet_contract(utxo, contract.wallet_contract_hash))
+        .flat_map(|utxo| utxo.asset_list.iter().flatten())
+        .filter(|asset| asset.policy_id == contract.seedelf_policy_id)
+        .map(|asset| asset.asset_name.clone())
+        .collect();
+    minted_once(&contract.seedelf_policy_id, &names, network_flag).await
 }
 
 /// Remove's row: one holding the name under this wallet's own Register. A

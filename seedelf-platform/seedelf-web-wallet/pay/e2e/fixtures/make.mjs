@@ -106,6 +106,7 @@ const names = {
   network: "preprod",
   tip: { slot: slotOf(tipTime), hash: "ab".repeat(32), time: tipTime },
   complete: true,
+  mintHistoryComplete: true,
   ambiguous: [],
   names: [recipient, alice].map((utxo) => ({ name: utxo.asset_list.find((a) => a.asset_name.startsWith("5eed0e1f")).asset_name, row: row(utxo) })),
 };
@@ -127,6 +128,7 @@ const mainnetNames = {
   network: "mainnet",
   tip: { slot: mainnetSlotOf(tipTime), hash: "cd".repeat(32), time: tipTime },
   complete: true,
+  mintHistoryComplete: true,
   ambiguous: [],
   names: names.names.map(({ name, row: r }) => ({
     name,

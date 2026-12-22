@@ -730,7 +730,7 @@ function shape(s: Step) {
   return {
     at: s.at,
     label: s.label,
-    ...(s.calls ? { calls: s.calls } : {}),
+    ...(s.calls ? { calls: [...s.calls] } : {}),
     ...(sends ? { sends: sends.sort((a, b) => a.spends.join().localeCompare(b.spends.join())) } : {}),
     ...(s.asked ? { asked: s.asked } : {}),
   };
@@ -768,9 +768,13 @@ function finishesRetired(got: After, recorded: After, vault: Vault): void {
     runs.push(resends ? { at, label: "run", calls: [look, "submittx"], sends: [unseen] } : { at, label: "run", calls: [look] });
   }
   const pages = recorded.trace.filter((s) => s.label !== "run" && s.label !== "unlock");
+  const expectedPages = pages.map(shape);
+  // Bringing a session back now checks the contract's names before it may
+  // pay one. The 1.5.0 recording predates that history read.
+  expectedPages.find((s) => s.label === "bring session 0 back")?.calls?.splice(-1, 0, "asset_info select=policy_id%2Casset_name%2Cmint_cnt");
   const steps = [
     { at: MINUTE, label: "unlock", calls: [look, "submittx"], sends: [unseen] },
-    ...pages.map(shape),
+    ...expectedPages,
     ...runs,
     {
       at: seen,

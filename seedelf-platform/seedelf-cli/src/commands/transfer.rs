@@ -107,6 +107,7 @@ pub async fn run(args: TransforArgs, network_flag: bool, variant: u64) -> Result
     let every_utxo: Vec<UtxoResponse> =
         utxos::get_credential_utxos(chain.config.contract.wallet_contract_hash, network_flag)
             .await?;
+    let minted_once = utxos::names_minted_once(contract, &every_utxo, network_flag).await?;
     let owned_utxos: Vec<UtxoResponse> =
         utxos::collect_all_wallet_utxos(scalar, contract, every_utxo.clone())?;
 
@@ -117,9 +118,13 @@ pub async fn run(args: TransforArgs, network_flag: bool, variant: u64) -> Result
         .zip(lovelaces)
         .zip(all_selected_tokens)
         .map(|((seedelf, lovelace), tokens)| {
-            let register =
-                utxos::find_seedelf_datum(seedelf.clone(), contract, every_utxo.clone())?
-                    .ok_or_else(|| anyhow!("Seedelf {seedelf} not found on chain"))?;
+            let register = utxos::find_seedelf_datum(
+                seedelf.clone(),
+                contract,
+                every_utxo.clone(),
+                &minted_once,
+            )?
+            .ok_or_else(|| anyhow!("Seedelf {seedelf} not found on chain"))?;
             Ok(Payment {
                 register,
                 lovelace,

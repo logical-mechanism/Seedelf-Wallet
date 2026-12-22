@@ -78,7 +78,7 @@ it.each([SESSION_MINT, SESSION_TRANSFER, SESSION_WITHDRAW])(
     expect(txInputs(bytes)).toEqual([`${b.tx_hash}#${b.tx_index}`]);
     expect(txIdOf(bytes)).toBe(summary.txHash);
     expect(built.origin.id).toBe(`change:${summary.txHash}+received:${b.tx_hash}`);
-    expect(t.koios.calls.slice(start).map((c) => c.path).sort()).toEqual(["credential_utxos", "epoch_params"]);
+    expect(t.koios.calls.slice(start).map((c) => c.path).sort()).toEqual(["asset_info", "credential_utxos", "epoch_params"]);
     expect(t.collateral.asked).toHaveLength(0);
     expect(t.koios.submitted).toHaveLength(0);
   },

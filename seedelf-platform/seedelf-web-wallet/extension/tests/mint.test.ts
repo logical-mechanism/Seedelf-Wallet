@@ -66,7 +66,7 @@ describe("stealth mint (paid from the Seedelf balance)", () => {
 
     // Koios was read, and nothing sent: the scripts were measured in the
     // wallet, so no draft with its proofs went to Ogmios.
-    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["credential_utxos", "epoch_params"]);
+    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["asset_info", "credential_utxos", "epoch_params"]);
     expect(t.collateral.asked).toHaveLength(0);
     expect(t.koios.submitted).toHaveLength(0);
 

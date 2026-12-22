@@ -118,7 +118,7 @@ describe("send", () => {
     expect(summary.payments[0]).not.toHaveProperty("ownAccount");
   });
 
-  it("pays someone's Seedelf, found in the contract without asking Koios about it", async () => {
+  it("pays someone's Seedelf after checking the whole contract's mint history", async () => {
     const t = await unlocked();
     const pasted = ` ${SEEDELF.slice(0, 30).toUpperCase()} ${SEEDELF.slice(30)}\n`;
     const summary = await t.send.build("preprod", [{ to: pasted, lovelace: "5000000", tokens: [{ ...TUSDM, quantity: "1" }] }]);
@@ -133,9 +133,16 @@ describe("send", () => {
       },
     ]);
     expect(summary.payments[0]).not.toHaveProperty("recipient");
-    // The account and the whole contract, as a balance reading asks: never the seedelf's token.
+    // The history request covers the whole contract, never just this payee.
     expect(t.koios.calls.some((c) => c.body?._payment_credentials?.includes(koiosPreprod.wallet_contract))).toBe(true);
-    expect(JSON.stringify(t.koios.calls)).not.toContain(SEEDELF);
+    const history = t.koios.calls.filter((c) => c.path === "asset_info");
+    expect(history).toHaveLength(1);
+    const asked = history[0]!.body._asset_list.map((pair: string[]) => pair[1]).sort();
+    const current = [...new Set([...koiosPreprod.contract_utxos, ...ownedUtxos]
+      .flatMap((u) => u.asset_list ?? [])
+      .filter((a) => a.asset_name.startsWith("5eed0e1f"))
+      .map((a) => a.asset_name))].sort();
+    expect(asked).toEqual(current);
     expect(t.collateral.asked).toHaveLength(0);
 
     // Paid under a new copy of the seedelf's register, never the one it sits under.
@@ -171,6 +178,7 @@ describe("send", () => {
     expect(t.koios.calls.map((c) => c.path).sort()).toEqual([
       "account_addresses",
       "account_info",
+      "asset_info",
       "asset_nft_address",
       "credential_utxos",
       "credential_utxos",

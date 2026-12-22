@@ -16,10 +16,11 @@
 //!    above a cursor never needs undoing.
 //! 4. `reset: true` means the cursor's own block was rolled back: start again at 1.
 //!
-//! Every answer is read from db-sync, or from Kupo when db-sync is down or
-//! behind ([`crate::source`]); a source whose read fails passes the request to the other.
+//! Contract and Lovejoin answers read db-sync or Kupo when db-sync is down or
+//! behind ([`crate::source`]). Names require db-sync's mint history; they
+//! return unavailable if that source cannot answer safely.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,6 +36,7 @@ use tracing::warn;
 use crate::chain::Block;
 use crate::constants::{CONTRACT_HASH, MIXBOX_HASH, SEEDELF_POLICY, SEEDELF_PREFIX, slot_time};
 use crate::cursor::{Cursor, CursorError, stable_slot};
+use crate::ids::hex_bytes;
 use crate::row::{Row, Spent};
 use crate::source::Source;
 use crate::state::{ApiError, AppState, Throttle, failure, json, to_json};
@@ -150,6 +152,9 @@ struct Names {
     tip: TipView,
     /// Clients must refuse an older names answer that cannot report collisions.
     complete: bool,
+    /// Current holders alone cannot detect a copy held elsewhere or a burn.
+    #[serde(rename = "mintHistoryComplete")]
+    mint_history_complete: bool,
     ambiguous: Vec<String>,
     names: Vec<Name>,
 }
@@ -319,14 +324,44 @@ async fn names(State(state): State<Arc<AppState>>) -> Result<Response, ApiError>
 /// reads every Seedelf's register from for its chain check (messaging's
 /// `view`), so the check adds no read of its own.
 pub(crate) async fn names_answer(state: &AppState) -> Result<Bytes, ApiError> {
-    from_sources(state, "names", |source, tip| async move {
-        let rows = source.unspent_now(Watched::Contract.cred(), false).await?;
-        let rows = rows
-            .into_iter()
-            .map(|row| row.with_decimals(&state.decimals));
-        names_json("mainnet", (&tip).into(), rows)
-    })
-    .await
+    // Kupo has current holders but no mint history. Do not serve its names
+    // when db-sync is unavailable or behind it: a burned original could
+    // leave an attacker's copy as the only live holder.
+    let tip = state.fresh_tip()?;
+    if state.kupo_tip().is_some_and(|kupo| kupo.slot > tip.slot) {
+        return Err(ApiError::Behind);
+    }
+    state
+        .cached_bytes(&tip, "names", || async {
+            let rows = state
+                .chain
+                .unspent_now(&crate::constants::bytes(CONTRACT_HASH), false)
+                .await?;
+            let names = seedelf_names(&rows);
+            let bytes: Vec<Vec<u8>> = names.iter().filter_map(|n| hex_bytes(n, 32)).collect();
+            let counts = state
+                .chain
+                .seedelf_mint_counts(&crate::constants::bytes(SEEDELF_POLICY), &bytes)
+                .await?;
+            let rows = rows
+                .into_iter()
+                .map(|row| row.with_decimals(&state.decimals));
+            names_json(
+                "mainnet",
+                TipView::at(tip.slot, tip.hash.clone(), tip.time),
+                rows,
+                &counts,
+            )
+        })
+        .await
+}
+
+pub(crate) fn seedelf_names(rows: &[Row]) -> HashSet<String> {
+    rows.iter()
+        .flat_map(|row| &row.assets)
+        .filter(|asset| asset.0 == SEEDELF_POLICY && asset.1.starts_with(SEEDELF_PREFIX))
+        .map(|asset| asset.1.clone())
+        .collect()
 }
 
 /// The names answer of `network` at `tip`. A duplicate name is reported but
@@ -336,6 +371,7 @@ pub(crate) fn names_json(
     network: &'static str,
     tip: TipView,
     rows: impl IntoIterator<Item = Row>,
+    mint_counts: &HashMap<String, u64>,
 ) -> Result<Bytes, ApiError> {
     let rows: Vec<Row> = rows.into_iter().collect();
     let mut seen = HashSet::new();
@@ -348,6 +384,11 @@ pub(crate) fn names_json(
             {
                 ambiguous.insert(name.clone());
             }
+        }
+    }
+    for name in seedelf_names(&rows) {
+        if mint_counts.get(&name) != Some(&1) {
+            ambiguous.insert(name);
         }
     }
     let names = rows
@@ -369,7 +410,49 @@ pub(crate) fn names_json(
         network,
         tip,
         complete: true,
+        mint_history_complete: true,
         ambiguous,
         names,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::row::{Asset, Point};
+
+    #[test]
+    fn a_single_live_holder_is_unpayable_after_a_second_mint() {
+        let name = format!("{SEEDELF_PREFIX}{}", "ab".repeat(28));
+        // The first token has already left the contract. Only the second
+        // holder remains in the snapshot, but chain history still has 2 mints.
+        let row = Row {
+            reference: format!("{}#0", "cd".repeat(32)),
+            address: "addr1attacker".into(),
+            lovelace: "2000000".into(),
+            assets: vec![Asset(SEEDELF_POLICY.into(), name.clone(), "1".into(), 0)],
+            datum: Some("00".into()),
+            script: false,
+            created: Point::at(1),
+            spent: None,
+            made_by: None,
+        };
+        for (counts, payable) in [
+            (HashMap::from([(name.clone(), 1)]), true),
+            (HashMap::from([(name.clone(), 2)]), false),
+            (HashMap::new(), false),
+        ] {
+            let answer = names_json(
+                "mainnet",
+                TipView::at(2, "ab".repeat(32), 1_700_000_000),
+                [row.clone()],
+                &counts,
+            )
+            .unwrap();
+            let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+            assert_eq!(answer["mintHistoryComplete"], true);
+            assert_eq!(answer["names"].as_array().unwrap().len() == 1, payable);
+            assert_eq!(answer["ambiguous"].as_array().unwrap().is_empty(), payable);
+        }
+    }
 }

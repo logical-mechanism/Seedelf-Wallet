@@ -6,8 +6,8 @@
 //!   read is a 503 and nothing is kept, the check comes after the proof,
 //!   answers are kept a minute, at most four requests go at once, and
 //!   nothing is checked again once listed.
-//! - **Mainnet** reads the private index's names answer, here made from a
-//!   scripted Kupo with db-sync unreachable: its register is kept, a move
+//! - **Mainnet** reads the private index's names answer, here made from an
+//!   offline index reader with verified mint history: its register is kept, a move
 //!   leaves a removal entry at the next sweep, and a withdrawn digest goes
 //!   with its register.
 
@@ -17,15 +17,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
-use axum::extract::{ConnectInfo, RawQuery, State};
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode, header};
-use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use seedelf_data_api::chain::{Block, Chain};
-use seedelf_data_api::constants::{CONTRACT_HASH, SEEDELF_POLICY, SHELLEY_OFFSET};
+use seedelf_data_api::chain::{Block, Chain, Tip};
+use seedelf_data_api::constants::{SEEDELF_POLICY, SHELLEY_OFFSET};
 use seedelf_data_api::edge::{Edge, Egress, Stopped};
-use seedelf_data_api::kupo::Kupo;
 use seedelf_data_api::messaging::certificate::{listing_digest, unlisting_digest};
 use seedelf_data_api::messaging::check::stamp_bits;
 use seedelf_data_api::messaging::list::seedelf_key;
@@ -1000,7 +997,7 @@ async fn a_stopped_pool_is_neither_rechecked_nor_swept() {
                 "preprod",
                 View::Koios(Koios::with(&koios.url, KOIOS_DEADLINE, Duration::ZERO).unwrap()),
             )
-            .with_view("mainnet", View::index(state.clone()))
+            .with_view("mainnet", mainnet_index(&script, &state))
             .with_stopped(stopped)
     };
     {
@@ -1129,7 +1126,7 @@ async fn a_post_dropped_while_the_chain_is_read_is_counted_against_its_address()
     assert_eq!(price(&app, me).await, 3);
 }
 
-/// The scripted Kupo mainnet's names answer is made from: every output at
+/// The scripted mainnet index's names answer is made from: every output at
 /// the contract is unspent, each holding one Seedelf under the policy.
 #[derive(Default)]
 struct Script {
@@ -1138,6 +1135,7 @@ struct Script {
 }
 
 type Shared = Arc<Mutex<Script>>;
+type KeptAnswer = Arc<Mutex<Option<((i64, String), Bytes)>>>;
 
 fn now_slot() -> i64 {
     SystemTime::now()
@@ -1147,62 +1145,92 @@ fn now_slot() -> i64 {
         - SHELLEY_OFFSET
 }
 
-async fn matches(State(script): State<Shared>, RawQuery(query): RawQuery) -> Response {
-    let script = script.lock().unwrap();
-    assert!(query.unwrap_or_default().contains("unspent"));
-    let tip = now_slot() - 5;
-    let list: Vec<Value> = script
-        .outputs
-        .iter()
-        .enumerate()
-        .map(|(i, (name, register))| {
-            json!({
-                "transaction_index": 0,
-                "transaction_id": format!("{i:064x}"),
-                "output_index": 0,
-                "address": "addr1wx2te2wqn85yllvs69grz6a5fsc60pczywg8dg9gp6j2g6qxqzvvt",
-                "value": { "coins": 1500000, "assets": { format!("{SEEDELF_POLICY}.{}", hex(name)): 1 } },
-                "datum_hash": null,
-                "datum": datum(register),
-                "datum_type": "inline",
-                "script_hash": null,
-                "created_at": { "slot_no": tip - 100, "header_hash": "00".repeat(32) },
-                "spent_at": null,
-            })
-        })
-        .collect();
-    (
-        [("x-most-recent-checkpoint", tip.to_string())],
-        axum::Json(Value::Array(list)),
-    )
-        .into_response()
-}
-
-/// The scripted Kupo, and the state that reads it as the private index's
-/// one source, its tip fresh.
+/// The scripted chain and its tip. The relay's index reader below uses a
+/// verified names answer for this offline fixture.
 async fn mainnet_view() -> (Shared, Arc<AppState>) {
     let script: Shared = Arc::default();
-    let kupo = Router::new()
-        .route("/matches/{cred}/{*rest}", get(matches))
-        .with_state(script.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, kupo).await });
-    let state = Arc::new(
-        AppState::new(Chain::connect("postgresql://nobody@127.0.0.1:1/nothing").unwrap())
-            .with_kupo(Some(Kupo::new(&url).unwrap())),
-    );
+    let state = Arc::new(AppState::new(
+        Chain::connect("postgresql://nobody@127.0.0.1:1/nothing").unwrap(),
+    ));
     new_block(&state, 1);
     (script, state)
 }
 
-/// A new block at Kupo, the `n`th, each at a slot of its own as a chain's
-/// are: the names answer is made again.
+/// A new block, the `n`th: the names answer is made again.
 fn new_block(state: &AppState, n: u64) {
-    state.set_kupo_tip(Block {
-        slot: now_slot() - 30 + n as i64,
-        hash: format!("{n:064x}"),
+    set_index_tip(
+        state,
+        Block {
+            slot: now_slot() - 30 + n as i64,
+            hash: format!("{n:064x}"),
+        },
+    );
+}
+
+fn set_index_tip(state: &AppState, block: Block) {
+    state.set_tip(Tip {
+        height: 1,
+        slot: block.slot,
+        hash: block.hash,
+        time: 0,
+        epoch: 0,
+        epoch_slot: 0,
+        era: None,
     });
+}
+
+fn mainnet_index(script: &Shared, state: &Arc<AppState>) -> View {
+    let script = script.clone();
+    let state = state.clone();
+    let kept: KeptAnswer = Arc::default();
+    View::index_from(move || {
+        let script = script.clone();
+        let state = state.clone();
+        let kept = kept.clone();
+        async move {
+            let tip = state.tip()?;
+            let slot = tip.slot;
+            if slot < now_slot() - 120 {
+                return None;
+            }
+            let point = (slot, tip.hash);
+            let mut kept = kept.lock().unwrap();
+            if let Some((at, answer)) = kept.as_ref()
+                && *at == point
+            {
+                return Some(answer.clone());
+            }
+            let names: Vec<Value> = script
+                .lock()
+                .unwrap()
+                .outputs
+                .iter()
+                .map(|(name, register)| {
+                    let name = hex(name);
+                    json!({
+                        "name": name,
+                        "row": {
+                            "assets": [[SEEDELF_POLICY, name, "1", 0]],
+                            "datum": datum(register),
+                        },
+                    })
+                })
+                .collect();
+            let answer = Bytes::from(
+                json!({
+                    "network": "mainnet",
+                    "tip": { "slot": slot },
+                    "complete": true,
+                    "mintHistoryComplete": true,
+                    "ambiguous": [],
+                    "names": names,
+                })
+                .to_string(),
+            );
+            *kept = Some((point, answer.clone()));
+            Some(answer)
+        }
+    })
 }
 
 /// A real Seedelf name: the policy's prefix and a tag.
@@ -1224,7 +1252,7 @@ async fn mainnets_view_is_the_private_indexs_and_a_move_leaves_a_removal() {
         (bob.name.clone(), bob.register()),
     ];
     let relay =
-        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", View::index(state.clone()));
+        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", mainnet_index(&script, &state));
     let (app, relay) = app_with(relay, state.clone());
     assert_eq!(relay.health()["mainnet"]["chain"], "index");
     let mainnet = path("mainnet");
@@ -1298,10 +1326,13 @@ async fn mainnets_view_is_the_private_indexs_and_a_move_leaves_a_removal() {
     // The index stale, an hour behind: a post is a 503, and the sweep drops
     // nothing, though Alice moved again.
     script.lock().unwrap().outputs[0] = (moved.name.clone(), alice.register());
-    state.set_kupo_tip(Block {
-        slot: now_slot() - 3_600,
-        hash: "ff".repeat(32),
-    });
+    set_index_tip(
+        &state,
+        Block {
+            slot: now_slot() - 3_600,
+            hash: "ff".repeat(32),
+        },
+    );
     let (status, body, retry) = post(
         &app,
         &mainnet,
@@ -1329,8 +1360,8 @@ async fn mainnets_view_is_the_private_indexs_and_a_move_leaves_a_removal() {
 /// Mainnet's sweep drops a listed certificate only on the second view in a
 /// row, each at a newer tip, that finds its Seedelf away (56f): one view of a
 /// move only doubts it, the Seedelf back clears the doubt, and a view behind
-/// the newest tip read (a source behind the other, db-sync and Kupo trading
-/// places, a rollback) counts nothing at all. So a source that passes never
+/// the newest tip read (a lagging index or rollback) counts nothing at all.
+/// So a source that passes never
 /// drops a good certificate, nor spends its Seedelf's entries.
 #[tokio::test]
 async fn mainnets_sweep_drops_only_on_two_views_in_a_row_and_none_behind() {
@@ -1339,7 +1370,7 @@ async fn mainnets_sweep_drops_only_on_two_views_in_a_row_and_none_behind() {
     let away = Made::mainnet(&seedelf(1), 6, 3).register();
     script.lock().unwrap().outputs = vec![(alice.name.clone(), alice.register())];
     let relay =
-        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", View::index(state.clone()));
+        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", mainnet_index(&script, &state));
     let (app, relay) = app_with(relay, state.clone());
     let (status, body, _) = post(
         &app,
@@ -1353,10 +1384,13 @@ async fn mainnets_sweep_drops_only_on_two_views_in_a_row_and_none_behind() {
         script.lock().unwrap().outputs = vec![(alice.name.clone(), register.clone())];
     };
     let behind = |n: u64| {
-        state.set_kupo_tip(Block {
-            slot: now_slot() - 60,
-            hash: format!("{n:064x}"),
-        })
+        set_index_tip(
+            &state,
+            Block {
+                slot: now_slot() - 60,
+                hash: format!("{n:064x}"),
+            },
+        )
     };
     let listed = || relay.health()["mainnet"]["certificates"].clone();
     new_block(&state, 2);
@@ -1406,7 +1440,7 @@ async fn mainnets_sweep_forgets_a_withdrawn_digest_after_three_sweeps_elsewhere(
         (dave.name.clone(), dave.register()),
     ];
     let relay =
-        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", View::index(state.clone()));
+        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", mainnet_index(&script, &state));
     let (app, relay) = app_with(relay, state.clone());
     let mainnet = path("mainnet");
     for made in [&carol, &dave] {
@@ -1489,11 +1523,10 @@ async fn mainnets_sweep_forgets_a_withdrawn_digest_after_three_sweeps_elsewhere(
         (status, &answer["error"]),
         (StatusCode::CONFLICT, &NOT_NOW.into())
     );
-    let _ = CONTRACT_HASH;
 }
 
 /// The sweep's drop leaves its digest too (55h's relay F2): the index finds
-/// a Seedelf elsewhere on one tip, db-sync and Kupo trading places, and its
+/// a Seedelf elsewhere on one tip, with the index briefly behind, and its
 /// certificate goes; on the next it's at its register again. Its bytes are
 /// refused `withdrawn`, its wallet's fresh posting is listed, and the digest
 /// stays while the Seedelf does.
@@ -1507,7 +1540,7 @@ async fn a_certificate_the_sweep_dropped_is_never_listed_again_at_its_register()
     };
     script.lock().unwrap().outputs = vec![(erin.name.clone(), erin.register())];
     let relay =
-        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", View::index(state.clone()));
+        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", mainnet_index(&script, &state));
     let (app, relay) = app_with(relay, state.clone());
     let mainnet = path("mainnet");
     let posted = async |made: &Made| {
@@ -1824,7 +1857,7 @@ async fn a_sweep_behind_a_posts_tip_counts_nothing_nor_the_same_tip_again() {
     let before_move = Made::mainnet(&seedelf(1), 6, 3).register();
     script.lock().unwrap().outputs = vec![(alice.name.clone(), alice.register())];
     let relay =
-        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", View::index(state.clone()));
+        Relay::with_pools(None, &CHEAP_POOLS).with_view("mainnet", mainnet_index(&script, &state));
     let (app, relay) = app_with(relay, state.clone());
     let (status, body, _) = post(
         &app,
@@ -1834,17 +1867,23 @@ async fn a_sweep_behind_a_posts_tip_counts_nothing_nor_the_same_tip_again() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The other source, ~100 s behind and catching up: Alice not moved yet.
+    // A lagging index, ~100 s behind and catching up: Alice not moved yet.
     script.lock().unwrap().outputs = vec![(alice.name.clone(), before_move.clone())];
-    state.set_kupo_tip(Block {
-        slot: now_slot() - 100,
-        hash: format!("{:064x}", 2),
-    });
+    set_index_tip(
+        &state,
+        Block {
+            slot: now_slot() - 100,
+            hash: format!("{:064x}", 2),
+        },
+    );
     assert_eq!(relay.sweep_once().await, 0);
-    state.set_kupo_tip(Block {
-        slot: now_slot() - 90,
-        hash: format!("{:064x}", 3),
-    });
+    set_index_tip(
+        &state,
+        Block {
+            slot: now_slot() - 90,
+            hash: format!("{:064x}", 3),
+        },
+    );
     assert_eq!(relay.sweep_once().await, 0);
     assert_eq!(relay.health()["mainnet"]["certificates"], 1);
     assert_eq!(relay.health()["mainnet"]["withdrawn"], 0);
@@ -1853,16 +1892,22 @@ async fn a_sweep_behind_a_posts_tip_counts_nothing_nor_the_same_tip_again() {
     // tip: it goes.
     let at = now_slot() - 2;
     for hash in [4, 5] {
-        state.set_kupo_tip(Block {
-            slot: at,
-            hash: format!("{hash:064x}"),
-        });
+        set_index_tip(
+            &state,
+            Block {
+                slot: at,
+                hash: format!("{hash:064x}"),
+            },
+        );
         assert_eq!(relay.sweep_once().await, 0, "{hash}");
     }
-    state.set_kupo_tip(Block {
-        slot: at + 1,
-        hash: format!("{:064x}", 6),
-    });
+    set_index_tip(
+        &state,
+        Block {
+            slot: at + 1,
+            hash: format!("{:064x}", 6),
+        },
+    );
     assert_eq!(relay.sweep_once().await, 1);
     assert_eq!(relay.health()["mainnet"]["withdrawn"], 1);
 }
@@ -1885,7 +1930,7 @@ async fn a_withdrawal_stands_through_a_forget_while_the_lists_saves_fail() {
     script.lock().unwrap().outputs = vec![(carol.name.clone(), carol.register())];
     {
         let relay = Relay::with_pools(Some(&dir), &CHEAP_POOLS)
-            .with_view("mainnet", View::index(state.clone()));
+            .with_view("mainnet", mainnet_index(&script, &state));
         let (app, relay) = app_with(relay, state.clone());
         let (status, _, _) = post(
             &app,
@@ -1965,7 +2010,7 @@ async fn a_record_the_sweep_forgot_stays_forgotten_once_both_files_are_written()
         script.lock().unwrap().outputs = vec![(carol.name.clone(), carol.register())];
         {
             let relay = Relay::with_pools(Some(&dir), &CHEAP_POOLS)
-                .with_view("mainnet", View::index(state.clone()));
+                .with_view("mainnet", mainnet_index(&script, &state));
             let (app, relay) = app_with(relay, state.clone());
             let (status, _, _) = post(
                 &app,

@@ -252,6 +252,10 @@ export interface FakeKoios {
   evaluation: unknown;
   /** Who holds each NFT, by `policy.name`, for `asset_nft_address`. */
   nfts: Map<string, string>;
+  /** Positive mint events by policy.name; defaults to one for fixture names. */
+  mintCounts: Map<string, number>;
+  /** Simulate an incomplete mint-history answer. */
+  missingMintHistory: Set<string>;
   /** Outpoints (`txhash#index`) this Koios has seen spent: left out of its UTxO answers. */
   spent: Set<string>;
   /** More wallet-contract UTxOs, as if added on chain since the fixtures were recorded. */
@@ -394,6 +398,8 @@ export function fakeKoios({ owned = true } = {}): FakeKoios {
     missing: new Set(),
     evaluation: mintPreprod.evaluation,
     nfts: new Map(),
+    mintCounts: new Map(),
+    missingMintHistory: new Set(),
     spent: new Set(),
     added: [],
     addedToAccounts: [],
@@ -436,6 +442,14 @@ export function fakeKoios({ owned = true } = {}): FakeKoios {
       if (path === "asset_nft_address") {
         const holder = fake.nfts.get(`${searchParams.get("_asset_policy")}.${searchParams.get("_asset_name")}`);
         rows = holder ? [{ payment_address: holder }] : [];
+      } else if (path === "asset_info" && searchParams.get("select") === "policy_id,asset_name,mint_cnt") {
+        rows = (body._asset_list as Array<[string, string]>)
+          .filter(([policy, name]) => !fake.missingMintHistory.has(`${policy}.${name}`))
+          .map(([policy_id, asset_name]) => ({
+            policy_id,
+            asset_name,
+            mint_cnt: fake.mintCounts.get(`${policy_id}.${asset_name}`) ?? 1,
+          }));
       } else if (path === "epoch_params") {
         rows = fake.params ? (epochParams as object[]).map((p) => ({ ...p, ...fake.params })) : epochParams;
       } else if (path === "tip") {

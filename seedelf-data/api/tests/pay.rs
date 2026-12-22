@@ -6,6 +6,7 @@
 //! test); the budget's pacing and mainnet's last parameters are `pay.rs`'s
 //! own tests.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ const TIP_HASH: &str = "a1170bce77424a2b0a5875887cc72314dfe40b7b6c0d1cff30cb2fdd
 #[derive(Default)]
 struct Fake {
     rows: Vec<Value>,
+    mint_counts: HashMap<String, u64>,
     params: Vec<Value>,
     /// Every request, `<route>?<query>`, in order.
     asked: Vec<String>,
@@ -56,6 +58,7 @@ impl Koios {
         let app = Router::new()
             .route("/api/v1/tip", get(tip))
             .route("/api/v1/credential_utxos", post(credential_utxos))
+            .route("/api/v1/asset_info", post(asset_info))
             .route("/api/v1/epoch_params", get(epoch_params))
             .with_state(fake.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -153,6 +156,29 @@ async fn epoch_params(State(fake): State<Shared>, RawQuery(query): RawQuery) -> 
         return refused;
     }
     axum::Json(Value::Array(fake.lock().unwrap().params.clone())).into_response()
+}
+
+async fn asset_info(
+    State(fake): State<Shared>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> Response {
+    if let Some(refused) = asked(&fake, "asset_info", query) {
+        return refused;
+    }
+    let assets: Value = serde_json::from_slice(&body).unwrap();
+    let fake = fake.lock().unwrap();
+    let rows: Vec<Value> = assets["_asset_list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|asset| {
+            let name = asset[1].as_str().unwrap();
+            json!({ "policy_id": POLICY, "asset_name": name,
+            "mint_cnt": fake.mint_counts.get(name).copied().unwrap_or(1) })
+        })
+        .collect();
+    axum::Json(rows).into_response()
 }
 
 /// A contract row as Koios gives it: `n` names its transaction.
@@ -280,9 +306,9 @@ async fn preprods_names_are_the_contracts_rows_that_hold_a_seedelf() {
         json!(["ab".repeat(28), "", "7", 0])
     );
 
-    // Koios was asked for the tip and one page of the contract, as the wallet asks.
+    // Koios was asked for the tip, the contract and mint history.
     let asked = koios.asked();
-    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked.len(), 3, "{asked:?}");
     assert_eq!(asked[0], "tip?");
     assert_eq!(
         asked[1],
@@ -292,6 +318,40 @@ async fn preprods_names_are_the_contracts_rows_that_hold_a_seedelf() {
     assert_eq!(
         koios.fake.lock().unwrap().bodies[0],
         json!({ "_payment_credentials": [CONTRACT], "_extended": true })
+    );
+    assert_eq!(asked[2], "asset_info?select=policy_id,asset_name,mint_cnt");
+}
+
+#[tokio::test]
+async fn a_name_minted_twice_stays_unpayable_with_one_live_holder() {
+    let old_link = name(10);
+    let koios = Koios::start(vec![row(10, seedelf(&old_link))]).await;
+    koios
+        .fake
+        .lock()
+        .unwrap()
+        .mint_counts
+        .insert(old_link.clone(), 2);
+    let app = pay(&koios, KEEP, 100);
+    let (status, answer) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["ambiguous"], json!([old_link]));
+    assert_eq!(answer["names"], json!([]));
+}
+
+#[tokio::test]
+async fn too_many_names_fail_before_spending_the_relay_s_koios_budget() {
+    let rows = (1..=2001).map(|n| row(n, seedelf(&name(n)))).collect();
+    let koios = Koios::start(rows).await;
+    let app = pay(&koios, KEEP, 100);
+    let (status, _) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(koios.asked().len(), 4, "tip and three contract pages");
+    assert!(
+        koios
+            .asked()
+            .iter()
+            .all(|request| !request.starts_with("asset_info"))
     );
 }
 
@@ -321,7 +381,7 @@ async fn the_contract_is_read_a_page_at_a_time_each_after_the_last_row() {
         .collect();
     assert_eq!(names, [name(500), name(1000), name(1500)]);
     let asked = koios.asked();
-    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert_eq!(asked.len(), 4, "{asked:?}");
     let last = format!("{:064x}", 1000);
     assert!(
         asked[2].starts_with(&format!(
@@ -341,7 +401,7 @@ async fn an_answer_is_kept_and_koios_asked_once() {
     assert_eq!(first, second);
     read(&app, "/pay/v1/preprod/params").await;
     read(&app, "/pay/v1/preprod/params").await;
-    assert_eq!(koios.asked().len(), 3, "{:?}", koios.asked());
+    assert_eq!(koios.asked().len(), 4, "{:?}", koios.asked());
 }
 
 // The read ran inside the request that began it. A client that hung up, or a
@@ -376,7 +436,7 @@ async fn a_read_goes_on_to_its_end_when_the_request_that_began_it_is_gone() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["names"][0]["name"], name(1));
     let asked = koios.asked();
-    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked.len(), 3, "{asked:?}");
     assert!(asked[1].starts_with("credential_utxos?"), "{asked:?}");
 }
 
@@ -458,27 +518,27 @@ async fn a_429_that_asks_for_no_wait_still_leaves_koios_alone_a_while() {
 #[tokio::test]
 async fn past_whats_due_the_kept_answer_is_sent_and_each_answer_has_turns_of_its_own() {
     let koios = Koios::start(vec![row(1, seedelf(&name(1)))]).await;
-    // The tip and one page: all of a day's two for the names.
-    let app = pay(&koios, NEVER_KEPT, 2);
+    // The tip, one page and mint counts: all of a day's three for the names.
+    let app = pay(&koios, NEVER_KEPT, 3);
     let (status, kept) = read(&app, "/pay/v1/preprod/names").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         read(&app, "/pay/v1/preprod/names").await,
         (StatusCode::OK, kept.clone())
     );
-    assert_eq!(koios.asked().len(), 2, "{:?}", koios.asked());
+    assert_eq!(koios.asked().len(), 3, "{:?}", koios.asked());
     // The parameters have turns of their own: in one budget, names reads
     // taking each turn as it came due left a review's parameters none.
     let (status, params) = read(&app, "/pay/v1/preprod/params").await;
     assert_eq!(status, StatusCode::OK);
     read(&app, "/pay/v1/preprod/params").await;
     assert_eq!(
-        koios.asked()[2..],
+        koios.asked()[3..],
         ["epoch_params?limit=1", "epoch_params?limit=1"],
         "{:?}",
         koios.asked()
     );
-    // Two, and then theirs wait too, as the names still do.
+    // The parameters still have their own third turn, while the names wait.
     assert_eq!(
         read(&app, "/pay/v1/preprod/params").await,
         (StatusCode::OK, params)
@@ -487,7 +547,7 @@ async fn past_whats_due_the_kept_answer_is_sent_and_each_answer_has_turns_of_its
         read(&app, "/pay/v1/preprod/names").await,
         (StatusCode::OK, kept)
     );
-    assert_eq!(koios.asked().len(), 4, "{:?}", koios.asked());
+    assert_eq!(koios.asked().len(), 6, "{:?}", koios.asked());
 }
 
 // A parameters read can fail after Koios answered it: an answer that isn't an

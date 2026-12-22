@@ -101,11 +101,14 @@ pub async fn run(args: FundArgs, network_flag: bool, variant: u64) -> Result<()>
 
     let every_utxo_at_script: Vec<UtxoResponse> =
         utxos::get_credential_utxos(config.contract.wallet_contract_hash, network_flag).await?;
+    let minted_once =
+        utxos::names_minted_once(&config.contract, &every_utxo_at_script, network_flag).await?;
 
     let seedelf_utxo: UtxoResponse = match utxos::find_unique_seedelf_utxo(
         args.seedelf.clone(),
         &config.contract,
         every_utxo_at_script,
+        &minted_once,
     ) {
         Ok(Some(utxo)) => utxo,
         Ok(None) => bail!("Seedelf {} not found on chain", args.seedelf),

@@ -6,6 +6,7 @@
 //! mainnet: 3.5 s, against 9.5 ms this way). Every value is cast or encoded
 //! to a plain type in SQL, so db-sync's domain types never reach the driver.
 
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -340,5 +341,30 @@ impl Chain {
         let client = self.pool.get().await?;
         let rows = client.query(&sql, &[&cred, &provenance]).await?;
         rows.iter().map(|row| read_row(row, false)).collect()
+    }
+
+    /// Positive mint events, capped at two, for the names currently offered
+    /// as payment recipients. A burn never makes a duplicated name safe again.
+    pub async fn seedelf_mint_counts(
+        &self,
+        policy: &[u8],
+        names: &[Vec<u8>],
+    ) -> Result<HashMap<String, u64>> {
+        if names.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let sql = "select encode(m.name, 'hex'), \
+            (select count(*) from (select 1 from ma_tx_mint \
+             where ident = m.id and quantity > 0 limit 2) positive)::bigint \
+            from multi_asset m where m.policy = $1::bytea and m.name = any($2::bytea[])";
+        let client = self.pool.get().await?;
+        let rows = client.query(sql, &[&policy, &names.to_vec()]).await?;
+        rows.iter()
+            .map(|row| {
+                let name: String = row.try_get(0)?;
+                let count: i64 = row.try_get(1)?;
+                Ok((name, u64::try_from(count)?))
+            })
+            .collect()
     }
 }

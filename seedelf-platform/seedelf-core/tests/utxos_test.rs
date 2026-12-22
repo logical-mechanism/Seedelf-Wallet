@@ -670,13 +670,14 @@ fn a_row_at_the_key_address_carrying_the_contracts_hash_isnt_the_contracts() {
         found.into_iter().map(|u| u.tx_hash).collect()
     };
     let only_ours = vec![hex::encode([0x01; 32])];
+    let minted_once = std::collections::HashSet::from([live.clone()]);
     let all = utxos::collect_all_wallet_utxos(sk, contract, rows.clone()).unwrap();
     assert_eq!(hashes(all), only_ours, "the balance");
     let usable = utxos::collect_wallet_utxos(sk, contract, rows.clone()).unwrap();
     assert_eq!(hashes(usable), only_ours, "what a spend takes");
 
     let place = |seedelf: &str| {
-        utxos::find_seedelf_utxo(seedelf.to_string(), contract, rows.clone())
+        utxos::find_seedelf_utxo(seedelf.to_string(), contract, rows.clone(), &minted_once)
             .unwrap()
             .map(|u| u.tx_hash)
     };
@@ -691,7 +692,8 @@ fn a_row_at_the_key_address_carrying_the_contracts_hash_isnt_the_contracts() {
         "one at the contract has"
     );
     let register = |seedelf: &str| {
-        utxos::find_seedelf_datum(seedelf.to_string(), contract, rows.clone()).unwrap()
+        utxos::find_seedelf_datum(seedelf.to_string(), contract, rows.clone(), &minted_once)
+            .unwrap()
     };
     assert!(register(&gone).is_none(), "nor a register");
     assert!(register(&live).is_some());
@@ -709,13 +711,13 @@ fn a_row_at_the_key_address_carrying_the_contracts_hash_isnt_the_contracts() {
         vec![duplicate.clone(), rows[3].clone()],
     ] {
         assert!(
-            utxos::find_unique_seedelf_utxo(live.clone(), contract, pair.clone())
+            utxos::find_unique_seedelf_utxo(live.clone(), contract, pair.clone(), &minted_once)
                 .unwrap_err()
                 .to_string()
                 .contains("More than one Seedelf"),
             "both row orders refuse a duplicate"
         );
-        assert!(utxos::find_seedelf_datum(live.clone(), contract, pair).is_err());
+        assert!(utxos::find_seedelf_datum(live.clone(), contract, pair, &minted_once).is_err());
     }
     assert_eq!(
         utxos::find_owned_seedelf_utxo(&live, contract, vec![duplicate, rows[3].clone()], sk,)
@@ -726,7 +728,22 @@ fn a_row_at_the_key_address_carrying_the_contracts_hash_isnt_the_contracts() {
     );
     let mut doubled = rows[3].clone();
     doubled.asset_list.as_mut().unwrap()[0].quantity = "2".to_string();
-    assert!(utxos::find_unique_seedelf_utxo(live.clone(), contract, vec![doubled]).is_err());
+    assert!(
+        utxos::find_unique_seedelf_utxo(live.clone(), contract, vec![doubled], &minted_once)
+            .is_err()
+    );
+    assert!(
+        utxos::find_unique_seedelf_utxo(
+            live.clone(),
+            contract,
+            vec![rows[3].clone()],
+            &Default::default()
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("unique mint history"),
+        "a sole current holder cannot make a historically duplicated name payable"
+    );
     assert_eq!(
         utxos::owned_seedelfs(sk, contract, &rows),
         vec![live.clone()],

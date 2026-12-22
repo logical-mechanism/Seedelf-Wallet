@@ -48,7 +48,9 @@
 //! (on preprod it reads Koios alone) could match the two by their times.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::IpAddr;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -110,8 +112,21 @@ pub enum View {
 impl View {
     /// Mainnet's: the private index's names answer.
     pub fn index(state: Arc<AppState>) -> Self {
+        Self::index_from(move || {
+            let state = state.clone();
+            async move { crate::private::names_answer(&state).await.ok() }
+        })
+    }
+
+    /// An index backed by a names reader. The production reader above uses
+    /// db-sync; an offline reader can exercise the relay's index behavior.
+    pub fn index_from<F, Fut>(reader: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Option<Bytes>> + Send + 'static,
+    {
         View::Index(Index {
-            state,
+            reader: Arc::new(move || Box::pin(reader())),
             read: tokio::sync::Mutex::new(None),
             newest: AtomicI64::new(i64::MIN),
         })
@@ -238,6 +253,9 @@ impl Registers {
         #[derive(Deserialize)]
         struct Names {
             tip: Tip,
+            complete: bool,
+            #[serde(rename = "mintHistoryComplete")]
+            mint_history_complete: bool,
             names: Vec<Name>,
         }
         #[derive(Deserialize)]
@@ -256,6 +274,9 @@ impl Registers {
             datum: Option<String>,
         }
         let names: Names = serde_json::from_slice(json).ok()?;
+        if !names.complete || !names.mint_history_complete {
+            return None;
+        }
         let mut registers = Registers {
             by_name: HashMap::new(),
             view: new_view(),
@@ -286,8 +307,11 @@ impl Registers {
 }
 
 /// Mainnet's view: the names answer, read into memory once a tip.
+type NamesFuture = Pin<Box<dyn Future<Output = Option<Bytes>> + Send>>;
+type NamesReader = Arc<dyn Fn() -> NamesFuture + Send + Sync>;
+
 pub struct Index {
-    state: Arc<AppState>,
+    reader: NamesReader,
     /// The answer last read, and its registers: the same answer (its tip's,
     /// kept in the state's cache) is the same registers.
     read: tokio::sync::Mutex<Option<(Bytes, Arc<Registers>)>>,
@@ -299,7 +323,7 @@ impl Index {
     pub async fn registers(&self) -> Result<Arc<Registers>, Unreadable> {
         static FAILED: Throttle = Throttle::new();
         // The private index logs its own sources' failures.
-        let Ok(answer) = crate::private::names_answer(&self.state).await else {
+        let Some(answer) = (self.reader)().await else {
             if FAILED.due() {
                 warn!("the relay's chain check couldn't read the private index");
             }
@@ -1029,6 +1053,8 @@ mod tests {
         let json = serde_json::json!({
             "network": "mainnet",
             "tip": { "slot": 1, "hash": "00", "time": 1 },
+            "complete": true,
+            "mintHistoryComplete": true,
             "names": [
                 { "name": "5eed0001", "row": {
                     "ref": "aa#0", "address": "addr", "lovelace": "1",
@@ -1062,5 +1088,11 @@ mod tests {
         let mut tipless = json.clone();
         tipless.as_object_mut().unwrap().remove("tip");
         assert!(Registers::from_names(tipless.to_string().as_bytes()).is_none());
+        let mut no_history = json;
+        no_history
+            .as_object_mut()
+            .unwrap()
+            .remove("mintHistoryComplete");
+        assert!(Registers::from_names(no_history.to_string().as_bytes()).is_none());
     }
 }

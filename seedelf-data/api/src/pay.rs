@@ -14,13 +14,15 @@
 //!   one `epoch_params` row.
 //!
 //! **Mainnet** is the private index's names answer and `epoch_params`' own,
-//! each kept a block. The names fall back to Kupo while db-sync is behind;
-//! the parameters have db-sync alone, so the last ones read are sent then
+//! each kept a block. The names require db-sync's mint history and return a
+//! 503 when it is behind; the parameters have db-sync alone, so the last ones
+//! read are sent then
 //! (`public::ledger`'s `LastParams`): the wallet reads Koios in that state,
 //! and a page can't.
 //! **Preprod** has no chain here, so it's Koios's, read
-//! by this server: `tip` and the contract's `credential_utxos` (1,000 rows a
-//! request), and `epoch_params`. Each answer is kept [`Times::names`] /
+//! by this server: `tip`, the contract's `credential_utxos` (1,000 rows a
+//! request), `asset_info` mint counts for every current name, and
+//! `epoch_params`. Each answer is kept [`Times::names`] /
 //! [`Times::params`], read once at a time and to its end whoever still
 //! waits, within [`KOIOS_BUDGET`] requests a day, each answer's own share
 //! paced through the day ([`Budget`], `due`): what the relay leaves of the
@@ -35,6 +37,7 @@
 //! address of theirs or a payment. What Koios learns: that this server read
 //! the contract, as anyone may.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -51,7 +54,7 @@ use tracing::warn;
 
 use crate::constants::CONTRACT_HASH;
 use crate::ids::hex_bytes;
-use crate::private::{TipView, names_answer, names_json};
+use crate::private::{TipView, names_answer, names_json, seedelf_names};
 use crate::public::ledger::params_answer;
 use crate::public::query::Query;
 use crate::row::{Asset, Point, Row};
@@ -72,7 +75,8 @@ pub const KOIOS_BUDGET: u32 = Budget::DEFAULT.names + Budget::DEFAULT.params;
 /// day goes. A turn not taken is lost once a tenth are saved up, so a day
 /// left idle can't be spent in its last hour.
 ///
-/// A names read is the tip and a request a page of the contract, so
+/// A names read is the tip, a request per page of the contract and one mint
+/// history request per 100 names, so
 /// [`Times::DEFAULT`]'s keeping alone would make 1,400 and more a day were
 /// the names asked for all day long. Paced, a read waits its turn while the
 /// kept answer is sent, so steady use, or a script's, slows the reads and
@@ -82,11 +86,12 @@ pub const KOIOS_BUDGET: u32 = Budget::DEFAULT.names + Budget::DEFAULT.params;
 /// taking each turn as it came due left a review's parameters none. And
 /// every request is counted before it's sent and held to its share, a read
 /// that fails as one that answers, so whatever is asked and whatever fails,
-/// a day takes at most the two shares and one read's pages (`MAX_PAGES`).
+/// a day takes at most the two shares and one read's remaining pages and
+/// history batches (`MAX_PAGES` + `MAX_HISTORY_BATCHES`).
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     /// For the names. A read's first request, the tip, waits its turn; its
-    /// pages don't, so the pacing never holds a read up half made, its
+    /// pages and history batches don't, so the pacing never holds a read up half made, its
     /// requests spent for nothing: the last read of a day may take its pages
     /// past this.
     pub names: u32,
@@ -121,6 +126,10 @@ const PAGE: usize = 1000;
 
 /// The most pages the contract is read in: more rows than this is refused.
 const MAX_PAGES: usize = 20;
+
+/// One names read cannot consume the relay's share of Koios's public tier.
+/// A larger contract needs a different source before it can serve pay links.
+const MAX_HISTORY_BATCHES: usize = 20;
 
 /// How long a request waits for the read another started.
 const WAIT: Duration = Duration::from_secs(20);
@@ -362,8 +371,43 @@ impl Preprod {
             }
             rows.extend(page.into_iter().filter_map(KoiosRow::row));
             if !full {
+                let mut names: Vec<String> = seedelf_names(&rows).into_iter().collect();
+                names.sort();
+                ensure!(
+                    names.len() <= MAX_HISTORY_BATCHES * 100,
+                    "too many Seedelf names for the preprod pay-page budget"
+                );
+                let mut counts = HashMap::new();
+                for batch in names.chunks(100) {
+                    let body = serde_json::to_vec(&serde_json::json!({
+                        "_asset_list": batch.iter().map(|name| [crate::constants::SEEDELF_POLICY, name]).collect::<Vec<_>>()
+                    }))?;
+                    let mints: Vec<KoiosMint> = self
+                        .ask(
+                            Turn::Page,
+                            "asset_info",
+                            "select=policy_id,asset_name,mint_cnt",
+                            Some(&body),
+                        )
+                        .await?;
+                    for mint in mints {
+                        ensure!(
+                            mint.policy_id == crate::constants::SEEDELF_POLICY
+                                && batch.contains(&mint.asset_name),
+                            "Koios returned another Seedelf's mint count"
+                        );
+                        ensure!(
+                            counts.insert(mint.asset_name, mint.mint_cnt).is_none(),
+                            "Koios returned two mint counts for a Seedelf"
+                        );
+                    }
+                }
+                ensure!(
+                    counts.len() == names.len(),
+                    "Koios omitted a Seedelf's mint count"
+                );
                 let tip = TipView::at(tip.abs_slot, tip.hash, tip.block_time);
-                return names_json("preprod", tip, rows)
+                return names_json("preprod", tip, rows, &counts)
                     .map_err(|_| anyhow::anyhow!("the names answer couldn't be written"));
             }
         }
@@ -626,6 +670,13 @@ struct KoiosTip {
     hash: String,
     abs_slot: i64,
     block_time: i64,
+}
+
+#[derive(Deserialize)]
+struct KoiosMint {
+    policy_id: String,
+    asset_name: String,
+    mint_cnt: u64,
 }
 
 #[derive(Deserialize)]
