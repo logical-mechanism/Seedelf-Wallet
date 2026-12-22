@@ -848,7 +848,9 @@ pub async fn minted_once(
     let mut ordered: Vec<&str> = names.iter().map(String::as_str).collect();
     ordered.sort();
     let mut once = HashSet::new();
-    for batch in ordered.chunks(100) {
+    // 17 bytes of JSON plus 128 per policy and full name. A 40th exceeds Koios's 5,120 bytes.
+    const NAMES_PER_REQUEST: usize = 39;
+    for batch in ordered.chunks(NAMES_PER_REQUEST) {
         let body = serde_json::json!({
             "_asset_list": batch.iter().map(|name| [policy_id, name]).collect::<Vec<_>>()
         });

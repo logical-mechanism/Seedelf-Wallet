@@ -50,6 +50,24 @@ const submitFail = (...errors: string[]) =>
 const account = (credential: string) => `AccountAddress {aaNetworkId = Testnet, aaId = AccountId {unAccountId = ${credential}}}`;
 
 describe("Koios client", () => {
+  it("checks every Seedelf's mint history within Koios's 5,120-byte request limit", async () => {
+    const policy = "ab".repeat(28);
+    const names = Array.from({ length: 58 }, (_, i) => "5eed0e1f" + i.toString(16).padStart(56, "0"));
+    const batches: string[][] = [];
+    const koios = new Koios(BASE, async (_url, init) => {
+      const body = String(init.body);
+      expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(5120);
+      const assets: [string, string][] = JSON.parse(body)._asset_list;
+      batches.push(assets.map(([, name]) => name));
+      return Response.json(assets.map(([policy_id, asset_name]) => ({
+        policy_id, asset_name, mint_cnt: asset_name === names.at(-1) ? 2 : 1,
+      })));
+    });
+    expect(await koios.mintedOnce(policy, [...names, names[0]!].reverse())).toEqual(new Set(names.slice(0, -1)));
+    expect(batches).toHaveLength(2);
+    expect(batches.flat()).toEqual(names);
+  });
+
   it("asks for extended UTxOs by payment credential, in a fixed order", async () => {
     const { koios, calls } = scripted([Response.json(rows(2))]);
     expect(await koios.credentialUtxos(["94bc"])).toHaveLength(2);
