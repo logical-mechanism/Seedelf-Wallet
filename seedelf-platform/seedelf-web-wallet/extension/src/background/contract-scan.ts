@@ -402,6 +402,12 @@ async function readIndexView(deps: ScanDeps, store: PrivateStore, index: Private
   if (next.cursor !== settled.cursor || unchecked.length) await seal(store, record, next);
 
   const named = await names;
+  // A newer change feed can include a duplicate that this older names answer
+  // has not seen. Read the full contract instead of paying from that answer.
+  if (named.tip.slot < changes.tip.slot ||
+      (named.tip.slot === changes.tip.slot && named.tip.hash !== changes.tip.hash)) {
+    throw new IndexDown("The names answer is behind the contract's change feed.");
+  }
   return wallet.withKeys(async (keys) => {
     same(keys);
     // The cursors it read from and was handed, for the private watches (feed.ts): the sealed one is from before a

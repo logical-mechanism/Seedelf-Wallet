@@ -76,6 +76,26 @@ describe("the private index", () => {
     expect(Object.keys(view.seedelfs).length).toBeGreaterThan(0);
   });
 
+  it("uses Koios when the names answer is behind the change feed", async () => {
+    const { t, index, deps, contractReads } = await onIndex();
+    const fetch = async (url: string) => {
+      const response = await index.fetch(url);
+      if (!url.endsWith("/names")) return response;
+      const answer = await response.json() as { tip: { slot: number } };
+      answer.tip.slot -= 1;
+      return Response.json(answer);
+    };
+    const view = await readContractView({
+      ...deps,
+      index: privateIndexClient(
+        { koiosOnly: async () => false, parts: new DataParts(t.session, () => t.clock.now), fetch, limits: {} },
+        () => "https://data.test",
+      ),
+    }, "mainnet");
+    expect(contractReads()).toBe(1);
+    expect(Object.keys(view.seedelfs).length).toBeGreaterThan(0);
+  });
+
   it("refuses a duplicate name even when one holder is this wallet's", async () => {
     const { index, deps } = await onIndex();
     const owned = index.contract.find((entry) => OURS.includes(entry.row.ref) &&
