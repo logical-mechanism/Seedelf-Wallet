@@ -19,8 +19,12 @@ Start a fresh session after changing the setup. The instructions are in
    ```
 
 The [permission profile](https://learn.chatgpt.com/docs/permissions) extends
-workspace access, keeps command networking off and makes `.claude` read-only.
-It filters common credential variables and denies reads of the files listed
+workspace access and makes `.claude` read-only. Sandboxed commands can use
+the network and read the GitHub CLI configuration. This lets `gh` use the
+owner's existing login. Other commands have the same access. Leave credentials
+and authentication changes to the owner.
+
+The profile filters common credential variables and denies reads of the files listed
 in the config, including the CLI wallet and the live test phrase. The workspace
 globs scan six levels deep at process start on Linux. Keep reports outside the
 checkout. Older sandbox settings such as `--sandbox` can override the default
