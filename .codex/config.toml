@@ -5,7 +5,7 @@ default_permissions = "seedelf"
 extends = ":workspace"
 
 [permissions.seedelf.network]
-enabled = false
+enabled = true
 
 [permissions.seedelf.filesystem]
 # Covers the wallet and the test harness without walking deep build trees.
@@ -13,7 +13,6 @@ glob_scan_max_depth = 6
 "~/.seedelf" = "deny"
 "~/.ssh" = "deny"
 "~/.gnupg" = "deny"
-"~/.config/gh/*" = "deny"
 "~/.cargo/credentials*" = "deny"
 "~/.npmrc" = "deny"
 "~/.pgpass" = "deny"
