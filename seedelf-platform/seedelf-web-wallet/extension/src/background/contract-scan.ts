@@ -177,6 +177,15 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
   // The contract's own rows: Koios lists a KEY address with the contract's 28 bytes beside them, which isn't the
   // contract's, nor any Seedelf's place (`atContract`, chunk 51, x2#2).
   const rows = (await readFresh(spent, read, (r) => r, deps.sleep)).filter((u) => atContract(wasm, u, contract));
+  // A catch-up cannot tell whether the old holder was spent before a new
+  // holder appeared. A full read distinguishes a move from a live duplicate.
+  if (catchUp && rows.some((u) => u.asset_list?.some((asset) => {
+    const at = kept.seedelfs[asset.asset_name];
+    return asset.policy_id === contract.seedelfPolicyId && at &&
+      (at.txHash !== u.tx_hash || at.txIndex !== u.tx_index);
+  }))) {
+    return readKoiosView(deps, network, { full: true });
+  }
 
   // Which rows are ours: a batch at a time, each its own turn in the queue,
   // with the worker's other events let in between.
