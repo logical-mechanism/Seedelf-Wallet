@@ -9,6 +9,7 @@ import { SEEDELF_POLICY_ID } from "./contract";
  */
 export function seedelfRow(rows: readonly ContractRow[], name: string): ContractRow | undefined {
   const holders = rows.filter((row) => row.asset_list?.some((a) =>
-    a.policy_id === SEEDELF_POLICY_ID && a.asset_name === name && a.quantity === "1"));
-  return holders.length === 1 ? holders[0] : undefined;
+    a.policy_id === SEEDELF_POLICY_ID && a.asset_name === name));
+  return holders.length === 1 && holders[0]?.asset_list?.some((a) =>
+    a.policy_id === SEEDELF_POLICY_ID && a.asset_name === name && a.quantity === "1") ? holders[0] : undefined;
 }

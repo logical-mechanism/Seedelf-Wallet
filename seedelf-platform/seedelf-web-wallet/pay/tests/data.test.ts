@@ -73,6 +73,8 @@ describe("a names answer's row", () => {
     expect(seedelfRow([second, first], name)).toBeUndefined();
     const doubled = { ...first, asset_list: first.asset_list?.map((a) => ({ ...a, quantity: "2" })) };
     expect(seedelfRow([doubled], name)).toBeUndefined();
+    expect(seedelfRow([first, doubled], name)).toBeUndefined();
+    expect(seedelfRow([doubled, first], name)).toBeUndefined();
   });
 
   it("is the row the wallet's worker makes from it, on either network", () => {
