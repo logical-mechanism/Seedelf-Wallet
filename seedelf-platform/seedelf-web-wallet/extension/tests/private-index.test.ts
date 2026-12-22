@@ -541,6 +541,47 @@ describe("the private index's names and batches: the guards no test pinned (chun
     expect(view.seedelfs[moved]).toBeUndefined();
   });
 
+  it("checks every Seedelf in a shared row, including a second token that duplicates another row", async () => {
+    const ix = await onIndex();
+    const second = `5eed0e1f${"a7".repeat(28)}`;
+    let repeated = "";
+    const deps = await namesChanged(ix, (names) => {
+      const [first, other] = names.filter(({ row }) => !OURS.includes(row.ref));
+      repeated = other!.name;
+      first!.row.assets!.push([CONTRACT_V1.seedelfPolicyId, second, "1", 0]);
+      first!.row.assets!.push([CONTRACT_V1.seedelfPolicyId, repeated, "1", 0]);
+    });
+    const view = await readContractView(deps, "mainnet");
+    expect(view.seedelfs[second]).toBeDefined();
+    expect(view.seedelfs[repeated]).toBeUndefined();
+    expect(view.ambiguous).toContain(repeated);
+  });
+
+  it("never turns a quantity of two into a payable locator", async () => {
+    const ix = await onIndex();
+    let doubled = "";
+    const deps = await namesChanged(ix, (names) => {
+      const entry = names.find(({ row }) => !OURS.includes(row.ref))!;
+      doubled = entry.name;
+      entry.row.assets!.find(([, name]) => name === doubled)![2] = "2";
+    });
+    const view = await readContractView(deps, "mainnet");
+    expect(view.seedelfs[doubled]).toBeUndefined();
+    expect(view.ambiguous).toContain(doubled);
+  });
+
+  it("keeps an owned deposit available for Remove without restoring a name the index withheld", async () => {
+    const ix = await onIndex();
+    const mine = ix.index.contract.find(({ row }) => OURS.includes(row.ref) &&
+      row.assets?.some(([policy]) => policy === CONTRACT_V1.seedelfPolicyId))!.row;
+    const name = mine.assets!.find(([policy]) => policy === CONTRACT_V1.seedelfPolicyId)![1];
+    // The names route withholds the whole row if another token on it is ambiguous.
+    mine.assets!.push([CONTRACT_V1.seedelfPolicyId, `5eed0e1f${"a8".repeat(28)}`, "2", 0]);
+    const view = await readContractView(ix.deps, "mainnet");
+    expect(view.owned.map(outpoint)).toContain(mine.ref);
+    expect(view.seedelfs[name]).toBeUndefined();
+  });
+
   // t1k#2: and never at one this wallet has spent, which the index's names answer still lists until it catches up: a
   // Seedelf removed here kept its place, and paying its name paid the removed row's register.
   it("never locates a name at a row this wallet has spent, which the index still lists", async () => {

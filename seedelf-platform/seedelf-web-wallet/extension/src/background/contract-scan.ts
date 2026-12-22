@@ -47,7 +47,7 @@ import { SEEDELF_PREFIX } from "../shared/seedelf-name";
 import type { ActivityService } from "./activity";
 import { atContract, CONTRACT_V1, ownedUtxos, type ContractConfig } from "./balances";
 import { registerOf, seedelfTokenOf, type RegisterHex } from "./chain";
-import type { Koios, KoiosUtxo } from "./koios";
+import type { Koios, KoiosAsset, KoiosUtxo } from "./koios";
 import { noteCursor } from "./feed";
 import { CursorRefused, IndexDown, type IndexRow, type IndexSince, type PrivateIndex, utxoOf } from "./private-index";
 import { type PrivateStore, type RecordName, UnreadableRecordError } from "./private-store";
@@ -190,9 +190,7 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, full: boolean
     return readKoiosView(deps, network, true, same);
   }
   const names = new Set<string>(catchUp ? [...Object.keys(kept.seedelfs), ...kept.ambiguous, ...(kept.historyOnly ?? [])] : []);
-  for (const u of rows) for (const asset of u.asset_list ?? []) {
-    if (asset.policy_id === contract.seedelfPolicyId && asset.asset_name.startsWith(SEEDELF_PREFIX)) names.add(asset.asset_name);
-  }
+  for (const u of rows) for (const asset of seedelfAssets(u, contract)) names.add(asset.asset_name);
   const mintedOnce = await koios.mintedOnce(contract.seedelfPolicyId, [...names]);
 
   // Which rows are ours: a batch at a time, each its own turn in the queue,
@@ -216,16 +214,7 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, full: boolean
     const ambiguous = new Set(catchUp ? kept.ambiguous : []);
     for (const u of mine) owned.set(outpoint(u), u);
     for (const u of rows) {
-      for (const asset of u.asset_list ?? []) {
-        if (asset.policy_id !== contract.seedelfPolicyId || !asset.asset_name.startsWith(SEEDELF_PREFIX)) continue;
-        const name = asset.asset_name;
-        if (asset.quantity !== "1") {
-          delete seedelfs[name];
-          ambiguous.add(name);
-        } else {
-          noteHolder(seedelfs, ambiguous, name, locatorOf(u));
-        }
-      }
+      for (const asset of seedelfAssets(u, contract)) noteHolder(seedelfs, ambiguous, asset, u);
     }
     for (const name of names) if (!mintedOnce.has(name)) {
       delete seedelfs[name];
@@ -439,18 +428,22 @@ async function readIndexView(
     const owned = ownedAtTip(spent);
     const seedelfs: Record<string, Locator> = {};
     const ambiguous = new Set(named.ambiguous);
+    const listed = new Set<string>();
     for (const { name, row } of named.names) {
       const at = utxoOf(row, contract.walletContractHash, network);
-      if (seedelfTokenOf(at, contract.seedelfPolicyId) === name && atContract(wasm, at, contract) &&
-          !spent.has(outpoint(at)) && !gone.has(outpoint(at))) {
-        noteHolder(seedelfs, ambiguous, name, locatorOf(at));
+      // The index lists a shared deposit once, under its first Seedelf.
+      if (seedelfTokenOf(at, contract.seedelfPolicyId) !== name || !atContract(wasm, at, contract)) continue;
+      for (const asset of seedelfAssets(at, contract)) {
+        if (asset.quantity === "1") listed.add(asset.asset_name);
+        if (!spent.has(row.ref) && !gone.has(row.ref)) noteHolder(seedelfs, ambiguous, asset, at);
       }
     }
-    // This wallet's own, where the feed just put them: `names` may be from another block than `since`, and one of ours
-    // that moved between the two would read as another's for this reading, and Remove couldn't build (26b's review).
+    // The feed may have moved one of our names since the index read it.
+    // Ownership alone can never restore a name withheld by the history check.
     for (const u of owned) {
-      const name = seedelfTokenOf(u, contract.seedelfPolicyId);
-      if (name) noteHolder(seedelfs, ambiguous, name, locatorOf(u));
+      for (const asset of seedelfAssets(u, contract)) {
+        if (listed.has(asset.asset_name)) noteHolder(seedelfs, ambiguous, asset, u);
+      }
     }
     // Kept for what reads the view without reading (keptContractView); a Koios read after it reads in full.
     const view: Kept = { v: 3, owned, seedelfs, ambiguous: [...ambiguous], height: 0, fullAt: 0 };
@@ -515,15 +508,20 @@ function locatorOf(u: KoiosUtxo): Locator {
   return { txHash: u.tx_hash, txIndex: u.tx_index, address: u.address, ...(register ? { register } : {}) };
 }
 
-/** Keep only a unique holder. A row's order never decides where a payment goes. */
-function noteHolder(seedelfs: Record<string, Locator>, ambiguous: Set<string>, name: string, at: Locator): void {
+function seedelfAssets(u: KoiosUtxo, contract: ContractConfig): KoiosAsset[] {
+  return (u.asset_list ?? []).filter((a) => a.policy_id === contract.seedelfPolicyId && a.asset_name.startsWith(SEEDELF_PREFIX));
+}
+
+/** Check quantity before reducing a row to a locator, which keeps no quantities. */
+function noteHolder(seedelfs: Record<string, Locator>, ambiguous: Set<string>, asset: KoiosAsset, u: KoiosUtxo): void {
+  const name = asset.asset_name;
   if (ambiguous.has(name)) return;
   const before = seedelfs[name];
-  if (before && (before.txHash !== at.txHash || before.txIndex !== at.txIndex)) {
+  if (asset.quantity !== "1" || (before && (before.txHash !== u.tx_hash || before.txIndex !== u.tx_index))) {
     delete seedelfs[name];
     ambiguous.add(name);
-  } else {
-    seedelfs[name] = at;
+  } else if (!before) {
+    seedelfs[name] = locatorOf(u);
   }
 }
 
