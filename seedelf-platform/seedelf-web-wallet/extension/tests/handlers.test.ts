@@ -385,11 +385,11 @@ describe("handlers", () => {
     t.clock.now += 60_000;
     const fresh = (await handle({ type: "utxos", refresh: true }, ctx)) as UtxoLists;
     expect(fresh.updatedAt).toBe(t.clock.now);
-    expect(reads()).toBe(before + 4);
+    expect(reads()).toBe(before + 5);
     t.clock.now += 60_000;
     const again = (await handle({ type: "history", of: "seedelf", refresh: true }, ctx)) as { updatedAt?: number };
     expect(again.updatedAt).toBe(t.clock.now);
-    expect(reads()).toBe(before + 8);
+    expect(reads()).toBe(before + 10);
   });
 
   it("recognizes only known requests", () => {

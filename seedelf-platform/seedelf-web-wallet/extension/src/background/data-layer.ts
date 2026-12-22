@@ -370,6 +370,12 @@ export class DataLayerKoios extends Koios {
     return this.read((k) => k.assetInfo(policyId, assetName), () => super.assetInfo(policyId, assetName));
   }
 
+  /** The private index carries its own history verdict in `names`. When a
+   * contract scan falls back to Koios, only Koios has this count endpoint. */
+  override mintedOnce(policyId: string, names: readonly string[]) {
+    return this.alone.mintedOnce(policyId, names);
+  }
+
   override tipSlot() {
     return this.read((k) => k.tipSlot(), () => super.tipSlot());
   }

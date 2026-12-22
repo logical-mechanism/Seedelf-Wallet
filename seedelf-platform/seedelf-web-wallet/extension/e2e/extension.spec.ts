@@ -367,6 +367,7 @@ test("home shows the private balance, Seedelfs and the public account", async ({
     "account_addresses",
     "account_addresses",
     "account_info",
+    "asset_info",
     "credential_utxos",
     "credential_utxos",
     "pool_info",
@@ -419,12 +420,12 @@ test("home shows the private balance, Seedelfs and the public account", async ({
   const panel = await openApp(context, "panel");
   await expect(panel.getByTestId("seedelf-lovelace")).toHaveText("28 ₳");
   await snap(panel, "home-balances-panel");
-  // Seven, not five: the restore's one look for a second public account (chunk 18) and its scan of the first 20
-  // one-time accounts (chunk 27) are among them.
-  expect(koios.calls).toHaveLength(7);
+  // Eight: the restore's public-account look, one-time-account scan, and
+  // the contract-wide name mint-history check are among them.
+  expect(koios.calls).toHaveLength(8);
   // The pool's ticker is remembered for the session.
   await panel.getByRole("button", { name: "Refresh" }).click();
-  await expect.poll(() => koios.calls.length).toBe(11);
+  await expect.poll(() => koios.calls.length).toBe(13);
   await expect(panel.getByTestId("updated")).toHaveText("Updated just now");
 
   // In the narrow panel the whole name still shows, wrapped: it's the thing to share, never cut.
@@ -1183,11 +1184,13 @@ test.describe("an NFT's image", () => {
 
     // HANOI15102024: CIP-25, its image on IPFS. Opening its details asks nothing.
     const assetInfo = () => koios.calls.filter((c) => c === "asset_info").length;
+    const historyReads = assetInfo();
     await page.getByRole("button", { name: "HANOI15102024, 1" }).click();
     const sheet = page.getByRole("dialog", { name: "HANOI15102024" });
     await expect(sheet.getByTestId("nft-image-privacy")).toContainText("see your IP address asking about this NFT.");
     await expect(sheet.getByTestId("nft-image-privacy")).toContainText("Nothing is asked until you show its image.");
-    expect(assetInfo()).toBe(0);
+    expect(historyReads).toBeGreaterThan(0); // contract-wide name history, not this NFT's metadata
+    expect(assetInfo()).toBe(historyReads);
     expect(gateway.asked).toEqual([]);
     await snap(page, "nft-image-ask");
 
@@ -1200,7 +1203,7 @@ test.describe("an NFT's image", () => {
     await expect(sheet.getByTestId("nft-image-from")).toHaveText(
       "From IPFS, through ipfs.blockfrost.dev. Kept in this window until the wallet locks, never saved.",
     );
-    expect(assetInfo()).toBe(1);
+    expect(assetInfo()).toBe(historyReads + 1);
     expect(gateway.asked.map((a) => a.path)).toEqual(["/ipfs/QmQ6C7C5V5ghPHqLLvsr7r27GTmbUeae9QwhUL2ZDUC4dE"]);
     // No cookie and no referrer go with it.
     expect(gateway.asked[0]!.headers).not.toHaveProperty("cookie");
@@ -1213,7 +1216,7 @@ test.describe("an NFT's image", () => {
     await expect(page.getByRole("button", { name: "HANOI15102024, 1" }).locator("img.avatar--image")).toBeVisible();
     await page.getByRole("button", { name: "HANOI15102024, 1" }).click();
     await expect(sheet.getByTestId("nft-image")).toBeVisible();
-    expect(assetInfo()).toBe(1);
+    expect(assetInfo()).toBe(historyReads + 1);
     expect(gateway.asked).toHaveLength(1);
     await page.keyboard.press("Escape");
 
@@ -1222,7 +1225,7 @@ test.describe("an NFT's image", () => {
     const bare = page.getByRole("dialog");
     await bare.getByRole("button", { name: "Show image" }).click();
     await expect(bare.getByTestId("nft-image-none")).toHaveText("The server has no metadata for this NFT, so there's no image to show.");
-    expect(assetInfo()).toBe(2);
+    expect(assetInfo()).toBe(historyReads + 2);
     expect(gateway.asked).toHaveLength(1);
     await page.keyboard.press("Escape");
 
@@ -1233,10 +1236,11 @@ test.describe("an NFT's image", () => {
     await cardanoTab(page);
     await page.getByRole("button", { name: "View all 13 tokens" }).click();
     await page.getByRole("tab", { name: "NFTs (5)" }).click();
+    const afterUnlock = assetInfo();
     await page.getByRole("button", { name: "HANOI15102024, 1" }).click();
     await expect(sheet.getByRole("button", { name: "Show image" })).toBeVisible();
     await expect(sheet.getByTestId("nft-image")).toHaveCount(0);
-    expect(assetInfo()).toBe(2);
+    expect(assetInfo()).toBe(afterUnlock);
     expect(gateway.asked).toHaveLength(1);
     expect(gateway.strays, "only the worker asks the gateway").toEqual([]);
   });
@@ -1589,7 +1593,7 @@ test("activity: the private history from the device, the public account's from K
   await expect(page.getByTestId("updated")).toHaveText("Updated just now");
   await expect
     .poll(() => koios.calls.slice(reads).sort())
-    .toEqual(["account_addresses", "account_info", "credential_utxos", "credential_utxos"]);
+    .toEqual(["account_addresses", "account_info", "asset_info", "credential_utxos", "credential_utxos"]);
   await expect(list.getByRole("listitem")).toHaveCount(2);
   await page.getByRole("button", { name: "Back", exact: true }).click();
 
@@ -1904,7 +1908,7 @@ test("UTxOs: each balance's from the last reading, and a locked one kept out of 
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect
     .poll(() => koios.calls.slice(reads).sort())
-    .toEqual(["account_addresses", "account_info", "credential_utxos", "credential_utxos"]);
+    .toEqual(["account_addresses", "account_info", "asset_info", "credential_utxos", "credential_utxos"]);
   await expect(page.getByTestId("updated")).toHaveText("Updated just now");
   await expect(quick).toHaveAttribute("aria-pressed", "true");
 });
@@ -2353,8 +2357,10 @@ test("send from the public account to a Seedelf: paste its name, see it found, r
   await expect(review).toContainText("Amount5 ₳");
   await expect(review).toContainText("Total leaving your public account");
   await expect(page.getByText("Only this Seedelf's owner can spend it")).toBeVisible();
-  // Found in the whole contract, never by asking Koios about the seedelf's token.
-  expect(koios.calls.filter((c) => c.startsWith("asset"))).toEqual([]);
+  // Mint history is checked for the whole contract; no NFT or payee-specific lookup.
+  const assetCalls = koios.calls.filter((c) => c.startsWith("asset"));
+  expect(assetCalls.length).toBeGreaterThan(0);
+  expect(assetCalls.every((c) => c === "asset_info")).toBe(true);
   await snap(page, "send-seedelf-review");
 
   // Signed at review, like any send: no giveme.my.
@@ -2366,7 +2372,8 @@ test("send from the public account to a Seedelf: paste its name, see it found, r
   const contract = "credential_utxos";
   const account = ["account_addresses", "account_info", "credential_utxos", "epoch_params", "tip"];
   const sent = koios.calls.slice(reads, koios.calls.indexOf("submittx") + 1);
-  expect(sent.sort()).toEqual([contract, ...account, "submittx"].sort());
+  expect(sent.filter((c) => c === "asset_info").length).toBeGreaterThan(0);
+  expect(sent.filter((c) => c !== "asset_info").sort()).toEqual([contract, ...account, "submittx"].sort());
 });
 
 test("several recipients: Send from the public account pays a handle and a Seedelf at once", async ({ context, koios }) => {
@@ -2634,8 +2641,10 @@ test("send to a Seedelf: paste its name, see it found, review, and nothing sent 
   // Measured in the wallet, to the recorded fee: no draft went to Ogmios.
   expect(koios.calls).not.toContain("ogmios");
   expect(koios.collateralAsked).toBe(0);
-  // Koios was only ever asked about the whole contract, never the recipient's token.
-  expect(koios.calls.filter((c) => c.startsWith("asset"))).toEqual([]);
+  // Koios checks all contract names together, never the payee alone.
+  const assetCalls = koios.calls.filter((c) => c.startsWith("asset"));
+  expect(assetCalls.length).toBeGreaterThan(0);
+  expect(assetCalls.every((c) => c === "asset_info")).toBe(true);
   // Who giveme.my is, whose the collateral is and what it costs, on the review (blind test §9.5).
   await expect(page.getByTestId("giveme-note")).toContainText("giveme.my lends the collateral, free: 5 ₳ of its own.");
   await expect(page.getByTestId("giveme-note")).toContainText("with your IP address");

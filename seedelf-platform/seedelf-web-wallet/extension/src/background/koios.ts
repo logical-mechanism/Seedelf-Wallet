@@ -1203,6 +1203,32 @@ export class Koios {
     return row;
   }
 
+  /** Which of the policy's current names have exactly one positive mint in
+   * chain history. Ask for all names together, so this read does not name a
+   * particular payee to Koios. A missing or malformed answer fails closed. */
+  async mintedOnce(policyId: string, names: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(names)].sort();
+    const once = new Set<string>();
+    for (let i = 0; i < unique.length; i += 100) {
+      const batch = unique.slice(i, i + 100);
+      const rows = await this.post<{ policy_id: string; asset_name: string; mint_cnt: number }>(
+        "asset_info", { _asset_list: batch.map((name) => [policyId, name]) },
+        "select=policy_id,asset_name,mint_cnt",
+      );
+      const seen = new Set<string>();
+      for (const row of rows) {
+        if (row?.policy_id !== policyId || !batch.includes(row.asset_name) ||
+            !Number.isSafeInteger(row.mint_cnt) || row.mint_cnt < 0 || seen.has(row.asset_name)) {
+          throw new Error("Koios returned invalid Seedelf mint history.");
+        }
+        seen.add(row.asset_name);
+        if (row.mint_cnt === 1) once.add(row.asset_name);
+      }
+      if (seen.size !== batch.length) throw new Error("Koios omitted a Seedelf's mint history.");
+    }
+    return once;
+  }
+
   /**
    * Submits a signed transaction; returns its hash. Retried only when Koios
    * says its node was unreachable: otherwise, if an answer were lost, a

@@ -1,6 +1,7 @@
 //! `transfer` — a seedelf spends wallet UTxOs to pay one or more seedelfs.
 //! Signs with a one-time key plus the collateral service and submits directly.
 
+use blstrs::Scalar;
 use serial_test::serial;
 
 use seedelf_cli::commands::transfer::{TransforArgs, run};
@@ -15,7 +16,7 @@ async fn transfer_refuses_a_name_held_by_two_contract_outputs() {
         .mount_credential_utxos(vec![
             wallet_utxo(scenario.scalar, 1, 10_000_000, &[]),
             seedelf_utxo(scenario.scalar, 2, 1_500_000, SAMPLE_SEEDELF),
-            seedelf_utxo(scenario.scalar, 3, 1_500_000, SAMPLE_SEEDELF),
+            seedelf_utxo(Scalar::from(42u64), 3, 1_500_000, SAMPLE_SEEDELF),
         ])
         .await;
     let result = run(
@@ -36,6 +37,39 @@ async fn transfer_refuses_a_name_held_by_two_contract_outputs() {
             .to_string()
             .contains("More than one Seedelf")
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn transfer_refuses_a_sole_holder_after_a_duplicate_mint() {
+    let mut scenario = Scenario::start().await;
+    scenario
+        .mount_credential_utxos(vec![
+            wallet_utxo(scenario.scalar, 1, 10_000_000, &[]),
+            seedelf_utxo(scenario.scalar, 3, 1_500_000, SAMPLE_SEEDELF),
+        ])
+        .await;
+    scenario.mount_mint_count(SAMPLE_SEEDELF, 2).await;
+    let result = run(
+        TransforArgs {
+            own_collateral: false,
+            seedelfs: vec![SAMPLE_SEEDELF.to_string()],
+            lovelaces: Some(vec![2_000_000]),
+            assets: vec![],
+            utxos: None,
+        },
+        PREPROD,
+        VARIANT,
+    )
+    .await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("unique mint history")
+    );
+    assert_eq!(scenario.requests_to("/api/v1/asset_info").await, 1);
+    assert_eq!(scenario.requests_to("/api/v1/ogmios").await, 0);
 }
 
 /// A single-recipient transfer must conserve value and leave both the

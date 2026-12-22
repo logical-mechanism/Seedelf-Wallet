@@ -44,6 +44,7 @@ interface NamesAnswer {
   network: string;
   tip: { slot: number; hash: string; time: number };
   complete: true;
+  mintHistoryComplete: true;
   ambiguous: string[];
   names: Array<{ name: string; row: NameRow }>;
 }
@@ -83,6 +84,7 @@ async function read<T>(network: NetworkName, route: "names" | "params"): Promise
 export async function seedelfNames(network: NetworkName): Promise<Names> {
   const answer = await read<NamesAnswer>(network, "names");
   if (answer?.network !== network || typeof answer.tip?.slot !== "number" || answer.complete !== true ||
+      answer.mintHistoryComplete !== true ||
       !Array.isArray(answer.ambiguous) || !answer.ambiguous.every((name) => typeof name === "string") ||
       !Array.isArray(answer.names)) {
     throw new ServerDown("the server's names aren't this network's");

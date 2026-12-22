@@ -12,7 +12,7 @@
 
 #![allow(dead_code)] // shared helpers; not every test exercises every helper.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use blstrs::Scalar;
 use pallas_addresses::{
@@ -478,6 +478,29 @@ pub struct Scenario {
     pub ledger: Ledger,
 }
 
+#[derive(Default)]
+struct MintHistory(HashMap<String, u64>);
+
+impl Respond for MintHistory {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).expect("asset_info body");
+        let list = body["_asset_list"].as_array().expect("asset list");
+        let rows: Vec<Value> = list
+            .iter()
+            .map(|pair| {
+                let policy = pair[0].as_str().expect("policy");
+                let name = pair[1].as_str().expect("name");
+                json!({
+                    "policy_id": policy,
+                    "asset_name": name,
+                    "mint_cnt": self.0.get(name).copied().unwrap_or(1),
+                })
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(rows)
+    }
+}
+
 impl Scenario {
     /// Start a mock server, generate a wallet scalar, wire every network seam
     /// at the mock, and mount the always-needed endpoints (`epoch_params` and
@@ -503,6 +526,12 @@ impl Scenario {
                 "/repos/logical-mechanism/Seedelf-Wallet/releases/latest",
             ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"tag_name": "0.0.1"})))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/api/v1/asset_info"))
+            .respond_with(MintHistory::default())
             .mount(&server)
             .await;
 
@@ -552,6 +581,26 @@ impl Scenario {
         Mock::given(method("POST"))
             .and(path("/api/v1/credential_utxos"))
             .respond_with(PaginatedUtxos(utxos))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Override the policy's positive mint count for a historical collision.
+    pub async fn mount_mint_count(&self, name: &str, count: u64) {
+        Mock::given(method("POST"))
+            .and(path("/api/v1/asset_info"))
+            .respond_with(MintHistory(HashMap::from([(name.to_string(), count)])))
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+    }
+
+    /// A history lookup that omits the name must stop a payment.
+    pub async fn mount_missing_mint_history(&self) {
+        Mock::given(method("POST"))
+            .and(path("/api/v1/asset_info"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .with_priority(1)
             .mount(&self.server)
             .await;
     }

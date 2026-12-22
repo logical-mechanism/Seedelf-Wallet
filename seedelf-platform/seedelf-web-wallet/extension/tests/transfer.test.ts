@@ -52,7 +52,7 @@ function withSigner(t: Awaited<ReturnType<typeof unlocked>>, sign: (request: any
 }
 
 describe("finding a Seedelf", () => {
-  it("finds it by its full name, asking Koios only about the whole contract", async () => {
+  it("finds it by its full name, checking every contract name's mint history together", async () => {
     const t = await unlocked();
     expect(await t.transfer.lookup("preprod", THEIRS)).toEqual({ name: THEIRS, label: "This is a test.", own: false });
     // Pasted with spaces or in capitals, it's the same name.
@@ -60,9 +60,17 @@ describe("finding a Seedelf", () => {
     expect((await t.transfer.lookup("preprod", messy)).name).toBe(THEIRS);
     expect(await t.transfer.lookup("preprod", MINE)).toMatchObject({ name: MINE, label: "web-wallet", own: true });
 
-    // Never a question about the recipient's token: only the query a balance reading makes.
-    expect(new Set(t.koios.calls.map((c) => c.path))).toEqual(new Set(["credential_utxos"]));
-    expect(JSON.stringify(t.koios.calls)).not.toContain(THEIRS);
+    // Koios sees the whole contract's names, never a request singled out for
+    // the pasted recipient. Even a lookup of MINE reuses that same batch.
+    expect(new Set(t.koios.calls.map((c) => c.path))).toEqual(new Set(["credential_utxos", "asset_info"]));
+    const history = t.koios.calls.filter((c) => c.path === "asset_info");
+    expect(history).toHaveLength(1);
+    const queried = history[0]!.body._asset_list.map((pair: string[]) => pair[1]).sort();
+    const current = [...new Set([...koiosPreprod.contract_utxos, ...ownedUtxos]
+      .flatMap((u) => u.asset_list ?? [])
+      .filter((a) => a.asset_name.startsWith("5eed0e1f"))
+      .map((a) => a.asset_name))].sort();
+    expect(queried).toEqual(current);
   });
 
   it("says when a name isn't whole or isn't on chain", async () => {
@@ -101,7 +109,7 @@ describe("transfer", () => {
 
     // Koios was read, and nobody heard of it: the wallet measured the scripts
     // itself, as the chain did (the recorded fee), so no draft went to Ogmios.
-    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["credential_utxos", "epoch_params"]);
+    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["asset_info", "credential_utxos", "epoch_params"]);
     expect(t.collateral.asked).toHaveLength(0);
     expect(t.koios.submitted).toHaveLength(0);
 
@@ -156,7 +164,7 @@ describe("transfer", () => {
       { to: MINE, label: "web-wallet", toSelf: true, lovelace: "2000000" },
     ]);
     // The contract read once for both, and nothing more.
-    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["credential_utxos", "epoch_params"]);
+    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["asset_info", "credential_utxos", "epoch_params"]);
     await expect(t.transfer.build("preprod", [])).rejects.toThrow("someone to pay");
   });
 
@@ -180,7 +188,7 @@ describe("transfer", () => {
     expect(max.payments[0]).toMatchObject({ to: THEIRS, minimum: null, tokens: [] });
     expect(max.leftOut).toBeUndefined();
     // Read once, and measured in the wallet: Max asks Koios nothing more than an amount does.
-    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["credential_utxos", "epoch_params"]);
+    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["asset_info", "credential_utxos", "epoch_params"]);
 
     // With the token added, it goes too, and nothing stays.
     const all = [{ ...transferPreprod.tokens[0]!, quantity: "1234560000" }];
@@ -243,7 +251,7 @@ describe("transfer", () => {
         { to: MINE, lovelace: "20000000", tokens: [] },
       ]),
     ).rejects.toThrow("these come to more than your private balance can pay");
-    expect(new Set(t.koios.calls.map((c) => c.path))).toEqual(new Set(["credential_utxos", "epoch_params"]));
+    expect(new Set(t.koios.calls.map((c) => c.path))).toEqual(new Set(["asset_info", "credential_utxos", "epoch_params"]));
   });
 
   it("explains what stops a transfer", async () => {

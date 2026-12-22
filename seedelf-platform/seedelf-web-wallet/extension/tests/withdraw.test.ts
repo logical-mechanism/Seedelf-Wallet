@@ -118,7 +118,7 @@ describe("withdraw", () => {
     expect(Math.abs(Number(summary.fee.total) - recorded)).toBeLessThan(recorded / 100);
     expect(Number(summary.fee.total)).toBe(Number(summary.fee.size) + Number(summary.fee.compute) + Number(summary.fee.scriptReference));
     expect(Number(summary.fee.scriptReference)).toBe(629 * 15);
-    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["credential_utxos", "epoch_params"]);
+    expect(t.koios.calls.map((c) => c.path).sort()).toEqual(["asset_info", "credential_utxos", "epoch_params"]);
     expect(t.collateral.asked).toHaveLength(0);
     const built = (await t.session.get<Stored>(SESSION_WITHDRAW))!;
     expect(txIdOf(Uint8Array.from(Buffer.from(built.txCbor, "hex")))).toBe(summary.txHash);

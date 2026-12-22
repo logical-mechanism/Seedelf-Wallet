@@ -830,6 +830,59 @@ pub async fn nft_utxo(
     Ok(utxos)
 }
 
+#[derive(Deserialize)]
+struct MintCount {
+    policy_id: String,
+    asset_name: String,
+    mint_cnt: u64,
+}
+
+/// The names under a policy with exactly one positive mint in chain history.
+/// Query the whole candidate set together rather than disclosing a payee.
+/// A missing or malformed history answer is an error, never permission to pay.
+pub async fn minted_once(
+    policy_id: &str,
+    names: &HashSet<String>,
+    network_flag: bool,
+) -> Result<HashSet<String>> {
+    let mut ordered: Vec<&str> = names.iter().map(String::as_str).collect();
+    ordered.sort();
+    let mut once = HashSet::new();
+    for batch in ordered.chunks(100) {
+        let body = serde_json::json!({
+            "_asset_list": batch.iter().map(|name| [policy_id, name]).collect::<Vec<_>>()
+        });
+        let rows: Vec<MintCount> = HTTP_CLIENT
+            .post(koios_url(
+                network_flag,
+                "asset_info?select=policy_id,asset_name,mint_cnt",
+            ))
+            .header("accept", "application/json")
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let mut seen = HashSet::new();
+        for row in rows {
+            if row.policy_id != policy_id
+                || !batch.contains(&row.asset_name.as_str())
+                || !seen.insert(row.asset_name.clone())
+            {
+                anyhow::bail!("Koios returned invalid Seedelf mint history");
+            }
+            if row.mint_cnt == 1 {
+                once.insert(row.asset_name);
+            }
+        }
+        if seen.len() != batch.len() {
+            anyhow::bail!("Koios omitted a Seedelf's mint history");
+        }
+    }
+    Ok(once)
+}
+
 #[derive(Debug, Deserialize, Clone, Default)]
 pub struct ResolvedDatum {
     pub datum_hash: Option<String>,

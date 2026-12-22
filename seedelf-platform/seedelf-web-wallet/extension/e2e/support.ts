@@ -270,6 +270,8 @@ export interface KoiosFake {
   mainnetTokens: Map<string, { policy_id: string; asset_name: string; fingerprint: string; decimals?: number }>;
   /** `asset_info`'s answer for each token, by `policy.name`: the recorded NFTs' metadata (chunk 20). */
   assets: Map<string, unknown[]>;
+  /** Positive mint events by policy.name for the payment-safety read. */
+  mintCounts: Map<string, number>;
   /** More DReps for `drep_info`, by ID: the account's own, once registered, say (chunk 21). */
   dreps: Map<string, Record<string, unknown>>;
   /** Every DRep's votes, for `vote_list`. */
@@ -444,6 +446,14 @@ export async function fakeKoios(context: BrowserContext, koios: KoiosFake) {
       return fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(staking[path]!(body)) });
     }
     if (path === "asset_info") {
+      if (new URL(request.url()).searchParams.get("select") === "policy_id,asset_name,mint_cnt") {
+        const rows = (body._asset_list as string[][]).map(([policy_id, asset_name]) => ({
+          policy_id,
+          asset_name,
+          mint_cnt: koios.mintCounts.get(`${policy_id}.${asset_name}`) ?? 1,
+        }));
+        return fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(rows) });
+      }
       const rows = (body._asset_list as string[][]).flatMap(([policy, name]) => koios.assets.get(`${policy}.${name}`) ?? []);
       return fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(rows) });
     }
@@ -603,6 +613,7 @@ export const test = base.extend<{
       txSpends: new Map(),
       mainnetTokens: new Map(),
       assets: new Map(nftImagesPreprod.map((r) => [`${r.policy_id}.${r.asset_name}`, r.answer])),
+      mintCounts: new Map(),
       dreps: new Map(),
       votes: [],
       strays: [],

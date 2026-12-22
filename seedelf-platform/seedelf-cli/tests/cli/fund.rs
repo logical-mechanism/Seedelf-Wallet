@@ -2,6 +2,7 @@
 //! the CIP30 signing site, so the test captures the CBOR at the web-server
 //! seam.
 
+use blstrs::Scalar;
 use serial_test::serial;
 
 use seedelf_cli::commands::fund::{FundArgs, run};
@@ -36,6 +37,75 @@ async fn fund_refuses_a_name_held_by_two_contract_outputs() {
             .to_string()
             .contains("More than one Seedelf")
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn fund_refuses_a_sole_holder_after_a_duplicate_mint() {
+    let mut scenario = Scenario::start().await;
+    // The first token has left the contract. An attacker's token is the only
+    // row visible now, while Koios's positive-mint count remains two.
+    scenario
+        .mount_credential_utxos(vec![seedelf_utxo(
+            Scalar::from(42u64),
+            2,
+            1_500_000,
+            SAMPLE_SEEDELF,
+        )])
+        .await;
+    scenario.mount_mint_count(SAMPLE_SEEDELF, 2).await;
+    let result = run(
+        FundArgs {
+            address: external_address_bech32(),
+            seedelf: SAMPLE_SEEDELF.to_string(),
+            lovelace: Some(2_000_000),
+            assets: vec![],
+        },
+        PREPROD,
+        VARIANT,
+    )
+    .await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("unique mint history")
+    );
+    assert_eq!(scenario.requests_to("/api/v1/asset_info").await, 1);
+    assert_eq!(scenario.requests_to("/api/v1/address_utxos").await, 0);
+}
+
+#[tokio::test]
+#[serial]
+async fn fund_refuses_when_mint_history_is_missing() {
+    let mut scenario = Scenario::start().await;
+    scenario
+        .mount_credential_utxos(vec![seedelf_utxo(
+            Scalar::from(42u64),
+            2,
+            1_500_000,
+            SAMPLE_SEEDELF,
+        )])
+        .await;
+    scenario.mount_missing_mint_history().await;
+    let result = run(
+        FundArgs {
+            address: external_address_bech32(),
+            seedelf: SAMPLE_SEEDELF.to_string(),
+            lovelace: Some(2_000_000),
+            assets: vec![],
+        },
+        PREPROD,
+        VARIANT,
+    )
+    .await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("omitted a Seedelf's mint history")
+    );
+    assert_eq!(scenario.requests_to("/api/v1/address_utxos").await, 0);
 }
 
 /// What `fund` hands core's selection puts first the holders of the token

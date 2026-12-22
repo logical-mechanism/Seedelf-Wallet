@@ -107,7 +107,7 @@ export function fakeIndex(tip = 200_000_000): FakeIndex {
           const name = row.assets?.find(([p, n]) => p === SEEDELF_POLICY && n.startsWith("5eed0e1f"))?.[1];
           return name ? [{ name, row }] : [];
         });
-        return Response.json({ network: "mainnet", tip: tipView, complete: true, ambiguous: [...ambiguous].sort(), names });
+        return Response.json({ network: "mainnet", tip: tipView, complete: true, mintHistoryComplete: true, ambiguous: [...ambiguous].sort(), names });
       }
       if (route === "snapshot" || route === "pool") {
         return Response.json({ network: "mainnet", tip: tipView, cursor: cursorAt(stable), ...covered, rows: unspentAsOf(rows, stable) });

@@ -56,13 +56,12 @@ async function onIndex() {
 }
 
 describe("the private index", () => {
-  it("uses Koios when the server still sends the old collision-blind names answer", async () => {
+  it("uses Koios when the server cannot certify mint history", async () => {
     const { t, index, deps, contractReads } = await onIndex();
     const fetch = async (url: string) => {
       if (!url.endsWith("/names")) return index.fetch(url);
       const answer = await (await index.fetch(url)).json() as Record<string, unknown>;
-      delete answer.complete;
-      delete answer.ambiguous;
+      delete answer.mintHistoryComplete;
       return Response.json(answer);
     };
     const view = await readContractView({
@@ -104,6 +103,30 @@ describe("the private index", () => {
     if (!name) throw new Error("the fixture has no owned Seedelf");
     index.contract.push({ row: { ...owned.row, ref: `${"ef".repeat(32)}#0` } });
     const view = await readContractView(deps, "mainnet");
+    expect(view.ambiguous).toContain(name);
+    expect(view.seedelfs[name]).toBeUndefined();
+  });
+
+  it("keeps a historically duplicated name unpayable with one live owned holder", async () => {
+    const { t, index, deps } = await onIndex();
+    const owned = index.contract.find((entry) => OURS.includes(entry.row.ref) &&
+      entry.row.assets?.some(([policy]) => policy === CONTRACT_V1.seedelfPolicyId))!;
+    const name = owned.row.assets!.find(([policy]) => policy === CONTRACT_V1.seedelfPolicyId)![1];
+    // The API's chain-history check found a second mint that is outside the
+    // contract. The current contract snapshot still has this one holder.
+    const fetch = async (url: string) => {
+      const response = await index.fetch(url);
+      if (!url.endsWith("/names")) return response;
+      const answer = await response.json() as { ambiguous: string[]; names: Array<{ name: string; row: IndexRow }> };
+      answer.ambiguous.push(name);
+      answer.names = answer.names.filter((entry) => entry.name !== name);
+      return Response.json(answer);
+    };
+    const secureIndex = privateIndexClient(
+      { koiosOnly: async () => false, parts: new DataParts(t.session, () => t.clock.now), fetch, limits: {} },
+      () => "https://data.test",
+    );
+    const view = await readContractView({ ...deps, index: secureIndex }, "mainnet");
     expect(view.ambiguous).toContain(name);
     expect(view.seedelfs[name]).toBeUndefined();
   });

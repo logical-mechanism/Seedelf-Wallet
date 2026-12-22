@@ -107,7 +107,7 @@ interface Locator {
 
 interface Kept {
   /** Old session views collapsed duplicate holders and must be read again. */
-  v: 2;
+  v: 3;
   owned: KoiosUtxo[];
   seedelfs: Record<string, Locator>;
   ambiguous: string[];
@@ -167,7 +167,7 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
     same(keys);
     return [await session.get<Kept>(key), await spentSet(session)] as const;
   });
-  const kept = saved?.v === 2 ? saved : undefined;
+  const kept = saved?.v === 3 ? saved : undefined;
   const catchUp = !full && kept !== undefined && now() - kept.fullAt < FULL_EVERY_MS;
   const after = catchUp ? Math.max(0, kept.height - OVERLAP) : undefined;
 
@@ -186,6 +186,11 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
   }))) {
     return readKoiosView(deps, network, { full: true });
   }
+  const names = new Set<string>(catchUp ? [...Object.keys(kept.seedelfs), ...kept.ambiguous] : []);
+  for (const u of rows) for (const asset of u.asset_list ?? []) {
+    if (asset.policy_id === contract.seedelfPolicyId && asset.asset_name.startsWith(SEEDELF_PREFIX)) names.add(asset.asset_name);
+  }
+  const mintedOnce = await koios.mintedOnce(contract.seedelfPolicyId, [...names]);
 
   // Which rows are ours: a batch at a time, each its own turn in the queue,
   // with the worker's other events let in between.
@@ -219,11 +224,15 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
         }
       }
     }
+    for (const name of names) if (!mintedOnce.has(name)) {
+      delete seedelfs[name];
+      ambiguous.add(name);
+    }
     for (const [name, at] of Object.entries(seedelfs)) if (spent.has(`${at.txHash}#${at.txIndex}`)) delete seedelfs[name];
     let height = catchUp ? kept.height : 0;
     for (const u of rows) height = Math.max(height, u.block_height ?? 0);
     const next: Kept = {
-      v: 2,
+      v: 3,
       owned: [...owned.values()].filter((u) => !spent.has(outpoint(u))),
       seedelfs,
       ambiguous: [...ambiguous],
@@ -442,7 +451,7 @@ async function readIndexView(deps: ScanDeps, store: PrivateStore, index: Private
       if (name) noteHolder(seedelfs, ambiguous, name, locatorOf(u));
     }
     // Kept for what reads the view without reading (keptContractView); a Koios read after it reads in full.
-    const view: Kept = { v: 2, owned, seedelfs, ambiguous: [...ambiguous], height: 0, fullAt: 0 };
+    const view: Kept = { v: 3, owned, seedelfs, ambiguous: [...ambiguous], height: 0, fullAt: 0 };
     await keep(session, key, view);
     // With this answer's spenders, for the balance reading's `arrived`: never kept.
     return { ...viewOf(view, contract), ...(ownSpends.length ? { spentBy } : {}) };
@@ -470,7 +479,7 @@ export async function keptContractView(
   contract: ContractConfig = CONTRACT_V1,
 ): Promise<ContractView | undefined> {
   const kept = await session.get<Kept>(SESSION_CONTRACT_PREFIX + network);
-  return kept?.v === 2 ? viewOf(kept, contract) : undefined;
+  return kept?.v === 3 ? viewOf(kept, contract) : undefined;
 }
 
 /**

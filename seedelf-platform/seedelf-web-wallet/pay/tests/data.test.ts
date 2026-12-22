@@ -32,7 +32,7 @@ describe("the page's server", () => {
   });
 
   it("is read with GETs a browser sends without a preflight, carrying nothing but the network", async () => {
-    const asked = answering(200, { network: "preprod", tip: { slot: 7, hash: "ab", time: 9 }, complete: true, ambiguous: [], names: NAMES.names });
+    const asked = answering(200, { network: "preprod", tip: { slot: 7, hash: "ab", time: 9 }, complete: true, mintHistoryComplete: true, ambiguous: [], names: NAMES.names });
     const names = await seedelfNames("preprod");
     expect(asked).toEqual([
       {
@@ -51,6 +51,10 @@ describe("the page's server", () => {
     answering(200, { network: "mainnet", tip: { slot: 7, hash: "ab", time: 9 }, names: [] });
     await expect(seedelfNames("preprod")).rejects.toBeInstanceOf(ServerDown);
     answering(200, { network: "preprod", tip: { slot: 7, hash: "ab", time: 9 }, names: NAMES.names });
+    await expect(seedelfNames("preprod")).rejects.toBeInstanceOf(ServerDown);
+    // An older API may know only current holders. It cannot certify a name
+    // whose first holder has left after a duplicate mint.
+    answering(200, { network: "preprod", tip: { slot: 7, hash: "ab", time: 9 }, complete: true, ambiguous: [], names: NAMES.names });
     await expect(seedelfNames("preprod")).rejects.toBeInstanceOf(ServerDown);
     answering(200, { error: "no" });
     await expect(protocolParams("preprod")).rejects.toBeInstanceOf(ServerDown);

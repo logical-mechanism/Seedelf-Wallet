@@ -131,6 +131,47 @@ describe("the contract scan", () => {
     await expect(t.transfer.lookup("preprod", name)).rejects.toThrow("More than one Seedelf");
     await expect(t.send.build("preprod", [{ to: name, lovelace: "5000000", tokens: [] }])).rejects.toThrow("More than one Seedelf");
   });
+
+  it("refuses the remaining holder after a duplicate was minted and the first holder left", async () => {
+    const t = await unlocked();
+    const name = transferPreprod.to;
+    const first = koiosPreprod.contract_utxos.find((u) => u.asset_list?.some((a) => a.asset_name === name))!;
+    const policy = first.asset_list!.find((a) => a.asset_name === name)!.policy_id;
+    // Only the second token is now at the contract. Current-holder counting
+    // alone would incorrectly treat this row as a safe payment recipient.
+    t.koios.spent.add(outpoint(first));
+    t.koios.added.push({ ...first, tx_hash: "ef".repeat(32), inline_datum: ownedUtxos[2]!.inline_datum });
+    t.koios.mintCounts.set(`${policy}.${name}`, 2);
+    const view = await readContractView(t.deps, "preprod");
+    expect(view.ambiguous).toContain(name);
+    expect(view.seedelfs[name]).toBeUndefined();
+    await expect(t.transfer.lookup("preprod", name)).rejects.toThrow("More than one Seedelf");
+  });
+
+  it("refuses a payment when Koios omits the mint history", async () => {
+    const t = await unlocked();
+    const name = transferPreprod.to;
+    const asset = koiosPreprod.contract_utxos.flatMap((u) => u.asset_list ?? []).find((a) => a.asset_name === name)!;
+    t.koios.missingMintHistory.add(`${asset.policy_id}.${name}`);
+    await expect(readContractView(t.deps, "preprod")).rejects.toThrow("omitted a Seedelf's mint history");
+  });
+
+  it("revokes a kept payee when a second mint appears outside the contract", async () => {
+    const t = await unlocked();
+    const name = transferPreprod.to;
+    const asset = koiosPreprod.contract_utxos.flatMap((u) => u.asset_list ?? []).find((a) => a.asset_name === name)!;
+    const first = await readContractView(t.deps, "preprod");
+    expect(first.seedelfs[name]).toBeDefined();
+
+    // The contract UTxOs have not changed, so a catch-up read alone would
+    // reuse the old payee. Mint history must invalidate that kept locator.
+    t.koios.mintCounts.set(`${asset.policy_id}.${name}`, 2);
+    t.clock.now += 60_000;
+    const view = await readContractView(t.deps, "preprod");
+    expect(view.ambiguous).toContain(name);
+    expect(view.seedelfs[name]).toBeUndefined();
+    await expect(t.transfer.lookup("preprod", name)).rejects.toThrow("More than one Seedelf");
+  });
 });
 
 describe("the contract scan at scale", () => {
