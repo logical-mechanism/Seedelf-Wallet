@@ -58,7 +58,7 @@ The first makes the version's PR branch, `cli/<version>`, from `main` as GitHub 
 
 ```bash
 # set the version being released
-version="0.9.0"
+version="0.10.0"
 # a branch from main as GitHub has it; Cargo.lock is tracked, and CI builds with --locked, so it moves too; no tag
 git switch main && git pull --ff-only && git switch -c "cli/${version}" &&
 sed -i '0,/^version = ".*"/s//version = "'${version}'"/' seedelf-contracts/aiken.toml &&
@@ -79,7 +79,7 @@ The second, once that PR is merged, tags `main`'s tip and pushes the tag, which 
 
 ```bash
 # the version's PR merged: tag main's tip
-version="0.9.0"
+version="0.10.0"
 git switch main && git pull --ff-only &&
 grep -m1 '^version = ' seedelf-platform/Cargo.toml | grep -qx "version = \"${version}\"" &&
 git tag "${version}" && git push origin "${version}" ||
@@ -115,7 +115,7 @@ Version 1 of the contracts (variant 1 in `seedelf-core` and the CLI's `--variant
 To redo a release, delete its tag locally and on GitHub, and its release on the Releases page, draft or not, since each run of `sign-and-publish` makes a new draft. Then run the second command of *Making a release* again. A version already published to crates.io can't be published again.
 
 ```bash
-version="0.9.0"
+version="0.10.0"
 git tag -d ${version}
 git push origin --delete ${version}
 ```

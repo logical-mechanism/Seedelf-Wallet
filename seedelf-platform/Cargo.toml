@@ -13,14 +13,14 @@ members = [
 
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 
 
 [workspace.dependencies]
-seedelf-core = "0.9.0"
-seedelf-crypto = "0.9.0"
-seedelf-display = "0.9.0"
-seedelf-koios = "0.9.0"
+seedelf-core = "0.10.0"
+seedelf-crypto = "0.10.0"
+seedelf-display = "0.10.0"
+seedelf-koios = "0.10.0"
 
 
 [patch.crates-io]
