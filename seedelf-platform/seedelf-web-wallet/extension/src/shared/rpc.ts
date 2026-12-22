@@ -487,6 +487,8 @@ export interface MessagingThread {
 
 /** One of the user's seedelfs: a named token in a UTxO the wallet owns. */
 export interface SeedelfInfo {
+  /** The exact deposit on this card (txhash#index). Two deposits can have the same name. */
+  outpoint: string;
   /** The full token name, hex. */
   assetName: string;
   /** The personal tag, when it reads as text. */
@@ -3209,7 +3211,7 @@ export interface Requests {
   /** Submits the withdrawal built last, if its hash matches, once giveme.my has witnessed it. */
   "withdraw-submit": { payload: { txHash: string }; result: PendingTx };
   /** Builds the removal of one of this wallet's seedelfs without sending it. */
-  "remove-build": { payload: { name: string; to: RemoveTo }; result: RemoveSummary };
+  "remove-build": { payload: { name: string; outpoint: string; to: RemoveTo }; result: RemoveSummary };
   /** Submits the removal built last, if its hash matches, once giveme.my has witnessed it. */
   "remove-submit": { payload: { txHash: string }; result: PendingTx };
   /** Builds and signs a payment from the Cardano account to one or more recipients without submitting it: each an address, a `$handle`, or someone's seedelf by its full name. `lovelace` as for a move-in. */

@@ -36,6 +36,7 @@ import { builtUtxos } from "./incoming";
 import { forgetRegisters } from "./minted-by";
 import { reviewParts, sendParts } from "./parts";
 import { settleMaybeSent } from "./pending";
+import { outpoint } from "./spent";
 import { privateShort, privateShortOf, tooMany } from "./short";
 import {
   carried,
@@ -199,6 +200,7 @@ export class WithdrawService {
     network: NetworkName,
     name: string,
     to: RemoveTo,
+    deposit?: string,
     progress?: (stage: BuildStage) => void,
   ): Promise<RemoveSummary> {
     const { wasm, wallet } = this.deps;
@@ -211,11 +213,19 @@ export class WithdrawService {
     // Under giveme.my's collateral, or the account's where Settings has it (chunk 58).
     const own = await privateCollateral(this.deps, network);
     const { view, params } = await readContract(this.deps, network);
-    // Payment lookup refuses duplicates; Remove selects this wallet's own
-    // holder so another holder cannot stop the owner retiring a v1 name.
-    const utxo = view.owned.find((u) => u.asset_list?.some((a) =>
-      a.policy_id === CONTRACT_V1.seedelfPolicyId && a.asset_name === seedelf)) ?? view.seedelfs[seedelf];
-    if (!utxo) throw new Error(t("worker.seedelf.notFoundMaybeRemoved", { network }));
+    // Remove burns the first Seedelf on a deposit, the one on its card.
+    // Another owned deposit can hold a copy of the requested name beside
+    // a different Seedelf. Never burn that deposit's first name instead.
+    const policy = (this.deps.contract ?? CONTRACT_V1).seedelfPolicyId;
+    const cards = view.owned.filter((u) => seedelfTokenOf(u, policy) === seedelf);
+    // A stale card must never switch to another deposit with the same name.
+    // Older requests without a reference can only identify a single card.
+    const utxo = deposit !== undefined
+      ? cards.find((u) => outpoint(u) === deposit)
+      : cards.length > 1 ? undefined : cards[0] ?? view.seedelfs[seedelf];
+    if (!utxo || seedelfTokenOf(utxo, policy) !== seedelf) {
+      throw new Error(t("worker.seedelf.notFoundMaybeRemoved", { network }));
+    }
     const request = await wallet.withKeys((keys) => ({
       network,
       params,
@@ -230,6 +240,7 @@ export class WithdrawService {
       },
     );
     const { txCbor, seed, inputs: _inputs, to: _to, ...rest } = finished;
+    if (finished.name !== seedelf) throw new Error(t("worker.seedelf.notFoundMaybeRemoved", { network }));
     // What sat with the Seedelf comes back in the units its UTxO gives it (Koios's decimals), for a token off the
     // wallet's list too: WebAssembly's token lists carry none, and the review showed one in raw units, 10^6 times what
     // the UTxOs screen and Home show (chunk 51, r2sign#3). The wallet's list still comes first (ui/tokens.ts).
@@ -242,7 +253,6 @@ export class WithdrawService {
     // An older deposit can hold several Seedelfs. Remove burns the first. Back at the contract, each remaining
     // Seedelf still locks its output's ADA, sometimes all of it. Read the outputs Home will leave out of the
     // balance (balances.ts spendableOwned), including any ADA too little for an output of its own.
-    const policy = (this.deps.contract ?? CONTRACT_V1).seedelfPolicyId;
     if (to === "seedelf" && tokens.some((t) => t.policyId === policy)) {
       const locked = sumValue(builtUtxos(wasm, txCbor).filter((u) => seedelfTokenOf(u, policy)));
       summary.stillLocked = { lovelace: locked.lovelace.toString(), tokens: locked.tokens };

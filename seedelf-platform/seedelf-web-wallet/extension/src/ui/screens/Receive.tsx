@@ -188,7 +188,7 @@ export function ReceiveSeedelf({
           callout below says payments to it aren't tied to anything (the copy-trim pass, 2026-10-06). */}
       <ul className="receive-cards" data-testid="seedelfs" aria-label={t("receive.seedelfs.title")}>
         {seedelfs.map((s) => (
-          <SeedelfCard key={s.assetName} seedelf={s} only={seedelfs.length === 1} onRemove={onRemove} removeTitle={removeTitle} />
+          <SeedelfCard key={s.outpoint} seedelf={s} only={seedelfs.length === 1} onRemove={onRemove} removeTitle={removeTitle} />
         ))}
       </ul>
       <Callout tone="privacy">{t("receive.privacy.seedelfName")}</Callout>

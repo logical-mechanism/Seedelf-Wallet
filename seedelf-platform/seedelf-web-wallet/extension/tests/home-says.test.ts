@@ -76,7 +76,7 @@ function reading({
       lovelace: privateAda,
       tokens: [],
       utxos: privateUtxos,
-      seedelfs: Array.from({ length: seedelfs }, () => seedelf),
+      seedelfs: Array.from({ length: seedelfs }, (_, i) => ({ ...seedelf, outpoint: `${"aa".repeat(32)}#${i}` })),
       locked: none,
     },
     cardano: {

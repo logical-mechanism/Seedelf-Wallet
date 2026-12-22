@@ -221,7 +221,7 @@ export function RemoveSeedelf({
     setError(undefined);
     // A refusal stays, its foot saying it's building, until the new review is in (chunk 23's second review, PY-1).
     try {
-      setSummary(await call("remove-build", { name: seedelf.assetName, to }));
+      setSummary(await call("remove-build", { name: seedelf.assetName, outpoint: seedelf.outpoint, to }));
       stale.built();
     } catch (err) {
       setError((err as Error).message);
