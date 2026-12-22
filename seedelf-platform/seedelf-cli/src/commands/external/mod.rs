@@ -7,7 +7,7 @@ pub mod sweep;
 pub(crate) enum ExternalCommands {
     /// View external wallet balances
     Balance,
-    /// Sweep all external UTxOs into the wallet
+    /// Sweep what fits into the wallet. Review any ADA Handles before signing.
     Sweep,
 }
 

@@ -521,9 +521,15 @@ async fn sweep_to_the_contract_by_handle_in_a_child_process() {
 #[test]
 #[serial]
 fn sweep_pays_the_contract_by_handle_as_by_address() {
-    let (stdout, stderr) = run_child(
+    let (stdout, stderr) = run_child_with_input(
         "sweep::sweep_to_the_contract_by_handle_in_a_child_process",
         std::time::Duration::from_secs(120),
+        "yes\nyes\nyes\n",
+    );
+    assert_eq!(
+        stderr.matches("Anyone can spend this payment").count(),
+        TO_THE_CONTRACT.len(),
+        "{stderr}"
     );
     let seen: Vec<(&str, Option<String>, Option<String>, bool)> = TO_THE_CONTRACT
         .into_iter()
@@ -556,6 +562,22 @@ fn sweep_pays_the_contract_by_handle_as_by_address() {
         TO_THE_CONTRACT.map(sent).to_vec(),
         "each way: sent, 2 ADA paid with no datum, the warning printed\n{stdout}\n{stderr}"
     );
+}
+
+#[test]
+#[serial]
+fn sweep_to_the_contract_needs_consent_even_by_handle_or_with_a_stake_key() {
+    let (stdout, stderr) = run_child(
+        "sweep::sweep_to_the_contract_by_handle_in_a_child_process",
+        std::time::Duration::from_secs(120),
+    );
+    for case in TO_THE_CONTRACT {
+        assert!(
+            stdout.contains(&format!("OUTCOME {case}: error: Cancelled.")),
+            "{stdout}\n{stderr}"
+        );
+        assert!(stdout.contains(&format!("PAID {case}: []")), "{stdout}");
+    }
 }
 
 /// A key address whose stake part is a script (`addr_test1y…`) is an

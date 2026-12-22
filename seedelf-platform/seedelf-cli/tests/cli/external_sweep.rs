@@ -6,6 +6,67 @@ use serial_test::serial;
 
 use crate::harness::*;
 
+const HANDLE_SWEEP: &str = "external_sweep::review_handles_in_a_child_process";
+
+#[tokio::test]
+#[serial]
+async fn review_handles_in_a_child_process() {
+    if !is_child(HANDLE_SWEEP) {
+        return;
+    }
+    let mut scenario = Scenario::start().await;
+    let now = dapp_address_for(scenario.scalar).to_bech32().unwrap();
+    let old = legacy_dapp_address_for(scenario.scalar)
+        .to_bech32()
+        .unwrap();
+    let policy = seedelf_core::constants::ADA_HANDLE_POLICY_ID.to_string();
+    let first = (policy.clone(), hex::encode("alice"), 1);
+    let second = (policy, format!("000de140{}", hex::encode("bob")), 1);
+    scenario
+        .mount_address_utxos_for(
+            &[now.clone(), old.clone()],
+            vec![
+                address_utxo(&now, 1, 8_000_000, std::slice::from_ref(&first)),
+                address_utxo(&old, 2, 8_000_000, std::slice::from_ref(&second)),
+            ],
+        )
+        .await;
+    scenario.mount_submit().await;
+    let result = seedelf_cli::commands::external::sweep::run(PREPROD, VARIANT).await;
+    if let Err(e) = result {
+        assert_eq!(scenario.requests_to("/api/v1/submittx").await, 0);
+        println!("STOPPED: {e}");
+        return;
+    }
+    let tx = decode_tx(&scenario.submitted_cbor().await);
+    assert_sound_transaction(&tx, &scenario, &recorded_params());
+    assert_eq!(tx.inputs.len(), 2);
+    let outputs = tx.outputs_to(&wallet_address());
+    assert_eq!(outputs.len(), 1);
+    assert!(outputs[0].has_datum);
+    for (policy, name, qty) in [first, second] {
+        assert_eq!(outputs[0].assets.get(&(policy, name)), Some(&qty));
+    }
+    println!("REVIEWED AND SENT");
+}
+
+#[test]
+#[serial]
+fn external_sweep_reviews_both_addresses_before_signing() {
+    for answer in ["", "\n", "no\n", "yes\n"] {
+        let (out, err) =
+            run_child_with_input(HANDLE_SWEEP, std::time::Duration::from_secs(30), answer);
+        assert!(err.contains("$alice, $bob"), "{out}\n{err}");
+        assert_eq!(err.matches("Type yes").count(), 1);
+        if answer == "yes\n" {
+            assert!(out.contains("REVIEWED AND SENT"), "{out}\n{err}");
+        } else {
+            assert!(out.contains("STOPPED: Cancelled."), "{out}\n{err}");
+            assert!(!out.contains("Tx Cbor:"));
+        }
+    }
+}
+
 /// A sweep of a pure-ADA UTxO plus a token-bearing UTxO must conserve value
 /// and write a single owned, valid-`Register` change output to the contract.
 #[tokio::test]

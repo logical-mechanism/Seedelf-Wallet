@@ -296,6 +296,7 @@ pub async fn run(args: FundArgs, network_flag: bool, variant: u64) -> Result<()>
         tx_fee.to_string().bright_white()
     );
 
+    super::review::Handles::sent(selected_tokens.items.iter()).confirm_deposit()?;
     println!("\nTx Cbor: {}", tx_cbor.clone().white());
 
     // inject the tx cbor into the local webserver to prompt the wallet; it

@@ -97,8 +97,7 @@ pub async fn run(args: SweepArgs, network_flag: bool, variant: u64) -> Result<()
         bail!("ADA Handle cannot be empty");
     }
 
-    // A handle's address is paid as one given with -a is: a script's, the
-    // Seedelf contract's included, after the warning below (chunk 51, cli#2).
+    let via_handle = args.ada_handle.is_some();
     let outbound_address: String = if let Some(addr) = args.address {
         addr
     } else {
@@ -146,7 +145,11 @@ pub async fn run(args: SweepArgs, network_flag: bool, variant: u64) -> Result<()
     if !build::is_payable_address(&addr, network_flag) {
         bail!("Supplied Address Is Incorrect");
     }
-    super::warn_if_a_script(&addr);
+    super::review::destination(
+        &addr,
+        chain.config.contract.wallet_contract_hash,
+        via_handle,
+    )?;
 
     // proves the inputs, and re-randomizes the change
     let scalar: Scalar = setup::unlock_wallet_interactive();
