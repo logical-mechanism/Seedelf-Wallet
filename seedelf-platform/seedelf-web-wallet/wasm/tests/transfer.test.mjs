@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { CardanoAccount, Network, SeedelfKey, buildTransfer, signScriptSpend, signScriptSpendOwn } from "./wasm.mjs";
+import { CardanoAccount, Network, SeedelfKey, buildTransfer, buildTransferParts, signScriptSpend, signScriptSpendOwn } from "./wasm.mjs";
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url)));
 const phrase = json("../../../seedelf-crypto/tests/vectors/cardano_account.json").vectors.find(
@@ -45,6 +45,37 @@ test("builds a transfer, measured in the wallet, and prepares it for signing", (
     () => signScriptSpend(key, JSON.stringify({ txCbor: final.txCbor, seed: final.seed, collateral: recorded.collateral.answer })),
     (e) => /isn't its signature/.test(e.message) && !/Transaction Fails Validation/.test(e.message),
   );
+  key.free();
+});
+
+test("a fragmented token balance pays one Seedelf in one part and returns every token on the chosen input", () => {
+  const key = SeedelfKey.fromPhrase(phrase, 0);
+  // Separate 15 ADA receipts, each holding 54 distinct tokens. Only the
+  // selected receipt needs change, in three outputs of at most 20 kinds.
+  const coins = Array.from({ length: 67 }, (_, i) => ({
+    ...owned[0],
+    tx_hash: (i + 1).toString(16).padStart(2, "0").repeat(32),
+    value: "15000000",
+    asset_list: Array.from({ length: 54 }, (_, j) => ({
+      ...owned[1].asset_list[0],
+      asset_name: [i, j].map((n) => n.toString(16).padStart(4, "0")).join(""),
+      decimals: 0,
+      quantity: "1",
+      fingerprint: "",
+    })),
+  }));
+  const classes = Object.fromEntries(coins.map((u) => [
+    `${u.tx_hash}#${u.tx_index}`, { id: `received:${u.tx_hash}`, origin: "received" },
+  ]));
+  const send = { ...paying({ lovelace: "2000000", tokens: [] }), utxos: coins, classes };
+  const { parts } = JSON.parse(buildTransferParts(key, JSON.stringify(send)));
+  assert.equal(parts.length, 1);
+  const [part] = parts;
+  assert.deepEqual(part.inputs, [{ txHash: coins[0].tx_hash, txIndex: 0 }]);
+  assert.deepEqual(part.classesMixed, []);
+  assert.equal(part.changeTokens, 54);
+  assert.equal(part.changeOutputs, 3);
+  assert.equal(Number(part.changeLovelace) + Number(part.fee.total) + 2_000_000, 15_000_000);
   key.free();
 });
 

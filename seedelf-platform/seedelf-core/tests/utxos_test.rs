@@ -335,6 +335,47 @@ fn outpoints(utxos: &[UtxoResponse]) -> Vec<String> {
 }
 
 #[test]
+fn fitting_rejects_a_whole_row_and_merges_repeated_names_in_input_order() {
+    let rows = [
+        token_utxo(1, 5_000_000, &[(PID_NEEDED, "ff", 7), (PID_EXTRA, "aa", 1)]),
+        token_utxo(
+            2,
+            4_000_000,
+            &[
+                (PID_NEEDED, "FF", u64::MAX - 1),
+                (PID_NEEDED, "ff", 1),
+                (PID_EXTRA, "00", 23),
+            ],
+        ),
+        token_utxo(3, 3_000_000, &[(PID_EXTRA, "00", 1), (PID_NEEDED, "ff", 1)]),
+        token_utxo(4, 2_000_000, &[(PID_EXTRA, "00", 1)]),
+    ];
+    // Row 1 overflows only on its last token. Its first token must still
+    // have room for row 2, which names it twice. Row 3 must leave no trace.
+    let base = Assets {
+        items: vec![Asset::new(PID_EXTRA.into(), "aa".into(), u64::MAX).unwrap()],
+    };
+    let (taken, left) = utxos::fitting(&rows, &base, |_| false).unwrap();
+    assert_eq!(outpoints(&taken), ["02", "04"]);
+    assert_eq!(outpoints(&left), ["01", "03"]);
+    let (lovelace, tokens) = utxos::assets_of(taken).unwrap();
+    assert_eq!(lovelace, 6_000_000);
+    assert_eq!(
+        tokens.items,
+        [
+            Asset::new(PID_NEEDED.into(), "ff".into(), u64::MAX).unwrap(),
+            Asset::new(PID_EXTRA.into(), "00".into(), 24).unwrap(),
+        ]
+    );
+    let bad = token_utxo(
+        5,
+        2_000_000,
+        &[(PID_EXTRA, "aa", u64::MAX), (PID_EXTRA, "AA", 1)],
+    );
+    assert!(utxos::fitting(&[bad], &base, |_| false).is_err());
+}
+
+#[test]
 fn fitting_leaves_out_what_would_push_a_token_past_a_u64() {
     let rows = vec![
         token_utxo(0x01, 1_500_000, &[(PID_EXTRA, "aa", JUNK)]),

@@ -11,6 +11,7 @@ use seedelf_koios::koios::{
     credential_utxos, extract_bytes_with_logging,
 };
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 pub async fn get_credential_utxos(
     wallet_contract_hash: [u8; 28],
@@ -453,30 +454,30 @@ pub fn assets_of(utxos: Vec<UtxoResponse>) -> Result<(u64, Assets)> {
     let mut found_assets: Assets = Assets::new();
     let mut current_lovelace_sum: u64 = 0;
 
-    for utxo in utxos.clone() {
-        let value: u64 = string_to_u64(utxo.value.clone()).context("Invalid UTxO Value")?;
+    for utxo in utxos {
+        let value = string_to_u64(utxo.value).context("Invalid UTxO Value")?;
         current_lovelace_sum = current_lovelace_sum
             .checked_add(value)
             .context("Lovelace sum overflow")?;
 
-        if let Some(assets) = utxo.clone().asset_list
-            && !assets.is_empty()
-        {
-            let mut utxo_assets: Assets = Assets::new();
-
-            for token in assets.clone() {
-                let new_asset = Asset::new(
-                    token.policy_id,
-                    token.asset_name,
-                    string_to_u64(token.quantity).context("Invalid Token Quantity")?,
-                )
-                .context("Fail To Construct Asset")?;
-                utxo_assets = utxo_assets.add(new_asset).context("Can't Add Assets")?;
+        let mut row = Assets::new();
+        for token in utxo.asset_list.into_iter().flatten() {
+            let asset = Asset::new(
+                token.policy_id,
+                token.asset_name,
+                string_to_u64(token.quantity).context("Invalid Token Quantity")?,
+            )
+            .context("Fail To Construct Asset")?;
+            row.add_in_place(asset).context("Can't Add Assets")?;
+        }
+        if found_assets.is_empty() {
+            found_assets = row;
+        } else {
+            for asset in row.items {
+                found_assets
+                    .add_in_place(asset)
+                    .context("Can't Merge Assets")?;
             }
-
-            found_assets = found_assets
-                .merge(utxo_assets.clone())
-                .context("Can't Merge Assets")?;
         }
     }
     Ok((current_lovelace_sum, found_assets))
@@ -531,6 +532,26 @@ pub fn fitting(
     base: &Assets,
     first: impl Fn(&UtxoResponse) -> bool,
 ) -> Result<(Vec<UtxoResponse>, Vec<UtxoResponse>)> {
+    let values = fitting_values(utxos, base, first)?;
+    let mut taken = Vec::new();
+    let mut left = Vec::new();
+    for (u, value) in utxos.iter().zip(values) {
+        if value.is_some() {
+            taken.push(u.clone());
+        } else {
+            left.push(u.clone());
+        }
+    }
+    Ok((taken, left))
+}
+
+/// The values read by [`fitting`], in input order. Private selection also uses
+/// them to price each row's change. A row that didn't fit has no value here.
+pub(crate) fn fitting_values(
+    utxos: &[UtxoResponse],
+    base: &Assets,
+    first: impl Fn(&UtxoResponse) -> bool,
+) -> Result<Vec<Option<(u64, Assets)>>> {
     let mut order: Vec<(usize, &UtxoResponse, u64, Assets)> = utxos
         .iter()
         .enumerate()
@@ -554,19 +575,38 @@ pub fn fitting(
                 .then_with(|| (&a.tx_hash, a.tx_index).cmp(&(&b.tx_hash, b.tx_index)))
         },
     );
-    let mut total = base.clone();
+    // Only the totals matter here. Rebuilding the entire accumulated token
+    // list for every new token makes a fragmented wallet quadratic in copies.
+    let mut total = BTreeMap::new();
+    for a in &base.items {
+        total
+            .entry((a.policy_id, a.token_name.as_slice()))
+            .or_insert(a.amount);
+    }
     let mut fits = vec![false; utxos.len()];
-    for (i, _, _, tokens) in order {
-        if let std::result::Result::Ok(more) = total.merge(tokens) {
-            total = more;
-            fits[i] = true;
+    let mut updates = Vec::new();
+    'row: for (i, _, _, tokens) in &order {
+        updates.clear();
+        // assets_of has combined duplicates in this row. Commit its additions
+        // together so an overflow on the last token leaves every total intact.
+        for a in &tokens.items {
+            let key = (a.policy_id, a.token_name.as_slice());
+            let held = total.get(&key).copied().unwrap_or(0);
+            let Some(amount) = held.checked_add(a.amount) else {
+                continue 'row;
+            };
+            updates.push((key, amount));
+        }
+        total.extend(updates.drain(..));
+        fits[*i] = true;
+    }
+    let mut values = vec![None; utxos.len()];
+    for (i, _, lovelace, tokens) in order {
+        if fits[i] {
+            values[i] = Some((lovelace, tokens));
         }
     }
-    let (taken, left): (Vec<_>, Vec<_>) = utxos.iter().zip(fits).partition(|(_, fits)| *fits);
-    Ok((
-        taken.into_iter().map(|(u, _)| u.clone()).collect(),
-        left.into_iter().map(|(u, _)| u.clone()).collect(),
-    ))
+    Ok(values)
 }
 
 /// The Seedelfs at the contract ([`at_wallet_contract`]) whose names contain
