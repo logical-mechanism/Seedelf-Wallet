@@ -42,6 +42,10 @@ Promises the repo has already made, by the IDs the code and the docs cite (O1 to
 - ⬜ **O6, chunk 21 by hand:** retiring a DRep live (which confirms the ledger drops delegations to a retired DRep), a profile update live, and GovTool over CIP-95. The owner's.
 - ⬜ **O9, tell Lovejoin what we found:** its configs swap Seedelf's preprod and mainnet reference UTxOs, its mainnet `mix_script_hash` is null, and its withdraw to the Seedelf contract writes no datum, so anyone can take that box. Outward-facing, so the owner's.
 
+## Release checks
+
+- ⬜ **Refresh Receive after a confirmed mint in the live preprod test** ([1.11.5](plans/release-records.md#1115)). If the card is missing, retry the balance read a limited number of times, report any read error and keep the confirmed transaction hash so the run can resume without minting again.
+
 ## Network privacy
 
 - ❓ **Tor inside the wallet: parked** (the owner, 2026-10-27: "I want to approach this the right way"). tor-js has no Snowflake, so a browser needs a gateway, and a gateway of ours would see both ends. The spike's findings and the cheaper routes (bring your own Tor, split who sees what, Nym's mixFetch) are in the archive's *Kept in mind*.
