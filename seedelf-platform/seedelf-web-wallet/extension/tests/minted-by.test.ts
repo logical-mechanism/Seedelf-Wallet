@@ -325,6 +325,7 @@ describe("a Seedelf a stranger minted under the user's register (chunk 51, e6#1)
 
 describe("Remove a Seedelf", () => {
   const info = (paidBy?: SeedelfInfo["paidBy"]): SeedelfInfo => ({
+    outpoint: `${seedelfUtxo.tx_hash}#${seedelfUtxo.tx_index}`,
     assetName: SEEDELF,
     label: "web-wallet",
     lovelace: "1500000",

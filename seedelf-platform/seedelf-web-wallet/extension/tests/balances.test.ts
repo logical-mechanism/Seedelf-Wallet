@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { SESSION_ACCOUNT_ADDRESSES_PREFIX } from "../src/background/activity";
 import { SESSION_ACCOUNT_UTXOS_PREFIX, TOO_LARGE } from "../src/background/coin-control";
 import type { KoiosUtxo } from "../src/background/koios";
+import { outpoint } from "../src/background/spent";
 import { SESSION_BALANCES_PREFIX } from "../src/background/wallet";
 import { preprodAddress } from "./fixtures/bech32";
 import { koiosPreprod, loadTestWasm, ownedUtxos, testBalances, vectors } from "./fakes";
@@ -38,7 +39,7 @@ describe("balances", () => {
           fingerprint: "asset1synthetictusdm",
         },
       ],
-      seedelfs: [{ assetName: ownedUtxos[2]!.asset_list![0]!.asset_name, label: "web-wallet", lovelace: "1500000" }],
+      seedelfs: [{ outpoint: outpoint(ownedUtxos[2]!), assetName: ownedUtxos[2]!.asset_list![0]!.asset_name, label: "web-wallet", lovelace: "1500000" }],
       locked: { lovelace: "0", tokens: [], utxos: 0 },
     });
 

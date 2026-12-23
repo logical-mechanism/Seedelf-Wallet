@@ -76,7 +76,7 @@ pub const KOIOS_BUDGET: u32 = Budget::DEFAULT.names + Budget::DEFAULT.params;
 /// left idle can't be spent in its last hour.
 ///
 /// A names read is the tip, a request per page of the contract and one mint
-/// history request per 100 names, so
+/// history request per 39 names, so
 /// [`Times::DEFAULT`]'s keeping alone would make 1,400 and more a day were
 /// the names asked for all day long. Paced, a read waits its turn while the
 /// kept answer is sent, so steady use, or a script's, slows the reads and
@@ -126,6 +126,9 @@ const PAGE: usize = 1000;
 
 /// The most pages the contract is read in: more rows than this is refused.
 const MAX_PAGES: usize = 20;
+
+/// 17 bytes of JSON plus 128 per policy and full name. A 40th exceeds Koios's 5,120 bytes.
+const NAMES_PER_REQUEST: usize = 39;
 
 /// One names read cannot consume the relay's share of Koios's public tier.
 /// A larger contract needs a different source before it can serve pay links.
@@ -269,8 +272,8 @@ impl Times {
     /// The names an hour and a half. Their limit is the tip they carry: a
     /// payment built on a tip that old still has about half an hour to land
     /// (the page's `VALID_FOR_SECONDS`, two hours past the tip). And the
-    /// pacing spaces the reads of a contract of `MAX_PAGES` pages about an
-    /// hour apart (preprod's is one page, read about every six minutes).
+    /// pacing spaces reads of one page and two history batches about 12
+    /// minutes apart. A read taking over 30 requests can outlast this limit.
     ///
     /// The parameters half a day. They carry no tip, and an epoch is five
     /// days. Sent only as long as the names, a read that failed for an hour
@@ -374,11 +377,11 @@ impl Preprod {
                 let mut names: Vec<String> = seedelf_names(&rows).into_iter().collect();
                 names.sort();
                 ensure!(
-                    names.len() <= MAX_HISTORY_BATCHES * 100,
+                    names.len() <= MAX_HISTORY_BATCHES * NAMES_PER_REQUEST,
                     "too many Seedelf names for the preprod pay-page budget"
                 );
                 let mut counts = HashMap::new();
-                for batch in names.chunks(100) {
+                for batch in names.chunks(NAMES_PER_REQUEST) {
                     let body = serde_json::to_vec(&serde_json::json!({
                         "_asset_list": batch.iter().map(|name| [crate::constants::SEEDELF_POLICY, name]).collect::<Vec<_>>()
                     }))?;
@@ -473,7 +476,7 @@ impl Preprod {
     /// turn and none is due yet ([`due`], [`NotDue`]). The pacing never
     /// passes a share, nor saves up more turns than its burst. A page of a
     /// names read once begun is the one request that doesn't wait its turn:
-    /// counted with the names, [`MAX_PAGES`] of them at most to a read.
+    /// counted with the names, including the mint history batches.
     fn spend(&self, turn: Turn, now: i64) -> anyhow::Result<()> {
         let mut koios = self.koios.lock().expect("koios lock");
         if let Some(until) = koios.resting_until {
@@ -924,24 +927,19 @@ mod tests {
     // hours, and the page answered 503 until midnight.
     #[test]
     fn asked_for_all_day_the_budget_lasts_the_day() {
-        // Preprod's contract, one page: the tip and the page. Nearly all of
-        // the names' share is used, and a kept answer is never seven minutes
-        // old: about six between reads.
-        let one = asked_all_day(30, 2, false);
-        assert!((530..=541).contains(&one.names), "{}", one.names);
+        // The tip, one page and two history batches (58 names).
+        let one = asked_all_day(30, 4, false);
+        assert!((530..=543).contains(&one.names), "{}", one.names);
         assert_eq!(one.params, 48);
-        assert!(one.oldest <= 7 * 60, "{}", one.oldest);
-        // The most pages a read takes: the day passes the share by one
-        // read's pages at most, and the kept answer is still inside what's
-        // sent stale, with a quarter of an hour to spare.
-        let most = MAX_PAGES as u32 + 1;
+        assert!(one.oldest <= 13 * 60, "{}", one.oldest);
+        // Even with the maximum history batches, a one-page contract fits
+        // the stale window. At both limits together the budget still holds,
+        // but the server must refuse expired answers between reads.
+        let batches = asked_all_day(30, MAX_HISTORY_BATCHES as u32 + 2, false);
+        assert!(batches.oldest + 15 * 60 < Times::DEFAULT.stale.as_secs() as i64);
+        let most = (MAX_PAGES + MAX_HISTORY_BATCHES) as u32 + 1;
         let many = asked_all_day(30, most, false);
         assert!(many.names < Budget::DEFAULT.names + most, "{}", many.names);
-        assert!(
-            many.oldest + 15 * 60 < Times::DEFAULT.stale.as_secs() as i64,
-            "{}",
-            many.oldest
-        );
     }
 
     // Unheld, a parameters read that failed was tried again by every request
@@ -950,14 +948,17 @@ mod tests {
     // waiting for turns that had been spent.
     #[test]
     fn a_read_that_keeps_failing_is_held_to_its_share_and_costs_the_names_nothing() {
-        let failing = asked_all_day(1, 2, true);
+        let failing = asked_all_day(1, 4, true);
         // All of its share but the one that comes due as the day ends.
         assert_eq!(failing.params, Budget::DEFAULT.params - 1);
-        let working = asked_all_day(1, 2, false);
+        let working = asked_all_day(1, 4, false);
         assert_eq!(failing.names, working.names);
         assert_eq!(failing.oldest, working.oldest);
-        // Whatever is asked and whatever fails: the two shares, and a read's pages.
-        assert!(failing.names + failing.params <= KOIOS_BUDGET + MAX_PAGES as u32);
+        // One read may still finish its pages and history batches.
+        assert!(
+            failing.names + failing.params
+                <= KOIOS_BUDGET + (MAX_PAGES + MAX_HISTORY_BATCHES) as u32
+        );
     }
 
     // Kept as long as it's sent stale, an answer due a read had nothing
@@ -966,11 +967,11 @@ mod tests {
     fn an_answer_due_a_read_is_still_sent_for_a_while() {
         let times = Times::DEFAULT;
         let minutes = |m: u64| Duration::from_secs(m * 60);
-        // The names, read about every six minutes when asked for all day
+        // The names, read about every twelve minutes when asked for all day
         // (the test above): past that by as long as Koios is ever left
         // alone, a 429's hour, and a while more.
         assert!(
-            times.stale >= minutes(7) + REST_429 + minutes(15),
+            times.stale >= minutes(13) + REST_429 + minutes(15),
             "{times:?}"
         );
         // And a payment built on the oldest tip sent still has time to land:

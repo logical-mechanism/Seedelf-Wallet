@@ -4228,6 +4228,26 @@ test("remove a Seedelf: where its ADA goes, review, and nothing sent without giv
   expect(koios.submitted).toHaveLength(0);
 });
 
+test("Remove uses the selected card when two deposits have the same name", async ({ context, koios }) => {
+  const row = ownedUtxos[2];
+  const token = row.asset_list[0];
+  koios.addedToContract.push({ ...row, tx_hash: "ee".repeat(32), value: "9000000" });
+  koios.mintCounts.set(`${token.policy_id}.${token.asset_name}`, 2);
+  const page = await openApp(context);
+  await restore(page, vector(12).phrase);
+  await page.getByRole("button", { name: "Receive privately" }).click();
+  const cards = page.getByTestId("seedelfs").getByRole("listitem");
+  await expect(cards).toHaveCount(2);
+  const selected = cards.filter({ hasText: /9\s*₳/ });
+  await selected.getByText("Manage", { exact: true }).click();
+  await selected.getByRole("button", { name: "Remove web-wallet" }).click();
+  await page.getByRole("radio", { name: "Public account" }).click();
+  await page.getByRole("button", { name: "Review" }).click();
+  const review = page.getByTestId("remove-review");
+  await expect(review).toContainText(/Comes back to your public account8\./);
+  expect(koios.submitted).toHaveLength(0);
+});
+
 test("removing one of two Seedelfs shows when all the ADA stays locked with the other", async ({ context, koios }) => {
   // An old deposit. After the fee and the second Seedelf's minimum, the rest is too little for a separate output.
   const row = ownedUtxos[2];

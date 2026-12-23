@@ -236,7 +236,7 @@ export async function handle(message: Message, ctx: Context): Promise<Requests[M
     case "withdraw-submit":
       return ctx.withdraw.submit(ctx.network, message.txHash);
     case "remove-build":
-      return ctx.withdraw.buildRemove(ctx.network, message.name, message.to, ctx.progress);
+      return ctx.withdraw.buildRemove(ctx.network, message.name, message.to, message.outpoint, ctx.progress);
     case "remove-submit":
       return ctx.withdraw.submitRemove(ctx.network, message.txHash);
     case "send-build":

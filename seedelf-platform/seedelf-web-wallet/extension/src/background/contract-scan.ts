@@ -1,8 +1,10 @@
 // The wallet contract, read so it scales. Koios's public tier allows 5,000
 // requests a day and 1,000 rows a request, and the contract only grows, so a
 // full read costs a request per 1,000 UTxOs. So it's read in full only after
-// an unlock, every 30 minutes, or after the network refused a spent input;
+// an unlock, every 30 minutes, after a refused spent input or a name move;
 // otherwise only the UTxOs newer than the last block seen, usually one request.
+// Both reads check mint counts for every name seen since the last full read,
+// one more request per 39 names, regardless of who owns or spends them.
 //
 // Koios is asked the same thing either way, the whole contract (from a block
 // on), so it still can't tell which UTxOs are ours: that's decided here, in
@@ -45,7 +47,7 @@ import { SEEDELF_PREFIX } from "../shared/seedelf-name";
 import type { ActivityService } from "./activity";
 import { atContract, CONTRACT_V1, ownedUtxos, type ContractConfig } from "./balances";
 import { registerOf, seedelfTokenOf, type RegisterHex } from "./chain";
-import type { Koios, KoiosUtxo } from "./koios";
+import type { Koios, KoiosAsset, KoiosUtxo } from "./koios";
 import { noteCursor } from "./feed";
 import { CursorRefused, IndexDown, type IndexRow, type IndexSince, type PrivateIndex, utxoOf } from "./private-index";
 import { type PrivateStore, type RecordName, UnreadableRecordError } from "./private-store";
@@ -85,7 +87,7 @@ export interface ContractView {
    * wallet's as only what paying it reads (`seedelfRow`).
    */
   seedelfs: Record<string, KoiosUtxo>;
-  /** Names with more than one live holder; none may be used as a recipient. */
+  /** Names without a unique holder and a unique mint. None may be used as a recipient. */
   ambiguous?: string[];
   /**
    * The transactions this read's answer from the private index named as spending this wallet's own rows: a spend made
@@ -111,6 +113,8 @@ interface Kept {
   owned: KoiosUtxo[];
   seedelfs: Record<string, Locator>;
   ambiguous: string[];
+  /** Locally spent names still in the public scan, for history requests alone. */
+  historyOnly?: string[];
   /** The highest block a read has seen. */
   height: number;
   /** When the contract was last read in full (ms since the epoch); 0 forces the next read to be full. */
@@ -140,29 +144,28 @@ export async function readContractView(
   network: NetworkName,
   { full = false } = {},
 ): Promise<ContractView> {
-  const index = deps.store && (await deps.index?.(network));
-  if (index && deps.store) {
-    try {
-      return await readIndexView(deps, deps.store, index, network);
-    } catch (e) {
-      // Its part is down now: Koios's scan, which never moves the sealed cursor, so the index catches up later.
-      if (!(e instanceof IndexDown)) throw e;
-    }
-  }
-  return readKoiosView(deps, network, { full });
-}
-
-/** The contract from Koios: today's scan, in full when due, otherwise from the last block seen. */
-async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = false } = {}): Promise<ContractView> {
-  const { wasm, wallet, session, now, contract = CONTRACT_V1 } = deps;
-  const key = SESSION_CONTRACT_PREFIX + network;
-  // Every step runs with the keys it started with: a lock (or another wallet
-  // restored) partway through ends the read, with nothing kept.
+  // Keep the original unlock across the index fallback and any full rescan.
   let started: Keys | undefined;
   const same = (keys: Keys) => {
     started ??= keys;
     if (keys !== started) throw new WalletLocked(t("worker.locked"));
   };
+  const index = deps.store && (await deps.index?.(network));
+  if (index && deps.store) {
+    try {
+      return await readIndexView(deps, deps.store, index, network, same);
+    } catch (e) {
+      // Its part is down now: Koios's scan, which never moves the sealed cursor, so the index catches up later.
+      if (!(e instanceof IndexDown)) throw e;
+    }
+  }
+  return readKoiosView(deps, network, full, same);
+}
+
+/** The contract from Koios: today's scan, in full when due, otherwise from the last block seen. */
+async function readKoiosView(deps: ScanDeps, network: NetworkName, full: boolean, same: (keys: Keys) => void): Promise<ContractView> {
+  const { wasm, wallet, session, now, contract = CONTRACT_V1 } = deps;
+  const key = SESSION_CONTRACT_PREFIX + network;
   const [saved, spent] = await wallet.withKeys(async (keys) => {
     same(keys);
     return [await session.get<Kept>(key), await spentSet(session)] as const;
@@ -172,7 +175,9 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
   const after = catchUp ? Math.max(0, kept.height - OVERLAP) : undefined;
 
   // Read outside the wallet's queue, so it never holds up a lock.
-  const koios = deps.koios(network);
+  // A lagging private index can still answer public credential_utxos from
+  // the same old block. Get holders and mint counts from Koios together.
+  const koios = deps.koios(network).koiosAlone();
   const read = () => koios.credentialUtxos([contract.walletContractHash], after);
   // The contract's own rows: Koios lists a KEY address with the contract's 28 bytes beside them, which isn't the
   // contract's, nor any Seedelf's place (`atContract`, chunk 51, x2#2).
@@ -184,12 +189,10 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
     return asset.policy_id === contract.seedelfPolicyId && at &&
       (at.txHash !== u.tx_hash || at.txIndex !== u.tx_index);
   }))) {
-    return readKoiosView(deps, network, { full: true });
+    return readKoiosView(deps, network, true, same);
   }
-  const names = new Set<string>(catchUp ? [...Object.keys(kept.seedelfs), ...kept.ambiguous] : []);
-  for (const u of rows) for (const asset of u.asset_list ?? []) {
-    if (asset.policy_id === contract.seedelfPolicyId && asset.asset_name.startsWith(SEEDELF_PREFIX)) names.add(asset.asset_name);
-  }
+  const names = new Set<string>(catchUp ? [...Object.keys(kept.seedelfs), ...kept.ambiguous, ...(kept.historyOnly ?? [])] : []);
+  for (const u of rows) for (const asset of seedelfAssets(u, contract)) names.add(asset.asset_name);
   const mintedOnce = await koios.mintedOnce(contract.seedelfPolicyId, [...names]);
 
   // Which rows are ours: a batch at a time, each its own turn in the queue,
@@ -213,16 +216,7 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
     const ambiguous = new Set(catchUp ? kept.ambiguous : []);
     for (const u of mine) owned.set(outpoint(u), u);
     for (const u of rows) {
-      for (const asset of u.asset_list ?? []) {
-        if (asset.policy_id !== contract.seedelfPolicyId || !asset.asset_name.startsWith(SEEDELF_PREFIX)) continue;
-        const name = asset.asset_name;
-        if (asset.quantity !== "1") {
-          delete seedelfs[name];
-          ambiguous.add(name);
-        } else {
-          noteHolder(seedelfs, ambiguous, name, locatorOf(u));
-        }
-      }
+      for (const asset of seedelfAssets(u, contract)) noteHolder(seedelfs, ambiguous, asset, u);
     }
     for (const name of names) if (!mintedOnce.has(name)) {
       delete seedelfs[name];
@@ -236,6 +230,8 @@ async function readKoiosView(deps: ScanDeps, network: NetworkName, { full = fals
       owned: [...owned.values()].filter((u) => !spent.has(outpoint(u))),
       seedelfs,
       ambiguous: [...ambiguous],
+      // Dropping just our spends from the next asset_info request would identify them to Koios.
+      historyOnly: [...names].filter((name) => !seedelfs[name] && !ambiguous.has(name)),
       height,
       fullAt: catchUp ? kept.fullAt : now(),
     };
@@ -297,15 +293,12 @@ const settledRow = ({ spent: _spent, ...row }: IndexRow): IndexRow => row;
  * there's no record (a restore) or the feed says its cursor was rolled back.
  * Throws IndexDown when the index can't answer, and the caller reads Koios.
  */
-async function readIndexView(deps: ScanDeps, store: PrivateStore, index: PrivateIndex, network: NetworkName): Promise<ContractView> {
+async function readIndexView(
+  deps: ScanDeps, store: PrivateStore, index: PrivateIndex, network: NetworkName, same: (keys: Keys) => void,
+): Promise<ContractView> {
   const { wasm, wallet, session, contract = CONTRACT_V1 } = deps;
   const record = `contract.${network}` as RecordName;
   const key = SESSION_CONTRACT_PREFIX + network;
-  let started: Keys | undefined;
-  const same = (keys: Keys) => {
-    started ??= keys;
-    if (keys !== started) throw new WalletLocked(t("worker.locked"));
-  };
   // The phrase it reads for: what a spend it folds in left goes into that phrase's history alone (`arrived`).
   const pin = phrasePin();
   const owner = await wallet.withKeys((keys) => {
@@ -437,18 +430,22 @@ async function readIndexView(deps: ScanDeps, store: PrivateStore, index: Private
     const owned = ownedAtTip(spent);
     const seedelfs: Record<string, Locator> = {};
     const ambiguous = new Set(named.ambiguous);
+    const listed = new Set<string>();
     for (const { name, row } of named.names) {
       const at = utxoOf(row, contract.walletContractHash, network);
-      if (seedelfTokenOf(at, contract.seedelfPolicyId) === name && atContract(wasm, at, contract) &&
-          !spent.has(outpoint(at)) && !gone.has(outpoint(at))) {
-        noteHolder(seedelfs, ambiguous, name, locatorOf(at));
+      // The index lists a shared deposit once, under its first Seedelf.
+      if (seedelfTokenOf(at, contract.seedelfPolicyId) !== name || !atContract(wasm, at, contract)) continue;
+      for (const asset of seedelfAssets(at, contract)) {
+        if (asset.quantity === "1") listed.add(asset.asset_name);
+        if (!spent.has(row.ref) && !gone.has(row.ref)) noteHolder(seedelfs, ambiguous, asset, at);
       }
     }
-    // This wallet's own, where the feed just put them: `names` may be from another block than `since`, and one of ours
-    // that moved between the two would read as another's for this reading, and Remove couldn't build (26b's review).
+    // The feed may have moved one of our names since the index read it.
+    // Ownership alone can never restore a name withheld by the history check.
     for (const u of owned) {
-      const name = seedelfTokenOf(u, contract.seedelfPolicyId);
-      if (name) noteHolder(seedelfs, ambiguous, name, locatorOf(u));
+      for (const asset of seedelfAssets(u, contract)) {
+        if (listed.has(asset.asset_name)) noteHolder(seedelfs, ambiguous, asset, u);
+      }
     }
     // Kept for what reads the view without reading (keptContractView); a Koios read after it reads in full.
     const view: Kept = { v: 3, owned, seedelfs, ambiguous: [...ambiguous], height: 0, fullAt: 0 };
@@ -513,15 +510,20 @@ function locatorOf(u: KoiosUtxo): Locator {
   return { txHash: u.tx_hash, txIndex: u.tx_index, address: u.address, ...(register ? { register } : {}) };
 }
 
-/** Keep only a unique holder. A row's order never decides where a payment goes. */
-function noteHolder(seedelfs: Record<string, Locator>, ambiguous: Set<string>, name: string, at: Locator): void {
+function seedelfAssets(u: KoiosUtxo, contract: ContractConfig): KoiosAsset[] {
+  return (u.asset_list ?? []).filter((a) => a.policy_id === contract.seedelfPolicyId && a.asset_name.startsWith(SEEDELF_PREFIX));
+}
+
+/** Check quantity before reducing a row to a locator, which keeps no quantities. */
+function noteHolder(seedelfs: Record<string, Locator>, ambiguous: Set<string>, asset: KoiosAsset, u: KoiosUtxo): void {
+  const name = asset.asset_name;
   if (ambiguous.has(name)) return;
   const before = seedelfs[name];
-  if (before && (before.txHash !== at.txHash || before.txIndex !== at.txIndex)) {
+  if (asset.quantity !== "1" || (before && (before.txHash !== u.tx_hash || before.txIndex !== u.tx_index))) {
     delete seedelfs[name];
     ambiguous.add(name);
-  } else {
-    seedelfs[name] = at;
+  } else if (!before) {
+    seedelfs[name] = locatorOf(u);
   }
 }
 

@@ -166,6 +166,9 @@ async fn asset_info(
     if let Some(refused) = asked(&fake, "asset_info", query) {
         return refused;
     }
+    if body.len() > 5120 {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
     let assets: Value = serde_json::from_slice(&body).unwrap();
     let fake = fake.lock().unwrap();
     let rows: Vec<Value> = assets["_asset_list"]
@@ -340,13 +343,26 @@ async fn a_name_minted_twice_stays_unpayable_with_one_live_holder() {
 }
 
 #[tokio::test]
+async fn mint_history_fits_koios_requests_and_checks_the_last_batch() {
+    let rows = (1..=58).map(|n| row(n, seedelf(&name(n)))).collect();
+    let koios = Koios::start(rows).await;
+    koios.fake.lock().unwrap().mint_counts.insert(name(58), 2);
+    let app = pay(&koios, KEEP, 100);
+    let (status, answer) = read(&app, "/pay/v1/preprod/names").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["names"].as_array().unwrap().len(), 57);
+    assert_eq!(answer["ambiguous"], json!([name(58)]));
+    assert_eq!(koios.asked().len(), 4, "tip, one page and two batches");
+}
+
+#[tokio::test]
 async fn too_many_names_fail_before_spending_the_relay_s_koios_budget() {
-    let rows = (1..=2001).map(|n| row(n, seedelf(&name(n)))).collect();
+    let rows = (1..=781).map(|n| row(n, seedelf(&name(n)))).collect();
     let koios = Koios::start(rows).await;
     let app = pay(&koios, KEEP, 100);
     let (status, _) = read(&app, "/pay/v1/preprod/names").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(koios.asked().len(), 4, "tip and three contract pages");
+    assert_eq!(koios.asked().len(), 2, "tip and one contract page");
     assert!(
         koios
             .asked()

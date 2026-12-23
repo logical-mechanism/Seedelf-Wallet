@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FULL_EVERY_MS,
   forgetContractView,
+  keptContractView,
   OWNED_BATCH,
   readContractView,
   SESSION_CONTRACT_PREFIX,
@@ -72,6 +73,45 @@ describe("the contract scan", () => {
     const view = await readContractView(t.deps, "preprod");
     expect(view.owned.map(outpoint)).not.toContain(outpoint(ownedUtxos[0]!));
     expect(view.owned).toHaveLength(ownedUtxos.length - 1);
+  });
+
+  it("keeps locally spent names in the same history requests as every other wallet until a full read", async () => {
+    const t = await unlocked();
+    const mine = ownedUtxos[2]!;
+    const name = mine.asset_list![0]!.asset_name;
+    // Keep this outpoint below the overlap so a catch-up cannot rediscover it.
+    t.koios.added.push({ ...ownedUtxos[0]!, tx_hash: "ef".repeat(32), block_height: TOP + 10 });
+    const first = await readContractView(t.deps, "preprod");
+    expect(first.seedelfs[name]).toBeDefined();
+    await t.session.set(SESSION_SPENT, [outpoint(mine)]);
+    for (let i = 0; i < 2; i++) {
+      const view = await readContractView(t.deps, "preprod");
+      expect(view.seedelfs[name]).toBeUndefined();
+      expect((await keptContractView(t.session, "preprod"))!.seedelfs[name]).toBeUndefined();
+    }
+    const requests = t.koios.calls.filter((c) => c.path === "asset_info").map((c) => c.body);
+    expect(requests).toEqual([requests[0], requests[0], requests[0]]);
+    t.koios.spent.add(outpoint(mine));
+    await readContractView(t.deps, "preprod", { full: true });
+    expect(t.koios.calls.at(-1)!.body._asset_list).not.toContainEqual([CONTRACT_V1.seedelfPolicyId, name]);
+  });
+
+  it("keeps a moved name's full rescan in the unlock that started it", async () => {
+    const t = await unlocked();
+    const first = await readContractView(t.deps, "preprod");
+    const at = first.seedelfs[transferPreprod.to]!;
+    t.koios.spent.add(outpoint(at));
+    t.koios.added.push({ ...at, tx_hash: "ef".repeat(32), block_height: TOP + 1 });
+    const koios = t.deps.koios();
+    const read = koios.credentialUtxos.bind(koios);
+    vi.spyOn(koios, "credentialUtxos").mockImplementationOnce(async (...args) => {
+      const rows = await read(...args);
+      await t.wallet.lock();
+      await t.wallet.unlock(PASSWORD);
+      return rows;
+    });
+    await expect(readContractView({ ...t.deps, koios: () => koios }, "preprod")).rejects.toBeInstanceOf(WalletLocked);
+    expect(await keptContractView(t.session, "preprod")).toBeUndefined();
   });
 
   it("reads in full again after 30 minutes, after a lock, and after the network refused an input", async () => {

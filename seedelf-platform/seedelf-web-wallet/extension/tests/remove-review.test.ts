@@ -6,6 +6,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { outpoint } from "../src/background/spent";
+import { txView } from "../src/background/tx-view";
 import { SESSION_REMOVE } from "../src/background/withdraw";
 import { assetFingerprint } from "../src/shared/fingerprint";
 import type { RemoveSummary } from "../src/shared/rpc";
@@ -76,6 +78,48 @@ describe("Remove's review, a token off the wallet's list (chunk 51, r2sign#3)", 
         /<dt>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g,
       ),
     ].map(([, label, value]) => [label, value!.replace(/<[^>]+>/g, "")]);
+
+  it.each(["account", "seedelf"] as const)("burns only the name on the chosen card when returning to %s", async (to) => {
+    const t = testBalances();
+    await t.wallet.create(phrase, PASSWORD);
+    const chosen = `5eed0e1f${hexOf("bravo")}00${"ab".repeat(22)}`;
+    const row = { ...template, value: "12000000", tx_index: 0 };
+    const token = { ...template.asset_list![0]!, asset_name: chosen };
+    // This card names PLANTED. A copy of the chosen name sits beside it.
+    t.koios.added.push(
+      { ...row, tx_hash: "e1".repeat(32), asset_list: [{ ...token, asset_name: PLANTED }, token] },
+      { ...row, tx_hash: "e2".repeat(32), asset_list: [token] },
+    );
+    t.koios.mintCounts.set(`${SEEDELF_POLICY}.${chosen}`, 2);
+    const reading = await t.balances.get("preprod");
+    const card = reading.seedelf.seedelfs.find((s) => s.assetName === chosen)!;
+    const summary = await t.withdraw.buildRemove("preprod", card.assetName, to);
+    const { detail } = await txView(t.deps, "preprod", summary.txHash);
+    expect(detail.mint).toMatchObject([{ policyId: SEEDELF_POLICY, assetName: chosen, quantity: "-1" }]);
+    expect(summary).toMatchObject({ name: chosen, label: "bravo" });
+  });
+
+  it("spends the chosen deposit when two cards have the same name, and refuses a stale card", async () => {
+    const t = testBalances();
+    await t.wallet.create(phrase, PASSWORD);
+    const row = { ...template, tx_hash: "ee".repeat(32), value: "9000000" };
+    const name = row.asset_list![0]!.asset_name;
+    t.koios.added.push(row);
+    t.koios.mintCounts.set(`${SEEDELF_POLICY}.${name}`, 2);
+    const reading = await t.balances.get("preprod");
+    const sameName = reading.seedelf.seedelfs.filter((s) => s.assetName === name);
+    expect(sameName).toHaveLength(2);
+    const chosen = sameName.find((s) => s.lovelace === row.value)!;
+    expect(chosen.outpoint).toBe(outpoint(row));
+    const summary = await t.withdraw.buildRemove("preprod", name, "account", chosen.outpoint);
+    const { detail } = await txView(t.deps, "preprod", summary.txHash);
+    expect(detail.inputs).toEqual([{ txHash: row.tx_hash, index: String(row.tx_index) }]);
+    expect(BigInt(summary.lovelace) + BigInt(summary.fee.total)).toBe(BigInt(row.value));
+    await t.session.remove(SESSION_REMOVE);
+    await expect(t.withdraw.buildRemove("preprod", name, "account", "ff".repeat(32) + "#0")).rejects.toThrow();
+    await expect(t.withdraw.buildRemove("preprod", name, "account")).rejects.toThrow();
+    expect(await t.session.get(SESSION_REMOVE)).toBeUndefined();
+  });
 
   it("separates the other Seedelfs' outputs only on a private return, keeping an ordinary token with the spendable ADA", async () => {
     const t = testBalances();

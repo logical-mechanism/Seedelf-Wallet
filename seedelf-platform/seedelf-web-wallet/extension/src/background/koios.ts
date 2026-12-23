@@ -441,6 +441,9 @@ const SUBMIT_TIMEOUT_MS = 30_000;
  */
 export const CREDENTIALS_PER_REQUEST = 75;
 
+/** 17 bytes of JSON plus 128 per policy and full name. A 40th exceeds Koios's 5,120 bytes. */
+const NAMES_PER_REQUEST = 39;
+
 /** Outpoints in one `utxo_info` request: each is about 70 bytes, under the same 5,120-byte cap. */
 export const REFS_PER_REQUEST = 60;
 
@@ -1209,8 +1212,8 @@ export class Koios {
   async mintedOnce(policyId: string, names: readonly string[]): Promise<Set<string>> {
     const unique = [...new Set(names)].sort();
     const once = new Set<string>();
-    for (let i = 0; i < unique.length; i += 100) {
-      const batch = unique.slice(i, i + 100);
+    for (let i = 0; i < unique.length; i += NAMES_PER_REQUEST) {
+      const batch = unique.slice(i, i + NAMES_PER_REQUEST);
       const rows = await this.post<{ policy_id: string; asset_name: string; mint_cnt: number }>(
         "asset_info", { _asset_list: batch.map((name) => [policyId, name]) },
         "select=policy_id,asset_name,mint_cnt",

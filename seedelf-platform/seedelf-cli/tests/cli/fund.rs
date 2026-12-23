@@ -12,6 +12,24 @@ use crate::harness::*;
 
 #[tokio::test]
 #[serial]
+async fn mint_history_fits_koios_requests_and_checks_the_last_batch() {
+    let scenario = Scenario::start().await;
+    let mut names: std::collections::HashSet<_> =
+        (0..58).map(|i| format!("5eed0e1f{i:056x}")).collect();
+    let duplicate = format!("5eed0e1f{:056x}", 57);
+    scenario.mount_mint_count(&duplicate, 2).await;
+    let once = seedelf_koios::koios::minted_once(&seedelf_policy(), &names, PREPROD)
+        .await
+        .unwrap();
+    names.remove(&duplicate);
+    assert_eq!(once, names);
+    let requests = scenario.server.received_requests().await.unwrap();
+    assert!(requests.iter().all(|r| r.body.len() <= 5120));
+    assert_eq!(scenario.requests_to("/api/v1/asset_info").await, 2);
+}
+
+#[tokio::test]
+#[serial]
 async fn fund_refuses_a_name_held_by_two_contract_outputs() {
     let mut scenario = Scenario::start().await;
     scenario

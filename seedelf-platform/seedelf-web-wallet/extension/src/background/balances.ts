@@ -447,6 +447,7 @@ export class BalanceService {
         // tokens of theirs, and its card said only the ADA (chunk 51, w1b#2's card).
         const tokens = sumValue([utxo]).tokens.filter((t) => !(t.policyId === policyId && t.assetName === name));
         seedelfs.push({
+          outpoint: outpoint(utxo),
           assetName: name,
           label: seedelfLabel(name),
           lovelace: utxo.value,
