@@ -1008,32 +1008,42 @@ pub struct OwnOutput {
     pub tokens: Vec<Token>,
     pub inline_datum: Option<String>,
     pub datum_hash: Option<String>,
-    /// The reference script it carries, as Koios gives one, so a site's next
-    /// transaction is handed it with the output (chunk 51, w2#4): the bytes
-    /// the transaction writes ([`script_of`]). One that couldn't be read has
-    /// no type, and the worker leaves it out of what sites are handed.
+    /// The Plutus reference script to hand to a site with the output while
+    /// it waits for confirmation ([`script_of`]).
     pub reference_script: Option<KoiosScript>,
 }
 
-/// An output's reference script as Koios gives one ([`KoiosScript`]), read
-/// from the transaction as it's written: a native script's own bytes, never
-/// Pallas's encoding of them, so its hash and size are the chain's.
-fn script_of(out: &conway::MintedTransactionOutput) -> Option<KoiosScript> {
+/// Only count money as returned if the wallet can price spending it after
+/// confirmation. Koios and the data layer give the bytes of Plutus scripts
+/// but omit native scripts' bytes. Core needs the bytes of a spent input's
+/// script for the fee (`utxos::reference_script_size`).
+fn script_of(out: &conway::TransactionOutput) -> Result<Option<KoiosScript>> {
     let conway::PseudoTransactionOutput::PostAlonzo(o) = out else {
-        return None;
+        return Ok(None);
     };
-    let (kind, tag, bytes) = match &o.script_ref.as_ref()?.0 {
-        conway::PseudoScript::NativeScript(s) => ("timelock", 0, s.raw_cbor()),
+    let Some(script) = &o.script_ref else {
+        return Ok(None);
+    };
+    let unspendable = || {
+        anyhow!(
+            "The wallet won't sign this transaction. A reference script would prevent the wallet from spending funds returned to you after confirmation."
+        )
+    };
+    let (kind, tag, bytes) = match &script.0 {
+        conway::PseudoScript::NativeScript(_) => return Err(unspendable()),
         conway::PseudoScript::PlutusV1Script(s) => ("plutusV1", 1, s.as_ref()),
         conway::PseudoScript::PlutusV2Script(s) => ("plutusV2", 2, s.as_ref()),
         conway::PseudoScript::PlutusV3Script(s) => ("plutusV3", 3, s.as_ref()),
     };
-    Some(KoiosScript {
+    if bytes.is_empty() {
+        return Err(unspendable());
+    }
+    Ok(Some(KoiosScript {
         hash: Some(hex::encode(Hasher::<224>::hash_tagged(bytes, tag))),
         size: Some(bytes.len() as u64),
         kind: Some(kind.to_string()),
         bytes: Some(hex::encode(bytes)),
-    })
+    }))
 }
 
 /// A certificate, in words the extension turns into a sentence.
@@ -1623,8 +1633,7 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
 
     // The datums the transaction carries, by hash: a contract UTxO keeping its datum by hash has it here. `tx` has
     // lost the bytes they were written in, which the hash is of. Unreadable this way, there's only less to say: a
-    // reading of who a UTxO likely belongs to is never a reason to refuse. The same reading gives an own output's
-    // reference script as written ([`script_of`]).
+    // reading of who a UTxO likely belongs to is never a reason to refuse.
     let minted = conway::MintedTx::decode_fragment(&bytes).ok();
     let carried: HashMap<String, Vec<u8>> = minted
         .as_ref()
@@ -1723,10 +1732,14 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
                 }
                 let ours =
                     Address::from_bytes(&address).is_ok_and(|a| keys.own_address(&a).is_some());
-                if !ours && own > 0 {
-                    bail!(
-                        "If a contract refused this transaction, your collateral would go to someone else, so the wallet won't sign it."
-                    );
+                if own > 0 {
+                    if !ours {
+                        bail!(
+                            "If a contract refused this transaction, your collateral would go to someone else, so the wallet won't sign it."
+                        );
+                    }
+                    // Only a spendable return reduces the user's collateral at risk.
+                    script_of(out)?;
                 }
                 ours.then_some(amount.lovelace)
             }
@@ -1783,6 +1796,7 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
         // Bech32, or base58 for a Byron address, as it was given to the user.
         let shown = address.to_string();
         if let Some(path) = keys.own_address(&address) {
+            let reference_script = script_of(out)?;
             returned.add(&amount)?;
             own_outputs.push(OwnOutput {
                 tx_index: i as u64,
@@ -1793,14 +1807,7 @@ fn inspect(account: &CardanoAccount, request: &TxRequest) -> Result<Inspection> 
                 tokens: amount.tokens_out(),
                 inline_datum: inline,
                 datum_hash: hash,
-                reference_script: matches!(out, conway::PseudoTransactionOutput::PostAlonzo(o) if o.script_ref.is_some())
-                    .then(|| {
-                    minted
-                        .as_ref()
-                        .and_then(|m| m.transaction_body.outputs.get(i))
-                        .and_then(script_of)
-                        .unwrap_or_default()
-                }),
+                reference_script,
             });
             continue;
         }
