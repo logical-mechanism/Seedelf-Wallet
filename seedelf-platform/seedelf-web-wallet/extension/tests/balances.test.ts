@@ -8,7 +8,7 @@ import { SESSION_ACCOUNT_UTXOS_PREFIX, TOO_LARGE } from "../src/background/coin-
 import type { KoiosUtxo } from "../src/background/koios";
 import { outpoint } from "../src/background/spent";
 import { SESSION_BALANCES_PREFIX } from "../src/background/wallet";
-import { preprodAddress } from "./fixtures/bech32";
+import { preprodAddress, preprodScriptAddress } from "./fixtures/bech32";
 import { koiosPreprod, loadTestWasm, ownedUtxos, testBalances, vectors } from "./fakes";
 
 const PASSWORD = "correct horse battery";
@@ -117,6 +117,8 @@ describe("balances", () => {
     t.koios.addedToAccounts.push(
       stray("e", preprodAddress(key), "40000000"),
       stray("f", preprodAddress(key, "ab".repeat(28)), "30000000"),
+      // The same credential bytes at a script address aren't the account's.
+      stray("d", preprodScriptAddress(key, "ab".repeat(28)), "5000000"),
     );
 
     const b = await t.balances.get("preprod");

@@ -26,6 +26,7 @@ import { activityAmount, activityCsv, activityDetail, activityTitle, csvCell, si
 import { formatAda } from "../src/ui/format";
 import { assetFingerprint } from "../src/ui/tokens";
 import { activityPreprod, koiosPreprod, ownedUtxos, testBalances, vectors } from "./fakes";
+import { preprodScriptAddress } from "./fixtures/bech32";
 
 const PASSWORD = "correct horse battery";
 const TUSDM = { policyId: "e675b46e4d2242c991a8932a99db3044e80515ae14b4c4ccf6b3f4c9", assetName: "0014df10745553444d" };
@@ -416,6 +417,14 @@ describe("what's the Cardano account's in its activity", () => {
       [out("addr_test1v_my_key", MY_KEY, "5000000"), out("addr_test1_them", THEIR_KEY, "6800000")],
     );
     expect(describeTxs([enterprise], mine, new Map(), STAKE)).toMatchObject([{ kind: "received", direction: "in", lovelace: "5000000" }]);
+  });
+
+  it("doesn't record a payment to a script with the same hash as a payment key", () => {
+    const script = tx(
+      [out("addr_test1_them", THEIR_KEY, "12000000")],
+      [out(preprodScriptAddress(MY_KEY), MY_KEY, "11800000")],
+    );
+    expect(describeTxs([script], mine, new Map(), STAKE)).toEqual([]);
   });
 
   it("leaves out someone paying their own key under the account's stake key, and their note", () => {

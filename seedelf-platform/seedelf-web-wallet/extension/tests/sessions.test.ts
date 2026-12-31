@@ -30,6 +30,7 @@ import { i18n, t as translate } from "../src/i18n/core";
 import { activityDetail } from "../src/ui/activity";
 import { SESSION_FEE_ESTIMATE } from "../src/ui/swap";
 import { lovejoinOf } from "./chain-fixtures";
+import { preprodScriptAddress } from "./fixtures/bech32";
 import { txIdOf } from "./fixtures/cbor";
 import { bytes, cbor, type Cbor, hex, ORDER_ADDRESS, ORDER_DATUM, ORDER_SCRIPT, recordedSwap, SENDER, SESSION_ADDRESS, swapTx } from "./fixtures/swap-tx";
 import { loadTestWasm, minswapEstimate, ownedUtxos, sessionSwap, testBalances, vectors, withdrawPreprod } from "./fakes";
@@ -2223,6 +2224,26 @@ async function returning(change: string) {
 
 describe("a session's return", () => {
   const hex = (h: string) => Uint8Array.from(Buffer.from(h, "hex"));
+
+  it("brings back only key outputs and lets the site disconnect when a script shares the hash", async () => {
+    const t = await returning("0f".repeat(32));
+    t.koios.addedToAccounts.push({
+      ...atSession("a2".repeat(32), 0, "5000000"),
+      address: preprodScriptAddress(sessionSwap.keyHash),
+    });
+    const back = await t.sessions.backBuild("preprod", 0);
+    expect(BigInt(back.lovelace) + BigInt(back.fee)).toBe(17_000_000n);
+    const kept = (await t.session.get<{ txCbor: string }>(SESSION_BACK))!;
+    const inputs = [`${"a0".repeat(32)}#0`, `${"a1".repeat(32)}#1`];
+    expect(bodyOutpoints(hex(kept.txCbor), 0)!.sort()).toEqual(inputs);
+    const claim = await t.sessions.claimBuild("preprod", [0]);
+    expect(claim.returns).toMatchObject([{ index: 0, inputs: 2 }]);
+    const [view] = await t.sessions.list("preprod", true);
+    expect(view!.holding).toMatchObject({ lovelace: "17000000", utxos: 2 });
+    for (const input of inputs) t.koios.spent.add(input);
+    await t.sessions.disconnect("preprod", 0);
+    expect(await t.sessions.list("preprod")).toEqual([]);
+  });
 
   it("merges into the Seedelf UTxO its funding made, under the session's own collateral, signed by its key alone", async () => {
     const change = ownedUtxos[0]!;

@@ -58,7 +58,7 @@ import type * as Wasm from "@seedelf/wasm";
 
 import type { PathedUtxo } from "./account";
 import { CONTRACT_V1, type ContractConfig } from "./balances";
-import { byRegister, registerKey, registerOf, seedelfTokenOf } from "./chain";
+import { byRegister, isScriptAddress, registerKey, registerOf, seedelfTokenOf } from "./chain";
 import type { SpentBy } from "./contract-scan";
 import { collateralPayments, SESSION_ACCOUNT_UTXOS_PREFIX } from "./coin-control";
 import { ownDrepId } from "./governance";
@@ -172,7 +172,7 @@ export function accountMatcher(account: Pick<AccountAddresses, "addresses" | "ke
   const addresses = new Set(account.addresses);
   return (o) => {
     const cred = (o as TxOut).payment_addr.cred;
-    return cred ? keys.has(cred) : addresses.has(o.payment_addr.bech32);
+    return cred ? keys.has(cred) && !isScriptAddress(o.payment_addr.bech32) : addresses.has(o.payment_addr.bech32);
   };
 }
 
@@ -1028,7 +1028,7 @@ export function describe(
     (o as TxOut).payment_addr.cred === HOLDER && (o.asset_list ?? []).some((a) => a.asset_name === LOVEJOIN_NFT && a.quantity === "1");
   // Someone else's key: not the account's, not the box, and not a script (Lovejoin's fee shard is one), which the
   // address's header says: a payment script's addresses go on from addr1 (addr_test1) with z, x, 2 or w.
-  const someoneElse = (o: KoiosTxOut) => !ours(o) && !atBox(o) && !/^addr(_test)?1[zx2w]/.test(o.payment_addr.bech32);
+  const someoneElse = (o: KoiosTxOut) => !ours(o) && !atBox(o) && !isScriptAddress(o.payment_addr.bech32);
   return txs.flatMap((tx): ActivityEntry[] => {
     let net = 0n;
     const assets = new Map<string, bigint>();

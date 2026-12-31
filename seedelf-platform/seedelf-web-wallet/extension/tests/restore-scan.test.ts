@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { txInputs } from "../src/background/cbor";
+import { bodyOutpoints, txInputs } from "../src/background/cbor";
 import { handle, type Context } from "../src/background/handlers";
 import type { KoiosUtxo } from "../src/background/koios";
 import { builtOutputs } from "../src/background/minswap";
@@ -24,7 +24,7 @@ import { NetworkContext } from "../src/ui/network";
 import { toBringBack } from "../src/ui/screens/Home";
 import { Session } from "../src/ui/screens/Swaps";
 import { lovejoinOf } from "./chain-fixtures";
-import { bech32 } from "./fixtures/bech32";
+import { bech32, preprodScriptAddress } from "./fixtures/bech32";
 import { txIdOf } from "./fixtures/cbor";
 import { bytes, ORDER_ADDRESS, ORDER_SCRIPT, SESSION_ADDRESS } from "./fixtures/swap-tx";
 import { koiosPreprod, loadTestWasm, ownedUtxos, sessionSwap, testBalances, vectors } from "./fakes";
@@ -223,7 +223,7 @@ describe("the restore scan", () => {
     expect(claim.skipped).toEqual([{ index: 0, reason: "An order of this session is still waiting." }]);
   });
 
-  it("cancels a found order with the account's own ADA as collateral", async () => {
+  it("cancels a found order with the account's own ADA even when a script shares the key hash", async () => {
     const t = await unlocked();
     const sessions = signing(t);
     await usedWith(t, 0, [
@@ -231,11 +231,16 @@ describe("the restore scan", () => {
       [FUNDING_TX, 5_000_000],
     ]);
     swapped(t);
-    t.koios.addedToAccounts.push(orderRow(SWAP_TX), atSession(SWAP_TX, 1, "131585414"));
+    t.koios.addedToAccounts.push(orderRow(SWAP_TX), atSession(SWAP_TX, 1, "131585414"), {
+      ...atSession("ab".repeat(32), 0, "5000000"),
+      address: preprodScriptAddress(sessionSwap.keyHash),
+    });
     expect(await sessions.scan("preprod")).toEqual({ used: 1, found: [0] });
     const review = await sessions.cancelBuild("preprod", 0);
+    expect((await bookOf(t))!.sessions[0]!.txs[0].outs).toEqual([`${SWAP_TX}#1`]);
     expect(review).toMatchObject({ kind: "cancel", index: 0, orders: 1 });
     await sessions.txSubmit("preprod", review.txHash, "cancel");
+    expect(bodyOutpoints(t.koios.submitted.at(-1)!, 13)).toEqual([`${SWAP_TX}#1`]);
     expect((await bookOf(t))!.sessions[0]!.txs.at(-1)).toMatchObject({ kind: "cancel", txHash: review.txHash });
   });
 
@@ -734,6 +739,20 @@ describe("a session the restore scan found, once nothing of it would come back",
     // Its index is never used again, and Find leftovers finds it again once money reaches it.
     t.koios.addedToAccounts.push(atSession("c4".repeat(32), 0, "7000000"));
     expect(await sessions.scan("preprod")).toEqual({ used: 1, found: [0] });
+  });
+
+  it("can close a session whose earlier restore recorded a script output under the same hash", async () => {
+    const { t, sessions } = await found();
+    const script = { ...atSession("ab".repeat(32), 0, "5000000"), address: preprodScriptAddress(sessionSwap.keyHash) };
+    const book = (await bookOf(t))!;
+    book.sessions[0]!.txs[0].outs.push(`${script.tx_hash}#0`);
+    await t.store.set("sessions.preprod", book);
+    t.koios.spent.add(`${FUNDING_TX}#1`).add(`${FUNDING_TX}#2`);
+    // An unknown output still holds the session open until the server shows what it is.
+    expect(await sessions.list("preprod", true)).toHaveLength(1);
+    t.koios.addedToAccounts.push(script);
+    expect(await sessions.list("preprod", true)).toEqual([]);
+    expect(await sessions.scan("preprod")).toEqual({ used: 1, found: [] });
   });
 
   it("ends, closed with it left behind, once a return finds it holds only what no return takes", async () => {
