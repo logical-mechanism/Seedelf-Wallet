@@ -1056,6 +1056,31 @@ fn a_collateral_return_to_someone_else_is_refused() {
     );
 }
 
+#[test]
+fn a_collateral_return_the_wallet_cannot_price_is_refused() {
+    let (_, rows) = swap();
+    let mut b = body(
+        vec![input(TX_A, 0)],
+        vec![out(&ours(Role::Receive, 0), 5_000_000, None)],
+    );
+    b.collateral = NonEmptySet::try_from(vec![input(TX_A, 1)]).ok();
+    let account = account();
+    for script in [
+        conway::ScriptRef::NativeScript(conway::NativeScript::ScriptPubkey(Hash::new([1; 28]))),
+        conway::ScriptRef::PlutusV3Script(pallas_primitives::PlutusScript(Bytes::from(vec![]))),
+    ] {
+        let mut returned = out(&ours(Role::Receive, 0), 3_700_000, None);
+        let conway::PseudoTransactionOutput::PostAlonzo(output) = &mut returned else {
+            unreachable!()
+        };
+        output.script_ref = Some(CborWrap(script));
+        b.collateral_return = Some(returned);
+        let req = request(tx_hex(b.clone()), rows.clone(), true);
+        let refused = cip30::inspect_tx(&account, &req).unwrap_err();
+        assert!(refused.to_string().contains("reference script"));
+    }
+}
+
 /// Chunk 51, t1f#4: what the collateral puts at risk is the account's own
 /// collateral less what comes back to it. A site's collateral found beside it
 /// is the site's: counted in, the window said 15 ₳ put up and 3 ₳ at risk, where

@@ -269,12 +269,8 @@ fn written(
     e.into_writer()
 }
 
-/// The class's second half: an output of the account's in a site's transaction is kept for the site's next
-/// transaction with the reference script it carries (`OwnOutput::reference_script`, dapp.ts `remember`), read as the
-/// transaction writes it: a native script's own bytes, here with a number in a longer form than Pallas writes, so its
-/// hash and size are the chain's. Read back as the worker keeps it, the UTxO is handed over with it.
-#[test]
-fn a_chained_output_keeps_its_reference_script_as_written() {
+/// The first output comes back to the account with a Plutus script. The second carries a native script.
+fn chained_outputs(native_recipient: pallas_addresses::Address) -> (TxRequest, Vec<u8>) {
     let key_hash = "ab".repeat(28);
     // ScriptAll of one key, its kind (1) written `18 01`: the ledger hashes these bytes, not Pallas's `01`.
     let native = hex::decode(format!("821801818200581c{key_hash}")).unwrap();
@@ -283,8 +279,8 @@ fn a_chained_output_keeps_its_reference_script_as_written() {
         e.array(2)?.u8(3)?.bytes(&plutus)?;
         Ok(())
     });
-    let native_ref = [hex::decode("8200").unwrap(), native.clone()].concat();
-    let (own0, own1) = (address(Role::Receive, 0), address(Role::Change, 0));
+    let native_ref = [hex::decode("8200").unwrap(), native].concat();
+    let own0 = address(Role::Receive, 0);
     let tx = written(|e| {
         e.array(4)?.map(3)?;
         e.u8(0)?
@@ -303,7 +299,7 @@ fn a_chained_output_keeps_its_reference_script_as_written() {
             .bytes(&plutus_ref)?;
         e.map(3)?
             .u8(0)?
-            .bytes(&own1.to_vec())?
+            .bytes(&native_recipient.to_vec())?
             .u8(1)?
             .u64(5_000_000)?
             .u8(3)?
@@ -329,51 +325,63 @@ fn a_chained_output_keeps_its_reference_script_as_written() {
         stake_deposit: None,
         governance: false,
     };
+    (request, plutus_ref)
+}
+
+#[test]
+fn an_own_output_the_wallet_cannot_spend_after_confirmation_is_refused() {
+    let account = CardanoAccount::from_phrase(PHRASE, 0).unwrap();
+    let (public, _) = chained_outputs(address(Role::Change, 0));
+    // A private session has a single path for both receiving and change.
+    let (mut session, _) = chained_outputs(address(Role::Receive, 0));
+    session.keys = vec![KeyPath { role: 0, index: 0 }];
+    for mut request in [public, session] {
+        for partial in [false, true] {
+            request.partial_sign = partial;
+            let refusal = cip30::inspect_tx(&account, &request).unwrap_err();
+            assert!(refusal.to_string().contains("reference script"));
+            let refused_signing = cip30::sign_tx(&account, &request).unwrap_err();
+            assert_eq!(refused_signing.to_string(), refusal.to_string());
+        }
+    }
+}
+
+#[test]
+fn a_chained_output_keeps_its_plutus_script_and_a_payees_native_script_is_allowed() {
+    let other = CardanoAccount::from_phrase(PHRASE, 1)
+        .unwrap()
+        .base_address(true, Role::Receive, 0)
+        .unwrap();
+    let (request, plutus_ref) = chained_outputs(other);
     let account = CardanoAccount::from_phrase(PHRASE, 0).unwrap();
     let summary = cip30::inspect_tx(&account, &request).unwrap();
-    assert_eq!(summary.own_outputs.len(), 2);
-    let scripts: Vec<Option<KoiosScript>> = summary
-        .own_outputs
-        .iter()
-        .map(|o| o.reference_script.clone())
-        .collect();
+    assert_eq!(summary.paid.len(), 1);
+    assert_eq!(summary.own_outputs.len(), 1);
+    let own = &summary.own_outputs[0];
+    let plutus = hex::decode(PLUTUS).unwrap();
     assert_eq!(
-        scripts,
-        [
-            Some(KoiosScript {
-                hash: Some(hex::encode(Hasher::<224>::hash_tagged(&plutus, 3))),
-                size: Some(plutus.len() as u64),
-                kind: Some("plutusV3".into()),
-                bytes: Some(PLUTUS.into()),
-            }),
-            Some(KoiosScript {
-                hash: Some(hex::encode(Hasher::<224>::hash_tagged(&native, 0))),
-                size: Some(native.len() as u64),
-                kind: Some("timelock".into()),
-                bytes: Some(hex::encode(&native)),
-            }),
-        ]
+        own.reference_script,
+        Some(KoiosScript {
+            hash: Some(hex::encode(Hasher::<224>::hash_tagged(&plutus, 3))),
+            size: Some(plutus.len() as u64),
+            kind: Some("plutusV3".into()),
+            bytes: Some(PLUTUS.into()),
+        })
     );
 
     // As the worker keeps it (dapp.ts `remember`) and hands it to a site: with the script, its bytes as written.
-    for (own, script_ref) in summary.own_outputs.iter().zip([&plutus_ref, &native_ref]) {
-        let kept: KoiosRow = serde_json::from_value(serde_json::json!({
-            "tx_hash": summary.tx_hash,
-            "tx_index": own.tx_index,
-            "address": own.address,
-            "value": own.lovelace,
-            "reference_script": serde_json::to_value(&own.reference_script).unwrap(),
-        }))
-        .unwrap();
-        let handed = cip30::utxo_cbor(&kept).unwrap();
-        let wrapped = written(|e| {
-            e.u8(3)?.tag(Tag::new(24))?.bytes(script_ref)?;
-            Ok(())
-        });
-        assert!(
-            hex::encode(&handed).contains(&hex::encode(&wrapped)),
-            "output {} is handed over with its script as written",
-            own.tx_index
-        );
-    }
+    let kept: KoiosRow = serde_json::from_value(serde_json::json!({
+        "tx_hash": summary.tx_hash,
+        "tx_index": own.tx_index,
+        "address": own.address,
+        "value": own.lovelace,
+        "reference_script": own.reference_script,
+    }))
+    .unwrap();
+    let handed = cip30::utxo_cbor(&kept).unwrap();
+    let wrapped = written(|e| {
+        e.u8(3)?.tag(Tag::new(24))?.bytes(&plutus_ref)?;
+        Ok(())
+    });
+    assert!(hex::encode(&handed).contains(&hex::encode(&wrapped)));
 }
