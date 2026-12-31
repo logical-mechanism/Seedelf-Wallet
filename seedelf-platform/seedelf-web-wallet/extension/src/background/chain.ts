@@ -11,6 +11,13 @@ export const GAP_LIMIT = 20;
 
 export { SEEDELF_PREFIX, seedelfLabel };
 
+/**
+ * In a Cardano address, CIP-19 header types 1, 3, 5 and 7 pay a script.
+ * On mainnet and preprod these are the first bech32 characters z, x, 2
+ * and w after the separator. A script stake credential doesn't count.
+ */
+export const isScriptAddress = (address: string): boolean => /^addr(_test)?1[zx2w]/.test(address.trim().toLowerCase());
+
 export interface RegisterHex {
   generator: string;
   publicValue: string;

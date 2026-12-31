@@ -53,6 +53,11 @@ export function preprodAddress(payment: string, stake?: string): string {
   return bech32("addr_test", hexBytes(header + payment + (stake ?? "")));
 }
 
+/** A script payment credential, with or without a stake key. */
+export function preprodScriptAddress(script: string, stake?: string): string {
+  return bech32("addr_test", hexBytes((stake ? "10" : "70") + script + (stake ?? "")));
+}
+
 /** A bech32 string's bytes, its checksum checked: an address's, as `cip30Address` gives them. */
 export function bech32Bytes(text: string): Uint8Array {
   const at = text.lastIndexOf("1");

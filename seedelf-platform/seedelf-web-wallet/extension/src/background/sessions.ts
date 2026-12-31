@@ -100,6 +100,7 @@ import {
 import { SLIPPAGE_MAX, SLIPPAGE_MIN, slippageTaken } from "../shared/slippage";
 import tokenList from "../tokens/list.json";
 import { bodyOutpoints, txId, txInputs, txWithdrawals } from "./cbor";
+import { isScriptAddress } from "./chain";
 import { collateralFits } from "./coin-control";
 import { CollateralError, CollateralRefusedError, StaleReviewError } from "./collateral";
 import {
@@ -174,6 +175,7 @@ import { readsFor, rewardsField, type RewardRead } from "./lovejoin-rewards";
 import { GIVEME_BEHIND_MS, holdWaiting, partsOf, reviewParts, splitParts, unsplit, type Waiting } from "./parts";
 import { pendingKey } from "./pending";
 import { UnreadableRecordError, type PrivateStore } from "./private-store";
+import { readKeyUtxos } from "./account";
 import { CONTRACT_V1, decimalsOf, ownedUtxos } from "./balances";
 import { forgetContractView, readContractView } from "./contract-scan";
 import { chainStatus, type Feed, type Watching } from "./feed";
@@ -1074,6 +1076,8 @@ function ownOuts(s: SessionRecord): string[] {
   return [...new Set([...s.txs.flatMap((t) => (t.unsent ? [] : (t.outs ?? []))), ...(s.siteOuts ?? [])])];
 }
 
+type OutputState = { spent: boolean; address: string };
+
 /**
  * Whether Koios shows what session `s`'s own transactions paid its account
  * gone from it (independent review M4): each output recorded with them
@@ -1091,10 +1095,13 @@ function ownOuts(s: SessionRecord): string[] {
  * once Koios knows it; one it doesn't is fine, since the site may never
  * have sent it: a backend that shows the money it spent gone knows it.
  */
-function ownGone(s: SessionRecord, known: ReadonlyMap<string, boolean>, listed: ReadonlySet<string>, now: number): boolean {
+function ownGone(s: SessionRecord, known: ReadonlyMap<string, OutputState>, listed: ReadonlySet<string>, now: number): boolean {
   const gone = (o: string, unknown: boolean) => {
-    const spent = known.get(o);
-    return spent === undefined ? unknown : spent || listed.has(o);
+    const row = known.get(o);
+    if (!row) return unknown;
+    // Older restore scans recorded every matching hash in the funding's outs.
+    // A confirmed script output was never the session's to bring back.
+    return row.spent || listed.has(o) || (!!s.recovered && isScriptAddress(row.address));
   };
   return (
     s.txs.every((t) => t.unsent || !t.outs || t.outs.every((o) => gone(o, !t.confirmed && !awaitsLanding(t, now)))) &&
@@ -1714,7 +1721,7 @@ export class SessionService {
       // and goes on as the list does when the funding shows up after all. All of them spent, the account's
       // empty read stands: nothing is left of it, and a swap resumed there would wait for good.
       const known = await this.spentStates(network, ownOuts(record));
-      if ([...known.values()].some((spent) => !spent)) {
+      if ([...known.values()].some((row) => !row.spent)) {
         const landed = new Set([...known.keys()].map((o) => o.split("#")[0]!));
         await this.update(network, index, (r) => {
           settle(r, landed);
@@ -2754,7 +2761,7 @@ export class SessionService {
       s = await this.noteLanded(network, s);
       const { keyHash } = (await this.accounts(network, [s])).get(index)!;
       const spent = await wallet.withKeys(() => spentSet(session, this.deps.now()));
-      const rows = await readFresh(spent, () => koios.credentialUtxos([keyHash]), (r) => r, this.deps.sleep);
+      const rows = await readFresh(spent, () => readKeyUtxos(this.deps.wasm, koios, [keyHash]), (r) => r, this.deps.sleep);
       // A funding or a top-up this read shows at the account landed: kept so, for every read after this one,
       // however far behind it (final review F13).
       const seen = fundingsListed(s, rows);
@@ -3012,7 +3019,7 @@ export class SessionService {
         pin(keys);
         return spentSet(session, this.deps.now());
       });
-      const held = unspent(await koios.credentialUtxos(lost.map((i) => accounts.get(i)!.keyHash)), spent);
+      const held = unspent(await readKeyUtxos(wasm, koios, lost.map((i) => accounts.get(i)!.keyHash)), spent);
       const { records, read } = await this.recoveredRecords(network, lost, accounts, pin);
       // Money at an account the server shows no transaction of yet: a backend behind the one that listed it. Said so,
       // with nothing written, never "nothing found"; Find leftovers asks again (1.5.0's release review, C14).
@@ -3117,7 +3124,9 @@ export class SessionService {
     const paid = new Map<number, Array<{ tx: KoiosAccountTx; input: string }>>();
     for (const index of lost) {
       const { address, keyHash } = accounts.get(index)!;
-      const own = txsOf.get(index)!.filter((t) => info.get(t.tx_hash)?.inputs?.some((i) => i.payment_addr.cred === keyHash));
+      const own = txsOf.get(index)!.filter((t) =>
+        info.get(t.tx_hash)?.inputs?.some((i) => i.payment_addr.cred === keyHash && !isScriptAddress(i.payment_addr.bech32)),
+      );
       signed.set(index, own);
       const unsigned = txsOf.get(index)!.filter((t) => !own.includes(t));
       paid.set(
@@ -3886,7 +3895,7 @@ export class SessionService {
       const unseen = txs.filter((t) => statuses.get(t.txHash) == null);
       if (!unseen.length) return;
       const known = await this.spentStates(network, [...new Set(unseen.flatMap((t) => t.inputs!))]);
-      const gone = unseen.filter((t) => t.inputs!.every((o) => known.get(o) === false));
+      const gone = unseen.filter((t) => t.inputs!.every((o) => known.get(o)?.spent === false));
       if (!gone.length) return;
       const hashes = new Set(gone.map((t) => t.txHash));
       for (const { index, maybe } of found) {
@@ -6067,7 +6076,7 @@ export class SessionService {
       const spent = await wallet.withKeys(() => spentSet(session, now()));
       const creds = live.map((s) => keys.get(s.index)!.keyHash);
       // As Koios lists them, what this wallet spent included (the close reads that), and less it (shown, built on).
-      const listed = await readFresh(spent, () => koios.credentialUtxos(creds), (r) => r, this.deps.sleep);
+      const listed = await readFresh(spent, () => readKeyUtxos(this.deps.wasm, koios, creds), (r) => r, this.deps.sleep);
       const rows = unspent(listed, spent);
       const of = (all: KoiosUtxo[], index: number) => all.filter((r) => r.payment_cred === keys.get(index)!.keyHash);
       holdings = new Map(live.map((s) => [s.index, of(rows, s.index)]));
@@ -6384,7 +6393,7 @@ export class SessionService {
     const { wallet, session, now } = this.deps;
     const koios = this.deps.koios(network);
     const spent = await wallet.withKeys(() => spentSet(session, now()));
-    const listed = await readFresh(spent, () => koios.credentialUtxos([keyHash]), (r) => r, this.deps.sleep);
+    const listed = await readFresh(spent, () => readKeyUtxos(this.deps.wasm, koios, [keyHash]), (r) => r, this.deps.sleep);
     return { listed, rows: unspent(listed, spent) };
   }
 
@@ -6392,10 +6401,10 @@ export class SessionService {
    * Which of `refs` (`txhash#index`) Koios knows, and whether each is spent
    * (`utxo_info`, which lists spent UTxOs too). No request when there are none.
    */
-  private async spentStates(network: NetworkName, refs: string[]): Promise<Map<string, boolean>> {
+  private async spentStates(network: NetworkName, refs: string[]): Promise<Map<string, OutputState>> {
     if (!refs.length) return new Map();
     const rows = (await this.deps.koios(network).utxoInfo(refs)) as Array<KoiosUtxo & { is_spent?: boolean }>;
-    return new Map(rows.map((r) => [outpoint(r), !!r.is_spent]));
+    return new Map(rows.map((r) => [outpoint(r), { spent: !!r.is_spent, address: r.address }]));
   }
 
   /**
@@ -6677,7 +6686,7 @@ export class SessionService {
       keyHash: keys.oneTime.keyHash(index),
     }));
     const koios = this.deps.koios(network);
-    if ((await koios.usedStakeAddresses([reward])).has(reward) || (await koios.credentialUtxos([keyHash])).length) {
+    if ((await koios.usedStakeAddresses([reward])).has(reward) || (await readKeyUtxos(wasm, koios, [keyHash])).length) {
       // Used on chain, so skipping it is always safe. The record as it is now, after Koios answered.
       const book = await this.book(network);
       if (book.next <= index) await this.save(network, { ...book, next: index + 1 });

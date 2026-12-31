@@ -22,6 +22,7 @@ import { ADA_HANDLE_POLICY, CIP68_USER_TOKEN, HANDLE } from "../shared/handles";
 import type { WithdrawDestination } from "../shared/rpc";
 import { SEEDELF_NOT_AN_ADDRESS, seedelfName } from "../shared/seedelf-name";
 import { SESSION_ACCOUNT_ADDRESSES_PREFIX, type AccountAddresses } from "./activity";
+import { isScriptAddress } from "./chain";
 import type { Koios } from "./koios";
 import type { Area } from "./storage";
 import type { Wallet } from "./wallet";
@@ -72,20 +73,12 @@ export async function resolveDestination(
     ...(account !== undefined ? { ownAccount: account } : {}),
     ...(staked !== undefined ? { staked } : {}),
     ...(stakeElsewhere ? { stakeElsewhere } : {}),
+    // The wallet pays scripts without a datum. Keep the warning in the form and review
+    // since some scripts then lock the payment or let anyone take it (chunk 51, r2a#1).
     ...(isScriptAddress(address) ? { script: true as const } : {}),
   };
   return handle ? { address, handle, ...mine } : { address, ...mine };
 }
-
-/**
- * Whether `address`, one WebAssembly took, is a script's: its payment part a script (a multisig's, a contract's).
- * CIP-19's header types 1, 3, 5 and 7 say so, and the header's top bits are the first character after the "1":
- * `addr1z…`, `addr1x…`, `addr12…`, `addr1w…` (core's `address::is_script_address`). The ledger takes a payment
- * there, so the wallet pays it, but with no datum, which some scripts can never spend and some let anyone take, the
- * Seedelf contract's own address among them: the forms and reviews say so where the refusal was (chunk 51, r2a#1;
- * the owner's call of 2026-11-18). The stake part says nothing of it: a key address staked by a script is a key's.
- */
-export const isScriptAddress = (address: string): boolean => /^addr(_test)?1[zx2w]/.test(address.trim().toLowerCase());
 
 /** The text of WebAssembly's refusal of a Byron address, which the wallet doesn't pay (api::payable_address). */
 const BYRON = /can't pay a Byron address/;

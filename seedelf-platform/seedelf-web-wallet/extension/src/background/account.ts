@@ -31,7 +31,7 @@ import type * as Wasm from "@seedelf/wasm";
 
 import type { NetworkName } from "../networks";
 import { discoverChain } from "./chain";
-import { rewardAccountHex, withdrawingOf } from "./incoming";
+import { paymentOf, rewardAccountHex, withdrawingOf } from "./incoming";
 import { heldSent } from "./sent-txs";
 import type { CoinControlService } from "./coin-control";
 import type { Koios, KoiosAccountInfo, KoiosUtxo } from "./koios";
@@ -56,6 +56,19 @@ export interface KeyPath {
 }
 
 export type PathedUtxo = { utxo: KoiosUtxo } & KeyPath;
+
+/**
+ * A credential lookup matches the 28 bytes of a key or a script alike.
+ * Count only outputs the requested payment keys control, whatever their
+ * staking part. WebAssembly checks every input again before signing.
+ */
+export async function readKeyUtxos(wasm: typeof Wasm, koios: Koios, keys: string[]): Promise<KoiosUtxo[]> {
+  const wanted = new Set(keys);
+  return (await koios.credentialUtxos(keys)).filter((u) => {
+    const payment = paymentOf(wasm, u.address);
+    return payment && !payment.script && payment.hash === u.payment_cred && wanted.has(payment.hash);
+  });
+}
 
 /** The account's keys in range, as discovery found them. */
 export interface Account {
@@ -123,7 +136,7 @@ export async function readAccountUtxos(
     async () => {
       const used = await koios.accountAddresses(stake);
       const found = await withAccount((keys) => discoverAccount(keys, net, new Set(used)));
-      return [found, await koios.credentialUtxos([...found.paths.keys()])] as const;
+      return [found, await readKeyUtxos(wasm, koios, [...found.paths.keys()])] as const;
     },
     ([, rows]) => rows,
     deps.sleep,
